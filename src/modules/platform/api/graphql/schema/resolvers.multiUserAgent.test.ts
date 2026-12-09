@@ -837,7 +837,8 @@ describe('Organization memory listing', () => {
       { ref: orgA.id },
       adminCtx(),
     );
-    const orgMemUrns = org?.memories.map((m: { urn: string }) => m.urn) ?? [];
+    // #6153: the door preloads only the members; the memories come from the field's own resolver, as for a client.
+    const orgMemUrns = (await resolvers.Organization.memories(org!, {}, adminCtx())).map((m: { urn: string }) => m.urn);
     expect(orgMemUrns).toContain('org-a:knowledge');
     expect(orgMemUrns).not.toContain(userMem!.urn);
   });

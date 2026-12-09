@@ -38,7 +38,7 @@ import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
-import { ORG_INCLUDE } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { isUniqueViolationOn, HANDLE_TARGETS } from '../../../auth/userProvision.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { AuthoritySnapshotStale } from '../../../lib/auth/authorityAnchors.js';
@@ -337,7 +337,7 @@ export const orgMutations = {
           return created;
         })
         .catch(rethrowRootNameErrors);
-      return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_INCLUDE });
+      return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_OWN_INCLUDE });
     },
 
     updateOrganization: async (
@@ -390,7 +390,7 @@ export const orgMutations = {
           .update({
             where: { id: resolvedId },
             data,
-            include: ORG_INCLUDE,
+            include: ORG_OWN_INCLUDE,
           });
       }
 
@@ -420,7 +420,7 @@ export const orgMutations = {
           const updated = await tx.organization.update({
             where: { id: resolvedId },
             data: updateData,
-            include: ORG_INCLUDE,
+            include: ORG_OWN_INCLUDE,
           });
           if (renaming) {
             // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
@@ -473,7 +473,7 @@ export const orgMutations = {
       return ctx.db.organization.update({
         where: { id: resolvedOrgId },
         data: { githubInstallationId: installationId },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
@@ -489,7 +489,7 @@ export const orgMutations = {
       return ctx.db.organization.update({
         where: { id: resolvedOrgId },
         data: { githubAppId: appId, githubAppPrivateKeyEncrypted: encrypted },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
@@ -508,7 +508,7 @@ export const orgMutations = {
           githubAppId: null,
           githubAppPrivateKeyEncrypted: null,
         },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 

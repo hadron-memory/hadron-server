@@ -9,10 +9,8 @@ import { orgRowToRef, agentRowToRef, memoryRowToRef } from './publicRefs.js';
 import { GraphQLError } from 'graphql';
 import { searchContains } from '../../../../../shared/integrations/db/provider.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
-import {
-  resolveOrgScope,
-  ORG_INCLUDE,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveOrgScope } from '../../../lib/auth/orgScope.js';
+import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
@@ -231,7 +229,7 @@ export const orgQueries = {
               orderBy: [{ name: 'asc' }, { id: 'asc' }],
               skip,
               take,
-              include: ORG_INCLUDE,
+              include: ORG_OWN_INCLUDE,
             }),
       ]);
       return { items, total };
@@ -263,7 +261,7 @@ export const orgQueries = {
           throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
         }
       }
-      return ctx.db.organization.findUnique({ where: { id: resolvedId }, include: ORG_INCLUDE });
+      return ctx.db.organization.findUnique({ where: { id: resolvedId }, include: ORG_OWN_INCLUDE });
     },
 
     // cor:acl:080:02 — the sanitized PUBLIC view for the non-member discovery
