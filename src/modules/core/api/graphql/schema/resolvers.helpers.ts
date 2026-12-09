@@ -16,7 +16,7 @@ import { lockAppInstallation } from '../../../../platform/lib/appInstallations.j
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
 import { isAppTenantRow } from '../../../../platform/lib/auth/teamSpace.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
-import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
+import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../../platform/lib/auth/agentMemoryLinkCap.js';
 import { createSystemMemoryGrantBatch, systemMemoryReadGrants, type SystemMemoryGrantBatch } from '../../../../platform/lib/auth/systemMemoryRead.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -1875,16 +1875,9 @@ export function nonNegativeTake(limit?: number | null): number {
  * real total); a negative limit is 0; a limit over 200 is served as 200, never a
  * refusal. A negative or omitted offset is 0. Same default as `clampListTake` since #2211.
  */
-export { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX };
-
-export function pageArgs(args: { limit?: number | null; offset?: number | null }): { take: number; skip: number } {
-  return { take: pageTake(args.limit), skip: Math.max(0, args.offset ?? 0) };
-}
-
-/** `{ items, total, hasMore }`: hasMore is whether rows remain past this page. */
-export function pageEnvelope<T>(items: T[], total: number, skip: number) {
-  return { items, total, hasMore: skip + items.length < total };
-}
+// #6153: pageArgs and pageEnvelope live in shared (auth's own type resolvers page with them); re-exported here so
+// their callers keep this import path.
+export { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope };
 
 /**
  * cor:api:100:01 — resolve the caller's organization scope for a uniform

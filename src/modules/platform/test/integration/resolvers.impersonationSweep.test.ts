@@ -80,19 +80,25 @@ const ALLOWLIST: Record<string, string> = {
 };
 
 describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
-  const dirOf: Record<string, string> = {};
-  for (const dir of absDirsOf('api/graphql/schema')) for (const f of readdirSync(dir)) dirOf[f] = dir;
-  const files = Object.keys(dirOf).sort().filter(
-    (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !MUTATION_MODULE.test(f),
-  );
+  // One entry per FILE, never per file name: two schema folders may hold a file of the same name (the composition's
+  // and auth's `resolvers.types.ts` and `resolvers.ts`, hadron-server#6153), and a list keyed by name would sweep
+  // one of them and skip the other without a word.
+  const swept: Array<{ file: string; path: string }> = [];
+  for (const dir of absDirsOf('api/graphql/schema')) {
+    for (const file of readdirSync(dir)) {
+      if (file.endsWith('.ts') && !file.endsWith('.test.ts') && !MUTATION_MODULE.test(file)) swept.push({ file, path: join(dir, file) });
+    }
+  }
+  swept.sort((a, b) => a.path.localeCompare(b.path));
+  const files = swept.map((entry) => entry.file);
 
   const offenders: { file: string; predicate: string }[] = [];
-  for (const file of files) {
+  for (const { file, path } of swept) {
     if (file in ALLOWLIST) continue;
-    const source = readFileSync(join(dirOf[file], file), 'utf8');
+    const source = readFileSync(path, 'utf8');
     const hit = IDENTITY_PREDICATES.find((re) => re.test(source));
     if (hit && !source.includes('ctx.impersonation')) {
-      offenders.push({ file, predicate: String(hit) });
+      offenders.push({ file: path.slice(path.indexOf('/src/') + 1), predicate: String(hit) });
     }
   }
 
@@ -111,8 +117,29 @@ describe('#876 — identity-keyed resolver modules must consider impersonation',
   it('the allowlist stays justified (every entry names a real file and a reason)', () => {
     for (const [file, reason] of Object.entries(ALLOWLIST)) {
       expect(files, `allowlisted file no longer exists: ${file}`).toContain(file);
+      // The allowlist names a file by its name alone, so the name must be one file: a second file of that name in
+      // another module's schema folder would be exempted by a reason written for the first.
+      expect(files.filter((f) => f === file), `allowlisted name is not exactly one file: ${file}`).toHaveLength(1);
       expect(reason.length, `allowlist entry ${file} needs a reason`).toBeGreaterThan(10);
     }
+  });
+
+  it('sweeps every file of every schema folder, also two files of one name in two folders (#6153)', () => {
+    const paths = swept.map((entry) => entry.path.slice(entry.path.indexOf('/src/') + 1));
+    expect(new Set(paths).size).toBe(paths.length);
+    for (const path of [
+      'src/composition/api/graphql/schema/resolvers.types.ts',
+      'src/modules/auth/api/graphql/schema/resolvers.types.ts',
+      'src/composition/api/graphql/schema/resolvers.ts',
+      'src/modules/auth/api/graphql/schema/resolvers.ts',
+    ]) {
+      expect(paths, path).toContain(path);
+    }
+    // The composition's file is the one with identity predicates today; it passes because it consults impersonation,
+    // not because a file of the same name was read in its place.
+    const composition = readFileSync(swept.find((entry) => entry.path.endsWith('/composition/api/graphql/schema/resolvers.types.ts'))!.path, 'utf8');
+    expect(IDENTITY_PREDICATES.some((re) => re.test(composition))).toBe(true);
+    expect(composition).toContain('ctx.impersonation');
   });
 });
 

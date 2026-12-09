@@ -1,3 +1,4 @@
+import { moduleManifests } from '../../../modules.js';
 import { projectAuthContext } from '../../../../modules/auth/lib/auth/principalProjection.js';
 import { AppDeletePreviewCapacityError, previewAppDeleteAuthority, requireAppDeleteAccess } from '../../../../modules/platform/api/graphql/schema/appDeleteAccess.js';
 import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from '../../../../modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.js';
@@ -17,7 +18,6 @@ import { withReconciledNodeRead } from '../../../../modules/core/lib/includes/re
 import { resolveNodeContent } from '../../../../modules/core/lib/includes/resolveNodeContent.js';
 import { lintWarningPage, lintWarningPageForNodeId } from '../../../../modules/platform/lib/bootPromptLint.js';
 import { lintSpec } from '../../../../modules/specs/lib/specLint.js';
-import { sharedOrganizations } from '../../../../modules/auth/api/graphql/schema/sharedOrganizations.js';
 import { projectGovernedKind } from '../../../../modules/core/lib/edgeGovernedKind.js';
 import { revisionApprovalOf } from '../../../../modules/core/lib/nodeApproval.js';
 import { isAppKeyInventoryReader } from '../../../../modules/platform/api/graphql/schema/appKeyManagement.js';
@@ -79,7 +79,6 @@ import { publicAssetUrl, isPublicHotlinkEnabled } from '../../../../modules/core
 import { canManageAssetPublicLink, PUBLIC_LINK_MEMORY_SELECT } from '../../../../modules/core/lib/asset/publicLink.js';
 import {
   canSeeUserPersonalFields,
-  canSeeOrgMemberRole,
 } from '../../../../modules/auth/lib/auth/userVisibility.js';
 import { Prisma, type AgentVisibility, type NodeContentValidationAuthorCheck, type NodeContentValidationOutcome } from '../../../../generated/prisma/index.js';
 import {
@@ -113,9 +112,6 @@ import {
   holdsContentReadIndependently,
   canWriteMemoryRecord,
   CONTENT_RAW_DEFAULT,
-  PAGE_ARGS_DEFAULT,
-  pageArgs,
-  pageEnvelope,
 } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import {
   loadAppUrn,
@@ -139,7 +135,6 @@ import { loadValidationTaskSet } from '../../../../modules/core/api/graphql/sche
 import { tickBatch } from '../../../../modules/team/api/graphql/schema/tickBatch.js';
 import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.js';
 import { publicReadableMemoryWhere } from '../../../../modules/auth/lib/orgDiscoverability.js';
-import { memoryRowToRef, agentRowToRef, publicOrgMemoryScope, publicOrgAgentScope } from '../../../../modules/auth/api/graphql/schema/publicRefs.js';
 import { WORKLOG_LOC } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMembership.js';
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
@@ -1360,6 +1355,9 @@ function portalUrlOfEntity(kind: 'memory' | 'agent' | 'app', stored: string | nu
   try { rendered = emitEntityUrnV2(kind, stored); } catch { return null; }
   return portalUrlForUrn(rendered);
 }
+
+// #6153: auth's own type resolvers are reached through its manifest.
+const authTypes = moduleManifests.auth.graphql.resolvers;
 
 export const typeResolvers = {
   ...servedPromptTypeResolvers,
@@ -2653,87 +2651,9 @@ export const typeResolvers = {
   // was a timestamp, and since #205 those serialize through the DateTime
   // scalar. On UserApiKey, `userId` remains intentionally NOT exposed in the
   // GraphQL type (025-oauth-for-mcp, PR-137 delta D1).
-  // #562: the current request's principal. `principalType`/`appId`/`agentId`
-  // resolve from the source object the Query.authContext resolver returns;
-  // `user` and `apiKey` are loaded lazily from the ids it threaded so the
-  // fields cost nothing when the client doesn't select them. `user` is the
-  // full User type, so it inherits the same PII field-gating as `me` (the
-  // viewer IS the user here, so name/email are visible to them).
-  AuthContext: {
-    user: (
-      src: { userId: string | null },
-      _: unknown,
-      ctx: Context,
-    ) => (src.userId ? ctx.db.user.findUnique({ where: { id: src.userId } }) : null),
-    apiKey: (
-      src: { apiKeyId: string | null },
-      _: unknown,
-      ctx: Context,
-    ) => (src.apiKeyId ? ctx.db.userApiKey.findUnique({ where: { id: src.apiKeyId } }) : null),
-  },
-  // #384: a member's org role is itself gated. Visible only to the member
-  // themselves, platform admins, and co-members whose own role in that org is
-  // ADMIN/OWNER. Withheld (null) otherwise — so a READER/CONTRIBUTOR member
-  // can't read everyone else's role off the member list. Other OrgMember
-  // fields keep default resolution.
-  OrgMember: {
-    role: async (
-      m: { userId: string; organizationId: string; role: string },
-      _: unknown,
-      ctx: Context,
-    ) => ((await canSeeOrgMemberRole(ctx, m)) ? m.role : null),
-  },
   User: {
-    sharedOrganizations: (u: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) =>
-      sharedOrganizations(u.id, args, ctx),
-    // Canonical hrn:user:<handle> URN (spec cor:urn:010:01) — lowercase, and
-    // null for a handle-less or not-URN-legal (grandfathered) handle.
-    urn: (u: { handle?: string | null }) => userUrn(u.handle),
-    // #1522: a readable relation (such as AppMember.user) can carry a User
-    // who is not readable through Query.user. Keep identity available, while
-    // checking the target User before resolving account and policy data.
-    policy: async (u: { id: string; policy?: unknown }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.policy ?? null) : null,
-    identityProvider: async (u: { id: string; identityProvider?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.identityProvider ?? null) : null,
-    externalId: async (u: { id: string; externalId?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.externalId ?? null) : null,
-    externalAppId: async (u: { id: string; externalAppId?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.externalAppId ?? null) : null,
-    linkedAt: async (u: { id: string; linkedAt?: Date | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.linkedAt ?? null) : null,
-    roles: async (u: { id: string; roles?: string[] }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.roles ?? []) : [],
-    maxReferrals: async (u: { id: string; maxReferrals?: number | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.maxReferrals ?? null) : null,
-    // #384: field-level visibility. name/email are PII — withheld (null)
-    // from any viewer who isn't the user themselves, a platform admin, or a
-    // co-member of one of the user's orgs. Applied here so EVERY surface that
-    // returns a User (searchUsers, me, OrgMember.user, MemoryShare.*, the
-    // public invitation.sender, …) gets the same guarantee server-side.
-    name: async (u: { id: string; name?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.name ?? null) : null,
-    email: async (u: { id: string; email?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.email ?? null) : null,
-    // #837: provider subject ids, behind the SAME #384 gate as name/email.
-    // They are opaque identifiers rather than addresses, but they are still
-    // account-linkage data — ungated they let any caller correlate a Hadron
-    // account with a Google/Apple identity across services. The stated use
-    // case (pre-merge duplicate triage) is a platform admin or the user
-    // themselves, both of which this gate admits, so nothing is lost.
-    //
-    // `externalId` and other account metadata use the #384 gate as of #1522.
-    googleId: async (u: { id: string; googleId?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.googleId ?? null) : null,
-    appleId: async (u: { id: string; appleId?: string | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.appleId ?? null) : null,
-    // #2574 (Holger V28, hrn:node:hadronmemory.com:specs:cor:acl:070:01): the
-    // numeric GitHub id sits with name and email behind the SAME #384 gate;
-    // only admin duplicate triage uses it. `githubUsername` and `avatarUrl`
-    // are identity, so they stay default-resolved for any signed-in viewer
-    // and the username stays the public search key of cor:acl:070:02.
-    githubId: async (u: { id: string; githubId?: number | null }, _: unknown, ctx: Context) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.githubId ?? null) : null,
+    // auth's own fields of User come from its manifest; the field that points to platform's Apps stays here.
+    ...authTypes.User,
     // 008-agent-installation: User↔App memberships. Resolves to a non-empty
     // list only when the queried User is the authenticated user (mirrors
     // 005's User.agentSubscriptions resolver-side gate).
@@ -2817,6 +2737,8 @@ export const typeResolvers = {
     },
   },
   Organization: {
+    // auth's own fields of Organization come from its manifest; the fields that point to the modules above stay here.
+    ...authTypes.Organization,
     /**
      * #2557: a subscription row is not itself a memory read grant. Filter its
      * memory through the shared record gate (cor:acl:010:01) before exposing
@@ -2863,7 +2785,6 @@ export const typeResolvers = {
       });
       return filterReadableMemoryRecords(ctx, rows);
     },
-    hasGithubAppPrivateKey: (o: { githubAppPrivateKeyEncrypted?: string | null }) => !!o.githubAppPrivateKeyEncrypted,
     apps: async (org: { id: string; apps?: unknown[] }, _: unknown, ctx: Context) => {
       // An Organization may be nested under a readable Memory even when its
       // Apps are not. Scope each returned App to its own read audience.
@@ -2926,52 +2847,6 @@ export const typeResolvers = {
         where: { orgId: org.id },
         orderBy: { createdAt: 'asc' },
       });
-    },
-    // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
-    // to canonical spec-021 double-colon form for both legacy and migrated rows.
-    urn: (o: { urn?: string | null }) => {
-      if (!o.urn) throw new Error('Organization URN is required but not found (partial query?)');
-      return safeCanonicalUrn('org', o.urn);
-    },
-  },
-  // cor:acl:080:02 — sanitized public view of a discoverable org. Only the org's
-  // PUBLIC footprint is exposed; nothing here traverses to members / private
-  // memories / apps / credentials. The parent object is already gated to a
-  // discoverable org by Query.publicOrganization.
-  PublicOrganization: {
-    urn: (o: { urn?: string | null }) => {
-      if (!o.urn) throw new Error('Organization URN is required but not found (partial query?)');
-      return safeCanonicalUrn('org', o.urn);
-    },
-    // #3873 (cor:api:120:04): the plain fields are bounded to the default page, superseded by the `...Page` siblings
-    // below. Both read through ONE scope per kind, so a page, its total and the plain field cannot disagree about which
-    // rows the public gate admits. Order is (name, id): the id tiebreak keeps rows with equal names from skipping or
-    // repeating across pages.
-    publicMemories: async (o: { id: string }, _: unknown, ctx: Context) => {
-      const rows = await ctx.db.memory.findMany({ ...publicOrgMemoryScope(o.id), take: PAGE_ARGS_DEFAULT });
-      return rows.map(memoryRowToRef);
-    },
-    publicAgents: async (o: { id: string }, _: unknown, ctx: Context) => {
-      const rows = await ctx.db.agent.findMany({ ...publicOrgAgentScope(o.id), take: PAGE_ARGS_DEFAULT });
-      return rows.map(agentRowToRef);
-    },
-    publicMemoriesPage: async (o: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
-      const { take, skip } = pageArgs(args);
-      const scope = publicOrgMemoryScope(o.id);
-      const [total, rows] = await ctx.db.$transaction([
-        ctx.db.memory.count({ where: scope.where }),
-        ctx.db.memory.findMany({ ...scope, take, skip }),
-      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      return pageEnvelope(rows.map(memoryRowToRef), total, skip);
-    },
-    publicAgentsPage: async (o: { id: string }, args: { limit?: number | null; offset?: number | null }, ctx: Context) => {
-      const { take, skip } = pageArgs(args);
-      const scope = publicOrgAgentScope(o.id);
-      const [total, rows] = await ctx.db.$transaction([
-        ctx.db.agent.count({ where: scope.where }),
-        ctx.db.agent.findMany({ ...scope, take, skip }),
-      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
-      return pageEnvelope(rows.map(agentRowToRef), total, skip);
     },
   },
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
