@@ -21,7 +21,6 @@ import {
 } from '../../../controller/operations/deleteUser.js';
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
-import { dispatchChatToolTeardown } from '../../../../platform/lib/chatToolTeardown.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import {
@@ -446,19 +445,19 @@ export const orgMutations = {
       // (#677) — the ONE org soft-delete cascade, shared with deleteUser's
       // sole-member-org branch (see softDeleteOrganizationCore for the
       // idempotency + secret-sweep rationale).
-      const { teardowns, limitChanges } = await withAuthorizedTx(
+      const { afterCommit, limitChanges } = await withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedId }],
         async (txCtx) => { requireRole(txCtx, 'ADMIN'); },
         async (tx) => {
           const limitChanges: OwnerLimitChange[] = [];
-          const teardowns = await softDeleteOrganizationCore(tx, resolvedId, undefined, ctx.userId ?? ctx.clientId ?? null, limitChanges);
-          return { teardowns, limitChanges };
+          const afterCommit = await softDeleteOrganizationCore(tx, resolvedId, undefined, ctx.userId ?? ctx.clientId ?? null, limitChanges);
+          return { afterCommit, limitChanges };
         },
         { lockMode: 'exclusive', allowDeletedOrg: true },
       );
       // #4828: after the commit, once authorization has been judged, ask the Telegram and Slack tools to drop their side.
-      dispatchChatToolTeardown(teardowns);
+      afterCommit();
       logOwnerLimitChanges(ctx.userId ?? ctx.clientId ?? null, limitChanges);
       return true;
     },

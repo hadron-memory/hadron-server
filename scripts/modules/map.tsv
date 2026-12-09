@@ -109,6 +109,7 @@ src/composition/test/namespace1137.test.ts	composition
 src/composition/test/noLiteralNulBytes.test.ts	composition
 src/composition/test/nullContext3705.test.ts	composition
 src/composition/test/nullContext3923.test.ts	composition
+src/composition/test/ownerDeletionNeeds6153.test.ts	composition
 src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
@@ -313,11 +314,17 @@ src/modules/auth/auth/user-app-resolution.test.ts	auth
 src/modules/auth/auth/user-app-resolution.ts	auth
 src/modules/auth/auth/userProvision.test.ts	auth
 src/modules/auth/auth/userProvision.ts	auth
+src/modules/auth/controller/operations/__fixtures__/deleteUserStatementOrder6153.by-admin.txt	auth
+src/modules/auth/controller/operations/__fixtures__/deleteUserStatementOrder6153.everything.txt	auth
+src/modules/auth/controller/operations/__fixtures__/deleteUserStatementOrder6153.plain.txt	auth
+src/modules/auth/controller/operations/__fixtures__/deleteUserStatementOrder6153.refused.txt	auth
+src/modules/auth/controller/operations/__fixtures__/deleteUserStatementOrder6153.shared.txt	auth
 src/modules/auth/controller/operations/deleteUser.ts	auth
 src/modules/auth/controller/operations/deleteUserCrossed4690.test.ts	auth
 src/modules/auth/controller/operations/deleteUserMintRace5585.test.ts	auth
 src/modules/auth/controller/operations/deleteUserPasskeys1631.test.ts	auth
 src/modules/auth/controller/operations/deleteUserSignIns5574.test.ts	auth
+src/modules/auth/controller/operations/deleteUserStatementOrder6153.test.ts	auth
 src/modules/auth/controller/operations/mergeUsers.actorRefs1416.test.ts	auth
 src/modules/auth/controller/operations/mergeUsers.actorRefsRace1416.test.ts	auth
 src/modules/auth/controller/operations/mergeUsers.apiKeys5538.test.ts	auth
@@ -460,6 +467,7 @@ src/modules/auth/needs.ts	auth
 src/modules/auth/test/beginPendingSignIn.ts	auth
 src/modules/auth/test/cleanDbInvitations2965.test.ts	auth
 src/modules/auth/test/credentialContext.ts	auth
+src/modules/auth/test/deletionRecording.ts	auth
 src/modules/auth/test/integration/025-oauth-authorize.test.ts	auth
 src/modules/auth/test/integration/025-oauth-register.test.ts	auth
 src/modules/auth/test/integration/025-oauth-token-race.test.ts	auth
@@ -914,6 +922,7 @@ src/modules/core/controller/operations/createMemoryShare.ts	core
 src/modules/core/controller/operations/createNode.test.ts	core
 src/modules/core/controller/operations/createNode.ts	core
 src/modules/core/controller/operations/deleteMemoryShare.ts	core
+src/modules/core/controller/operations/erasePersonMemories.ts	core
 src/modules/core/controller/operations/extractCarriesFreshSignals.test.ts	core
 src/modules/core/controller/operations/extractParentNode.ts	core
 src/modules/core/controller/operations/findGraph.test.ts	core
@@ -2125,6 +2134,7 @@ src/modules/platform/controller/operations/ensureAgentSubscription.test.ts	platf
 src/modules/platform/controller/operations/ensureAgentSubscription.ts	platform
 src/modules/platform/controller/operations/ensureAppMember.test.ts	platform
 src/modules/platform/controller/operations/ensureAppMember.ts	platform
+src/modules/platform/controller/operations/erasePersonData.ts	platform
 src/modules/platform/controller/operations/joinApp.ts	platform
 src/modules/platform/controller/operations/leaveApp.ts	platform
 src/modules/platform/controller/operations/listAgentAssets.test.ts	platform
