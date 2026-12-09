@@ -377,15 +377,6 @@ test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageProject
 test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjection5510.test.ts	1
 test-mock	src/modules/analytics/api/graphql/schema/resolvers.accountUsageProjectionKeyTx3907.test.ts	1
 test-mock	src/modules/analytics/api/graphql/schema/resolvers.teamSpaceHelperTenant95.test.ts	1
-test-mock	src/modules/auth/api/graphql/authenticationStatus3532.test.ts	1
-test-mock	src/modules/auth/api/graphql/impersonationReadOnlyStatus3374.test.ts	1
-test-mock	src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts	2
-test-mock	src/modules/auth/api/graphql/schema/resolvers.handleCollision2868.test.ts	2
-test-mock	src/modules/auth/auth/oauthConsentDeletedUser5540.test.ts	1
-test-mock	src/modules/auth/auth/oauthConsentLiveness5585.test.ts	1
-test-mock	src/modules/auth/mcp/server.rateLimit1793.test.ts	2
-test-mock	src/modules/auth/mcp/server.whoamiPrincipal4290.test.ts	2
-test-mock	src/modules/auth/test/integration/onboarding-org-member-access.test.ts	2
 test-mock	src/modules/billing/api/billingOnlyPrincipal5097.test.ts	1
 test-mock	src/modules/billing/api/billingOwnerLimits5114.test.ts	1
 test-mock	src/modules/billing/api/graphql/schema/resolvers.importCreditGate5023.test.ts	1

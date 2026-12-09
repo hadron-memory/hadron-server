@@ -13,8 +13,6 @@ import { APP_KEY_PREFIX, hashAppKey } from '../middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { DEFAULTS } from '../lib/rateLimit/config.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js',()=>({syncGraphFromGithub:vi.fn().mockResolvedValue({error:null})}));
 let server:Server|undefined,client:Client|undefined;
 const lifetime = new FixtureLifetime();
 const resources = {
@@ -153,7 +151,6 @@ fixtureIt('#1793 live manifest/key disagreement refuses readiness without restar
   } finally {process.env.RATE_LIMIT_KEYRING=initial;}
 });
 
-
 fixtureIt('#1793 merged /ready keeps startup and stopping precedence and rejects a live key mismatch',async()=>{
   const {beginRateKeyOverlap}=await import('../lib/rateLimit/lifecycle.js');
   const initial=process.env.RATE_LIMIT_KEYRING!;
@@ -177,7 +174,6 @@ fixtureIt('#1793 merged /ready keeps startup and stopping precedence and rejects
     expect(await stopped.json()).toEqual({ok:false,error:'stopping'});
   } finally {process.env.RATE_LIMIT_KEYRING=initial;}
 });
-
 
 fixtureIt('#1793 transient policy read failure leaves /ready healthy when the DB probe answers',async()=>{
   server=httpServer(await createServer({readiness:{startup:()=> 'settled',stopping:()=>false}}));
