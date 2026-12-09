@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { signJwt } from '../../auth/auth/jwt.js';
 

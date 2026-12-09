@@ -7,7 +7,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../test/mergeConsent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { createSignIn } from '../../auth/signIn.js';
 import { mintUserApiKey } from '../../middleware/auth.js';

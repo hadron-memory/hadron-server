@@ -27,7 +27,7 @@
 import { GraphQLError } from 'graphql';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { recordUrnRename } from '../../core/lib/urnAlias.js';
-import { reclaimTombstonedMemory } from './questions/memoryContainment.js';
+import { reclaimTombstonedMemory } from '../../core/lib/memoryRemoval.js';
 
 /** The owner columns every tenanted row carries (exactly one is non-null). */
 export interface OwnerColumns {

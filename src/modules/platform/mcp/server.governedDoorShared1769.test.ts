@@ -18,7 +18,7 @@ import { serveEveryAgent } from '../test/servedBootPrompt.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

@@ -90,7 +90,7 @@ describe('#5389 red: a share on an App personal memory grants its role', () => {
     expect(node?.content).toBe('app personal note');
   });
 
-  it('effectiveAccess agrees: a MEMORY_SHARE grant at the share\'s role, with no subscription (drift tell, CLAUDE.md)', async () => {
+  it('effectiveAccess agrees: a MEMORY_SHARE grant at the share\'s role, with no subscription (drift tell, AGENTS.md)', async () => {
     const urn = (await db.memory.findUniqueOrThrow({ where: { id: appPersonal }, select: { urn: true } })).urn;
     const asOwner = ctx(owner);
     const reader = await Q.effectiveAccess(null, { user: grantee, resource: `hrn:memory:${urn}` }, asOwner);

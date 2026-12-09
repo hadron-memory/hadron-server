@@ -23,7 +23,6 @@ import {
   AppRunNotFoundError,
   EdgeNotFoundError,
   InvalidChunkConfigError,
-  MemoryNotFoundError,
   NodeNotFoundError,
   NodeRevisionNotFoundError,
   OrganizationNotFoundError,
@@ -32,6 +31,7 @@ import {
   UserNotFoundError,
   WorkerNotFoundError,
 } from '../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../modules/core/lib/asset/gate.js';
 import { SessionExpiredError } from '../../../modules/core/lib/nodeCrypto.js';
 import { AssetUploadError } from '../../../modules/core/controller/operations/beginAssetUpload.js';
 import { SetAssetEnabledError } from '../../../modules/platform/controller/operations/setAgentAssetUploadEnabled.js';

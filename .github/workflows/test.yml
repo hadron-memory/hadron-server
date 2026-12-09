@@ -5,7 +5,7 @@ name: Unit Tests
 # none of these jobs, and marking it ready (ready_for_review) starts a run.
 # There is no run on a push to main. After a merge through the merge queue, the
 # queue's run is on the same commit; a direct push to main (a ruleset bypass
-# actor) gets no run at all (CLAUDE.md, Merge notes). The
+# actor) gets no run at all (AGENTS.md, Merge notes). The
 # parent issue (#148) was filed because the suite drifted to 67
 # failures across 12 files over four spec-025 PRs without anyone
 # noticing — nothing in CI was treating unit-test failures as
@@ -26,7 +26,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
 
-# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see CLAUDE.md, Merge notes (#4819).
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see AGENTS.md, Merge notes (#4819).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

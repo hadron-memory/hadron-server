@@ -18,7 +18,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolveMemoryNodeRoleRule } from '../../lib/governedRole.js';
 

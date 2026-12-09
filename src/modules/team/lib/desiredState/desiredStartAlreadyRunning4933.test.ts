@@ -13,7 +13,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';

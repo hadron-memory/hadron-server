@@ -26,7 +26,7 @@
       "archived": false,
       "files": 1416,
       "matchingPaths": {
-        "CLAUDE.md": 1,
+        "AGENTS.md": 1,
         "prisma/migrations/20261005020000_app_agent_sessions_expire/migration.sql": 1,
         "prisma/schema.prisma": 3,
         "scripts/check-urn-rename-aliased.mjs": 1,

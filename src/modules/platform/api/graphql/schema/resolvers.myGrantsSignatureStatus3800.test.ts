@@ -20,7 +20,7 @@ import { clearSignatureVerifyCache } from '../../../../auth/lib/signing/verify.j
 import { insertSoftPasskey, softPasskey } from '../../../../auth/test/softPasskey.js';
 import { grantFieldResolvers } from './resolvers.grant.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

@@ -14,7 +14,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
-import { closeHttpListenerForShutdown } from '../../../shared/lib/httpShutdown.js';
+import { closeHttpListenerForShutdown } from '../../../composition/lib/httpShutdown.js';
 import { mcpTransportStateForTests } from '../../../composition/mcp/server.js';
 
 /** Lets a test hold a POST /mcp suspended inside the role refresh (in flight on its transport). */

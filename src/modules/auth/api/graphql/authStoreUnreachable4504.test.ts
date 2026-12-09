@@ -29,7 +29,7 @@ import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { resolveCredentialContextWithStatus } from '../../middleware/auth.js';
 import { assignRequestId } from '../../../../shared/lib/requestContext.js';
-import { internalFaultErrorHandler } from '../../../../shared/lib/internalFault.js';
+import { internalFaultErrorHandler } from '../../../../composition/lib/internalFaultErrorHandler.js';
 import { AUTH_STORE_UNREACHABLE_MESSAGE } from '../../lib/authStoreBusy.js';
 import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
 

@@ -34,7 +34,7 @@ import { ensureChannelWithRoot } from '../lib/channels.js';
 import { readAgentServedBootPrompt } from '../api/graphql/schema/resolvers.bootPromptPointer.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));

@@ -27,7 +27,7 @@
  *    Holger before the apply (Victor, the #4179 FIT note). Old grants of a reinstalled agent may still read live; that residual against R2 is
  *    accepted for this PR.
  *  - Once #4180 lands, backfilled rows carry its "reason not recorded" value (a follow-up on that issue, not built here).
- * Running it in production needs its own register grant (CLAUDE.md, "Production database"); this file only ships the tool.
+ * Running it in production needs its own register grant (AGENTS.md, "Production database"); this file only ships the tool.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { ALREADY_ENDED } from './departure.js';

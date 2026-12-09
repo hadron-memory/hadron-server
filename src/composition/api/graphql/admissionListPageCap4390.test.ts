@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { absDirsOf } from '../../../shared/test/layout.js';
 import { buildSchema, getNullableType, isListType, parse, type GraphQLObjectType } from 'graphql';
 import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../test/startServerFixture.js';
 import { mintUserApiKey } from '../../../modules/auth/middleware/auth.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';

@@ -75,7 +75,7 @@ describe('commandNamesFiles', () => {
   });
 
   it('counts the ways of narrowing a run that name no file as a whole-suite run', () => {
-    // Stated in CLAUDE.md: only positional files or directories switch the slow tests on.
+    // Stated in AGENTS.md: only positional files or directories switch the slow tests on.
     expect(commandNamesFiles(argv('run', '--dir', 'src/modules/auth/lib/rateLimit'))).toBe(false);
     expect(commandNamesFiles(argv('run', '--changed', 'HEAD^1'))).toBe(false);
   });

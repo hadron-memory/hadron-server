@@ -21,7 +21,7 @@ import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
 import { withCompileWrite } from '../../../lib/bootPrompt.js';
 import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const server = new ApolloServer<Context>({ typeDefs, resolvers });

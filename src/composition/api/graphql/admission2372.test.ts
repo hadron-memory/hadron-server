@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { resolvers } from './schema/resolvers.js';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../test/startServerFixture.js';
 type Body = { errors?: Array<{ extensions: { code: string; limit: string; max: number } }> };
 const readBody = async (response: Response): Promise<Body> => await response.json() as Body;
 const query = readFileSync(new URL('../../../modules/core/api/graphql/nodeFind2372.graphql', import.meta.url), 'utf8');

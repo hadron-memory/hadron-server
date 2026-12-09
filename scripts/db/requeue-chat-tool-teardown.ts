@@ -8,7 +8,7 @@
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/requeue-chat-tool-teardown.ts --id <intent id> --apply
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/requeue-chat-tool-teardown.ts --all --apply
  *
- * Run under a register grant, never on the strength of this file or the PR that adds it (CLAUDE.md, "Production database").
+ * Run under a register grant, never on the strength of this file or the PR that adds it (AGENTS.md, "Production database").
  * Ops-script only: no GraphQL, CLI or MCP surface, so nothing here widens who can see a connection (cor:int:030:03). Without
  * `--apply` it lists and writes nothing; the listing carries ids and handles (kind, provider, the tool's connection id), never a
  * token. Only a CAPPED intent is touched: a pending or confirmed one is not.

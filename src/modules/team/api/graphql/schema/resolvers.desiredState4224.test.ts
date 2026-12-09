@@ -16,7 +16,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { declareAllStopLanes } from '../../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../../test/stopLanes.js';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { decideDesiredState, type DesiredStateFacts } from '../../../lib/desiredState/desiredState.js';

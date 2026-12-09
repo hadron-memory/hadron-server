@@ -18,7 +18,7 @@
  * Safe to repeat and beside live writers: a batch is one guarded updateMany that re-checks the scope on every row it writes, so a second apply
  * finds nothing and a file restored or a memory restored meanwhile is never touched. Batches are `BATCH_SIZE` rows.
  *
- * NO production run, not even the dry run, is granted by this file: it needs its own register grant (CLAUDE.md, "Production database").
+ * NO production run, not even the dry run, is granted by this file: it needs its own register grant (AGENTS.md, "Production database").
  * Output is counts, byte totals and owner ids, never a filename or storage key.
  *
  * Exit codes: 0 done (dry run: nothing to do, or reported); 1 failed; 2 usage.

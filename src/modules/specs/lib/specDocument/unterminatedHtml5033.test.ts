@@ -13,7 +13,7 @@ import { escapeUnterminatedHtml } from './unterminatedHtml.js';
 import { renderSpecDocument, type DocInput, type DocPart } from './render.js';
 
 const part = (loc: string, body: string | null, name = 'Rule: Entry'): DocPart => ({
-  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' }, minted: false,
+  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' },
 });
 const doc = (parts: DocPart[], feature: DocPart = part('fx:110', 'Feature body.', 'Feature: F')): DocInput =>
   ({ memory: 'synthetic:specs', renderedAt: new Date('2026-11-06T00:00:00Z'), feature, parts, links: new Map() });

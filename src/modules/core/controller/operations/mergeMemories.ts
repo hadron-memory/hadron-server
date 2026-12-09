@@ -10,7 +10,7 @@ import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
 import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { carryThreadsInTx, preflightMergeComments, refuseLiveThreadsOnFold } from '../../lib/comments/merge.js';
 import { assertBatchMutable, assertMemoryBulkMutable, assertNoProtectedReach } from '../../lib/bulkMutationGate.js';
-import { assertNoQuestionMemoryRemoval } from '../../../platform/lib/questions/memoryContainment.js';
+import { assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
 import { lockMemoriesForChannelChange, lockMemoryForChannelChange } from '../../../platform/lib/channels.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { computeContentHash } from '../../lib/contentHash.js';
@@ -1032,7 +1032,7 @@ async function runMerge(
       await lockMergeMemoryRows(tx, 'delete-source', false);
       await assertNoProtectedReach(tx, sourceMemoryId, 'all', 'delete');
       // #1468 — the source memory's deletion: whatever the batches left.
-      await assertNoQuestionMemoryRemoval(tx, sourceMemoryId, 'merge out of its corpus');
+      await assertMemoryMayBeRemoved(tx, sourceMemoryId, 'merge out of its corpus');
       const deletedAt = new Date();
       await tx.memory.update({ where: { id: sourceMemoryId }, data: { deletedAt } });
       // #5124: a merge does not move files, so the source memory's files are deleted with it, at the same instant.

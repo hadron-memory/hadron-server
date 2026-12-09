@@ -16,7 +16,7 @@ import { getAccessibleMemoryIds, holdsContentReadIndependently } from '../../../
 import { registerOwnRightReader, judgeAppLinks } from '../../../lib/appMemoryLinks.js';
 import { canReadMemory, canWriteToMemory, getMemoryAccess } from '../../../../core/mcp/access-control.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';

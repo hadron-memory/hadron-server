@@ -6,7 +6,8 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -282,7 +283,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
       const result = await server.executeOperation(
         { query: `mutation($i:UpdateNodeInput!){updateNode(input:$i){id memoryId loc name revision description abstract tags content data
           storedBytes revisionBytes memory{id} outgoingEdges{id} incomingEdges{id} asset{id} signingRequests{id} signingRequestsPage{items{id} total hasMore nextCursor} commentSummary{comments openThreads oldestOpenThreadAt}
-          approvalStatus{state approval{revision}} mintStatus{minted mintedByInfo} authorship{__typename} createdByWorker{id} updatedByAgent{id} updatedByUser{handle}
+          approvalStatus{state approval{revision}} authorship{__typename} createdByWorker{id} updatedByAgent{id} updatedByUser{handle}
           contentValidation{state} signatureStatus{state signatures{id}}}}`, variables: { i: { install: f.install, loc: 'prompts:lane', description: 'only-this' } } },
         { contextValue: ctx },
       );
@@ -303,7 +304,6 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
         updatedByUser: null });
       expect(out.commentSummary).toEqual({ comments: 0, openThreads: 0, oldestOpenThreadAt: null });
       expect(out.approvalStatus).toEqual({ state: 'NOT_APPLICABLE', approval: null });
-      expect(out.mintStatus).toEqual({ minted: false, mintedByInfo: null });
       // And it really was applied.
       expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).description).toBe('only-this');
     } finally { await server.stop(); }

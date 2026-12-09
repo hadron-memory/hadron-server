@@ -1,6 +1,6 @@
 -- Pre-`prisma db push` transitions.
 --
--- The dev and test DBs carry NO migration history (CLAUDE.md, "Local Postgres
+-- The dev and test DBs carry NO migration history (AGENTS.md, "Local Postgres
 -- setup"): they are built and synced with `prisma db push`. That works for
 -- ordinary additive changes, but `db push` cannot add a REQUIRED column with no
 -- default to a table that already has rows — Postgres rejects it — so a schema

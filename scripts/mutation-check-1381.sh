@@ -37,7 +37,7 @@ src/modules/analytics/api/graphql/schema/resolvers.usageEvents.access.test.ts
 src/modules/core/controller/operations/listMemoryAssets.test.ts
 src/modules/auth/api/graphql/schema/resolvers.effectiveAccess.test.ts
 src/modules/platform/api/graphql/schema/resolvers.userOwnedAgent.test.ts
-src/modules/auth/api/graphql/schema/resolvers.impersonation.test.ts"
+src/modules/core/test/integration/resolvers.impersonation.test.ts"
 
 BAD=0
 SURVIVORS=0

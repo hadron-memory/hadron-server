@@ -52,17 +52,19 @@ describe('who fills what `auth` asks', () => {
   // file would fail to load. What the test setup alone provides is pinned where no composition is loaded
   // (`auth/lib/userHandle.test.ts`, `auth/lib/entityRef/orgRef.test.ts`).
   it('the composition names one module for each slot, and fills them again after they were emptied', () => {
+    // The slots for deleting an owner are pinned in `ownerDeletionNeeds6153.test.ts`.
     const filled = { refuseReservedHandle: ['platform'], organizationsOnceNamed: ['core'] };
-    expect(authNeeds.providers()).toEqual(filled);
+    expect(authNeeds.providers()).toMatchObject(filled);
     restore = authNeeds.clearForTests();
-    expect(authNeeds.providers()).toEqual({ refuseReservedHandle: [], organizationsOnceNamed: [] });
+    expect(authNeeds.providers()).toMatchObject({ refuseReservedHandle: [], organizationsOnceNamed: [] });
     provideAuthNeeds();
-    expect(authNeeds.providers()).toEqual(filled);
+    expect(authNeeds.providers()).toMatchObject(filled);
   });
 
-  it('declares no required slot: a server without those modules starts', () => {
+  it('these two slots are optional: neither is among the slots a server cannot start without', () => {
     restore = authNeeds.clearForTests();
-    expect(authNeeds.unfilled()).toEqual([]);
+    expect(authNeeds.unfilled()).not.toContain('refuseReservedHandle');
+    expect(authNeeds.unfilled()).not.toContain('organizationsOnceNamed');
   });
 
   it('refuses a second module for a slot that has one', () => {

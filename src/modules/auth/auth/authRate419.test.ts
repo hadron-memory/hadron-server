@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
-import { createServerOnCleanDb, closeServerIfStarted } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb, closeServerIfStarted } from '../../../composition/test/startServerFixture.js';
 import { withinOneRateWindow, RATE_WINDOW_TEST_TIMEOUT_MS } from '../../../shared/test/rateWindow.js';
 import { signJwt } from './jwt.js';
 import { issueLoginCode } from './authHandoff.js';

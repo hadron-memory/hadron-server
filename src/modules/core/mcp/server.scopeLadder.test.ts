@@ -3,7 +3,7 @@
  *
  * Pinned: with no memory selector, hadron_find_nodes runs under the active App
  * (`app`) and SAYS so; an explicit memoryUrn outranks the ambient rung (the
- * call every project's CLAUDE.md makes must keep working); `scope: "global"`
+ * call every project's AGENTS.md makes must keep working); `scope: "global"`
  * is the org view; hadron_set_active_scope is rung 2, persisted and restored
  * re-authorized; hadron_search carries the same line.
  */

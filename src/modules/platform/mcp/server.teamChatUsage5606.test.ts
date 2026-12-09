@@ -34,7 +34,7 @@ import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { drainNodeUsage } from '../../analytics/lib/usageRecorder.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

@@ -8,12 +8,10 @@
  * of being recoverable only by parsing the message. Adding a not-found here
  * needs nothing in formatError — that is the point of mapping the base class.
  *
- * MemoryNotFoundError lives in `src/modules/core/lib/asset/gate.ts` from spec 006
- * and is re-exported from here for callers that import from one
- * place.
+ * MemoryNotFoundError is `core`'s (`src/modules/core/lib/asset/gate.ts`, from spec 006) and is imported from there:
+ * `shared` imports no module (#6153, Q4), so it does not pass it on.
  */
 
-export { MemoryNotFoundError } from '../../../modules/core/lib/asset/gate.js';
 export { EntityNotFoundError } from './entityNotFound.js';
 
 import { EntityNotFoundError } from './entityNotFound.js';
@@ -369,9 +367,8 @@ export class InvalidChunkConfigError extends Error {
   }
 }
 
-// Re-export from sibling modules so callers can import error classes
-// from a single place.
-export { InvalidLocError } from '../../../modules/core/lib/validateLoc.js';
+// Re-export from sibling files so callers can import error classes
+// from a single place. (`InvalidLocError` is `core`'s: import it from `core/lib/validateLoc.js`.)
 export {
   UrnNotQualifiedError,
   type ExpectedUrnType,

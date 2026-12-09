@@ -149,7 +149,7 @@ async function measuredRead(scope: 'abstract' | 'all', refs: string[], form: 'pk
  * #3872: the byte-exact hashes below hold only where the test database's collation is en_US.UTF-8 (libc):
  * the `Referenced by` order is collation-dependent. On any other database this group refuses ONCE, before
  * a golden comparison runs, with the observed and required collation and the setup remedy (see
- * src/test/goldenCollation3872.ts and "Local Postgres setup" in CLAUDE.md). The baselines are never
+ * src/test/goldenCollation3872.ts and "Local Postgres setup" in AGENTS.md). The baselines are never
  * canonicalised: they pin the current output, including intentional contract changes.
  */
 describe('#2774 golden projection (requires the en_US.UTF-8 database collation, #3872)', () => {

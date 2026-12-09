@@ -496,8 +496,6 @@ export const nodeApprovalFieldResolvers = {
         approval: currentApproval,
       };
     },
-    /** #6252: the old record is retained in storage but no longer exposed. */
-    mintStatus: (_n: { id: string; memoryId?: string }, _args: unknown, _ctx: Context) => ({ minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null }),
   },
   NodeApproval: {
     approvedBy: (a: NodeApprovalRecord, _: unknown, ctx: Context) =>

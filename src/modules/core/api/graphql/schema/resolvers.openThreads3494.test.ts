@@ -1,7 +1,8 @@
 /** #3494: the same open-root state set must be filtered before candidate caps and counted once. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { seedRootNode, cleanDb, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { seedRootNode, cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { postgresRetrievalProvider as provider } from '../../../lib/retrieval/postgres.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

@@ -16,7 +16,6 @@ const part = (loc: string, name: string, kind: Kind): DocPart => ({
   superseded: kind === 'superseded',
   supersededBy: kind === 'superseded' ? ['fx:110:replacement'] : [],
   approval: { state: 'NOT_APPROVED' },
-  minted: false,
 });
 
 /** The colliding parts carry no links; an ordinary `fx:110:zz-linker` part, the feature body and its tail link to each. */

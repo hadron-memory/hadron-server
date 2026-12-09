@@ -132,7 +132,7 @@ import {
   toUsageNodeRef,
   toUsageNodeRefs,
 } from '../../../../analytics/lib/usageRecorder.js';
-import { approvalStatePrismaWhere, mintedPrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
+import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
@@ -202,8 +202,6 @@ export interface FindNodesArgs {
     where?: NodeWhere | null;
     /** #1591 */
     approvalState?: NodeApprovalState | null;
-    /** #1591 */
-    minted?: boolean | null;
   } | null;
   fields?: string[] | null;
   sort?: 'relevance' | 'loc' | 'seq' | 'updatedAt' | null;
@@ -347,8 +345,6 @@ type AppNodesFilter = {
     includeDeleted?: boolean | null;
     /** #1591 */
     approvalState?: NodeApprovalState | null;
-    /** #1591 */
-    minted?: boolean | null;
 };
 
 /**
@@ -441,8 +437,7 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
     // both by contentScope (CONTENT by default, cor:dmo:110:08).
     AND: [
       ...(f.includeDeleted ? [{ OR: [{ deletedAt: null }, { memoryId: { in: recoverableAppMemoryIds }, nodeType: { not: COMMENT_NODE_TYPE } }] }] : []),
-      ...(f.minted != null ? [mintedPrismaWhere(f.minted)] : []),
-      ...(f.approvalState != null || f.minted != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
+      ...(f.approvalState != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
       ...((sw) => (sw ? [sw] : []))(contentScopeWhere(effectiveContentScope(f))),
       ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
     ],
@@ -1086,7 +1081,7 @@ export const nodeQueries = {
           if (!app || app.deletedAt) return null;
           // #1149: a worker link opens the worker's PROFILE, so this is the
           // SHARED profile gate `worker(ref)` uses, not a hand-rolled copy
-          // (CLAUDE.md authorization invariants): any signed-in user, the App's
+          // (AGENTS.md authorization invariants): any signed-in user, the App's
           // own key, impersonation bounded to the App's org. Narrow catch: only
           // the gate's denial reads as unresolvable.
           try {
@@ -1829,8 +1824,7 @@ export const nodeQueries = {
           // #5556 — exact loc equality over the list. In AND, not a top-level `loc` key, so it never replaces locPrefix.
           ...(locList ? [{ loc: { in: locList } }] : []),
           ...(f.includeDeleted ? [{ OR: [{ deletedAt: null }, { memoryId: { in: recoverableIds }, nodeType: { not: COMMENT_NODE_TYPE } }] }] : []),
-          ...(f.minted != null ? [mintedPrismaWhere(f.minted)] : []),
-          ...(f.approvalState != null || f.minted != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
+          ...(f.approvalState != null ? [{ nodeType: { not: COMMENT_NODE_TYPE } }] : []),
           ...(scopeWhere ? [scopeWhere] : []),
           ...(inheritance.excludeNodeIds.length > 0 ? [{ id: { notIn: inheritance.excludeNodeIds } }] : []),
           ...(threadWhere ? [threadWhere] : []),
@@ -1871,7 +1865,6 @@ export const nodeQueries = {
         updatedBefore: f.updatedBefore ?? null,
         where: f.where ?? null,
         approvalState: f.approvalState ?? null,
-        minted: f.minted ?? null,
         contentScope,
       };
 
@@ -1972,7 +1965,7 @@ export const nodeQueries = {
       // so the ranking it returns is the true filtered, access-scoped ranking and any offset is a true page.
       const hasStructuredFilters = !!(
         f.nodeType || nodeTypes || f.objectType || f.isRunnable != null || f.hasOpenThreads != null || f.role != null || f.tags?.length || f.locPrefix || f.childrenOf != null || locList ||
-        f.createdBy || f.updatedAfter || f.updatedBefore || f.includeDeleted || f.where || f.approvalState || f.minted != null
+        f.createdBy || f.updatedAfter || f.updatedBefore || f.includeDeleted || f.where || f.approvalState
       );
       const page = off + finalLimit;
       // The keyword leg of a hybrid over-fetches (its filters apply after the ranking window). A vector-mode search asks

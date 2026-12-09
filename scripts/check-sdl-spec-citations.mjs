@@ -8,7 +8,7 @@
  * citation written here does not fail here: it fails the NEXT portal slice that
  * refreshes its snapshot from server main, in someone else's PR. That is what
  * #1705's ~25 bare `cor:agt:050` citations did to hadron-portal#1054, and the
- * house rule (CLAUDE.md) is to cite fully qualified anyway, because a bare loc
+ * house rule (AGENTS.md) is to cite fully qualified anyway, because a bare loc
  * loses its memory the moment it is pasted elsewhere.
  *
  * ## The rule

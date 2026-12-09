@@ -36,7 +36,7 @@ import { personalApp, type PersonalApp } from '../../../test/personalAppFixture.
 import { mintAppRun } from '../../../jobs/appRuns.js';
 import { composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { isOwnedBy } from '../../../../auth/lib/owner.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

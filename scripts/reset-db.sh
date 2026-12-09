@@ -6,7 +6,7 @@
 #   scripts/reset-db.sh hadron_dev          # short form: passes a DB name
 #   DATABASE_URL=... scripts/reset-db.sh    # full URL via env
 #
-# The DB user is the host's `holger` Postgres role (see CLAUDE.md). Schema
+# The DB user is the host's `holger` Postgres role (see AGENTS.md). Schema
 # applied via `prisma db push --force-reset`, then post-push.sql adds the
 # CHECK constraints that `db push` skips, then prisma/seed.ts runs.
 

@@ -3498,7 +3498,10 @@ describe('#2746: a readable per-pass hold reason', () => {
     expect(lines[0].split(' ')).toHaveLength(4);
   });
 
-  it('the file is capped: it keeps only the newest lines', async () => {
+  // DISABLED (Holger, 2026-12-09): it timed out in CI at 12 s against the 5 s default budget and removed an unrelated
+  // merge-queue entry (hadron-server#6273); locally it takes about 35 ms. Sighting on hadron-server#2727; re-enabling
+  // is hadron-server#6288.
+  it.skip('the file is capped: it keeps only the newest lines', async () => {
     f.wakes = [wake('w-other', 'Zed', [TICK])];
     for (let i = 0; i < 230; i++) await go();
     const lines = holds();

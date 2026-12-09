@@ -95,7 +95,7 @@ describe('point read: node(ref)', () => {
     const r = await gql(`query($ref: ID!) { node(ref: $ref) {
       id content memory { id } outgoingEdges { target { id loc } } incomingEdges { source { id loc } }
       commentSummary { comments openThreads } asComment { id } lintWarnings { items { text } } inheritedFrom { agentId }
-      revisionBytes authorship { kind } createdByUser { handle } approvalStatus { state } mintStatus { minted } signingRequests { id }
+      revisionBytes authorship { kind } createdByUser { handle } approvalStatus { state } signingRequests { id }
     } }`, { ref: inside.api.id });
     expect(r.errors).toBeUndefined();
     const n = r.data!.node;
@@ -111,7 +111,6 @@ describe('point read: node(ref)', () => {
     expect(n.authorship).toBeNull();
     expect(n.createdByUser).toBeNull();
     expect(n.approvalStatus).toEqual({ state: 'NOT_APPLICABLE' });
-    expect(n.mintStatus).toEqual({ minted: false });
     expect(n.signingRequests).toEqual([]);
     expect(JSON.stringify(r)).not.toContain('SECRET');
     expect(JSON.stringify(r)).not.toContain(outside.secret.id);
