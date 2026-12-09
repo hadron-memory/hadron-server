@@ -48,7 +48,7 @@ import { logUserRolesChanged } from '../../../lib/auth/userRolesChanged.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
-import { endHeldGrants } from '../../../../platform/lib/grants/departure.js';
+import { authNeeds } from '../../../needs.js';
 
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
@@ -909,10 +909,11 @@ export const orgMutations = {
         // this transaction, AFTER the membership soft delete (the SQL guard admits the stamp only on proof the person is no longer
         // a live member). Not in the already-removed early return above; a rejoin revives nothing.
         // #4180: the cause tells leaving (the person removed themselves) from being removed by an administrator. This door is
-        // ADMIN-gated, so ORG_LEFT here means an administrator removing their own membership (a non-admin has no leave door
-        // yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a holder removing
-        // themselves through their worker is ORG_LEFT; an App-key caller has no userId and is always ORG_REMOVED.
-        await endHeldGrants(tx, 'user', resolvedUserId, ctx.userId === resolvedUserId ? 'ORG_LEFT' : 'ORG_REMOVED', { organizationId: resolvedOrgId });
+        // ADMIN-gated, so `left` (recorded ORG_LEFT) here means an administrator removing their own membership (a non-admin has
+        // no leave door yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a
+        // holder removing themselves through their worker is `left`; an App-key caller has no userId and is always `removed`
+        // (recorded ORG_REMOVED). #6153: the grants are `platform`'s, so the door asks through `auth`'s register (`needs.ts`).
+        await authNeeds.use('endDepartedMemberGrants')(tx, resolvedOrgId, resolvedUserId, ctx.userId === resolvedUserId ? 'left' : 'removed');
         },
         {
           lockMode: 'exclusive',

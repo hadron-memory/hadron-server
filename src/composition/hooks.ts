@@ -23,6 +23,7 @@
  * | `ownerLedgerSnapshotFresh`, `detachOwnerFromLedger` | `billing` (the credit ledger) |
  * | `beforePersonMemoriesErased` | `core` (asks its own slot below for each memory) |
  * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
+ * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
  *
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
@@ -38,6 +39,7 @@ import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapsho
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
 import { questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
+import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
 import {
@@ -67,6 +69,8 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('detachOwnerFromLedger', 'billing', detachOwnerFromLedger);
   authNeeds.provide('endPersonGrants', 'platform', endPersonGrants);
   authNeeds.provide('removeOrganizationChatTools', 'platform', removeOrganizationChatTools);
+  // A member leaves an organization (`auth/needs.ts`, "A member leaves an organization").
+  authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
 }
 
 provideAuthNeeds();

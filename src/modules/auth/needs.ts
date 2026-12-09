@@ -45,6 +45,18 @@
  * | `detachOwnerFromLedger` | `billing` | Removes the owner link from the owner's credit ledger entries, which are kept. Asked after the owner's row is soft-deleted (the ledger's trigger admits it only then). |
  * | `endPersonGrants` | `platform` | Ends the grants the person held and removes the person as issuer and requester. The last locks of the transaction. |
  * | `removeOrganizationChatTools` (an organization only) | `platform` | Soft-deletes the organization's Telegram and Slack registrations. Returns the teardown at the tools. |
+ *
+ * ## A member leaves an organization
+ *
+ * Removing a member (`removeOrgMember`, `api/graphql/schema/resolvers.mutation.org.ts`) soft-deletes the membership
+ * and revokes the invitations the person issued, in one SERIALIZABLE transaction, and then asks the module above for
+ * what the person held in that organization. Required, for the reason the deletion slots are: an absent module must
+ * never mean that a removed member silently kept something. The filler runs in the caller's transaction, AFTER the
+ * membership row is soft-deleted, and may be run again with the whole transaction.
+ *
+ * | Slot | Filled by | What it does there |
+ * |---|---|---|
+ * | `endDepartedMemberGrants` | `platform` | Ends the grants the person holds in the Apps of that organization (#4171), recording whether the person left or was removed (#4180). The last statement of the transaction. |
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
@@ -52,6 +64,9 @@ import type { OwnerRef } from './lib/owner.js';
 
 /** What a filler leaves to be done once the deletion has committed: started by the caller, never awaited, never failing the deletion. */
 export type AfterCommit = () => void;
+
+/** How a membership of an organization ended: the person removed it themselves, or another caller did. */
+export type MemberDeparture = 'left' | 'removed';
 
 export interface AuthNeeds {
   /**
@@ -84,6 +99,13 @@ export interface AuthNeeds {
   endPersonGrants: (tx: Prisma.TransactionClient, userId: string) => Promise<void>;
   /** `deletedBy` is who the removed registrations are recorded as deleted by. */
   removeOrganizationChatTools: (tx: Prisma.TransactionClient, organizationId: string, deletedBy: string | null) => Promise<AfterCommit>;
+
+  // A member leaves an organization: see the head of this file. Runs in the caller's transaction `tx`.
+  /**
+   * `departure` is `left` when the acting person removed their own membership and `removed` when someone else, or a
+   * caller that is no person, did. Asked only for a membership this transaction ended, never for one already ended.
+   */
+  endDepartedMemberGrants: (tx: Prisma.TransactionClient, organizationId: string, userId: string, departure: MemberDeparture) => Promise<void>;
 }
 
 export const authNeeds = defineNeeds<AuthNeeds>('auth', {
@@ -99,4 +121,5 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   detachOwnerFromLedger: { required: true },
   endPersonGrants: { required: true },
   removeOrganizationChatTools: { required: true },
+  endDepartedMemberGrants: { required: true },
 });

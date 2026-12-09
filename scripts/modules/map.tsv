@@ -92,6 +92,7 @@ src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/coreNeeds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
+src/composition/test/memberDepartureNeed6153.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
 src/composition/test/integration/033-constraints.test.ts	composition
 src/composition/test/integration/033-polish-validate.test.ts	composition
@@ -2427,6 +2428,7 @@ src/modules/platform/lib/grants/lapseSweepAnchors4823.test.ts	platform
 src/modules/platform/lib/grants/live.ts	platform
 src/modules/platform/lib/grants/live3668.test.ts	platform
 src/modules/platform/lib/grants/manage.ts	platform
+src/modules/platform/lib/grants/memberDepartureSetup6153.test.ts	platform
 src/modules/platform/lib/grants/memoryManager.ts	platform
 src/modules/platform/lib/grants/memoryRead5321.test.ts	platform
 src/modules/platform/lib/grants/memoryReadOptional5412.test.ts	platform

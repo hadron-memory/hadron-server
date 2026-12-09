@@ -49,6 +49,11 @@ authNeeds.provide('detachOwnerFromLedger', 'billing', async (tx, owner) => (awai
 authNeeds.provide('endPersonGrants', 'platform', async (tx, userId) => (await erasure()).endPersonGrants(tx, userId));
 authNeeds.provide('removeOrganizationChatTools', 'platform', async (tx, organizationId, deletedBy) => (await erasure()).removeOrganizationChatTools(tx, organizationId, deletedBy));
 
+// `auth`'s slot for a member who leaves an organization. Loaded on the call, like the rest.
+const departure = () => import('../../modules/platform/lib/grants/departure.js');
+
+authNeeds.provide('endDepartedMemberGrants', 'platform', async (tx, organizationId, userId, how) => (await departure()).endDepartedMemberGrants(tx, organizationId, userId, how));
+
 // `core`'s slot (`core/needs.ts`), under the composition's name. Loaded on the call, like the rest: tests mock
 // `platform/lib/questions/index.js`, which the filler's file imports.
 const containment = () => import('../../modules/platform/lib/questions/memoryContainment.js');
