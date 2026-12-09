@@ -63,9 +63,11 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
+import { SDL_PART_FILES } from './sdl-part-files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const TYPEDEFS = join(HERE, '../src/composition/api/graphql/schema/typeDefs.ts');
+// #6153: every file that holds a part of the schema text, not composition's alone.
+const PARTS = SDL_PART_FILES.map((file) => ({ file, path: join(HERE, '..', file) }));
 const ALLOWLIST = join(HERE, 'sdl-hash-descriptions-allowed.txt');
 
 const TYPE_DECL = /^\s*(?:extend\s+)?(type|input|enum|interface|union|scalar)\s+([A-Za-z_][A-Za-z0-9_]*)/;
@@ -249,7 +251,7 @@ function readAllowList() {
 }
 
 function main() {
-  const blocks = findHashBlocks(readFileSync(TYPEDEFS, 'utf8'));
+  const blocks = PARTS.flatMap(({ file, path }) => findHashBlocks(readFileSync(path, 'utf8')).map((b) => ({ ...b, file })));
   const allowed = readAllowList();
 
   const undocumented = blocks.filter((b) => !b.documented && b.symbol);
@@ -264,7 +266,7 @@ function main() {
   for (const f of findings) {
     const first = f.text.split('\n')[0].slice(0, 100);
     console.error(
-      `::error::typeDefs.ts:${f.line}: \`#\` comment above ${f.symbol}, which has no """description""" — ` +
+      `::error::${f.file}:${f.line}: \`#\` comment above ${f.symbol}, which has no """description""" — ` +
         `this text is DISCARDED by the docs generator and ${f.symbol} renders empty in the published reference.\n` +
         `  ${first}\n` +
         `  Fix: make it a """…""" description. If it is a section label or an internal note that must stay a ` +

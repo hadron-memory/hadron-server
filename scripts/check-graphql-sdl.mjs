@@ -61,11 +61,14 @@
  */
 import ts from 'typescript';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SDL_PART_FILES } from './sdl-part-files.mjs';
 
 export const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const DEFAULT_SDL_DIR = join(ROOT, 'src', 'composition', 'api', 'graphql', 'schema');
+/** #6153: every directory that holds a part of the schema text (scripts/sdl-part-files.mjs). */
+export const DEFAULT_SDL_DIRS = [...new Set(SDL_PART_FILES.map((file) => join(ROOT, dirname(file))))];
 
 /** The marker that makes a template literal in this repo an SDL document. */
 const SDL_MARKER = '#graphql';
@@ -833,14 +836,28 @@ async function main(argv) {
       return 1;
     }
   }
-  const dir = dirFlag === -1 ? DEFAULT_SDL_DIR : resolve(argv[dirFlag + 1]);
+  const dirs = dirFlag === -1 ? DEFAULT_SDL_DIRS : [resolve(argv[dirFlag + 1])];
+  const dir = dirs[0];
 
-  let scan;
-  try {
-    scan = scanSdlDir(dir);
-  } catch (e) {
-    console.error(`✗ could not read the SDL directory ${dir}: ${e.message}`);
-    return 1;
+  // #6153: the schema text is in several directories (one per module that holds its part). Each must hold a literal:
+  // a directory that lost its marker would otherwise hide behind the others.
+  const scan = { documents: 0, offenders: [] };
+  for (const each of dirs) {
+    let one;
+    try {
+      one = scanSdlDir(each);
+    } catch (e) {
+      console.error(`✗ could not read the SDL directory ${each}: ${e.message}`);
+      return 1;
+    }
+    if (one.documents === 0) {
+      const shown = relative(ROOT, each);
+      console.error(`✗ no ${SDL_MARKER} template literal found under ${shown && !shown.startsWith('..') ? shown : each}.`);
+      console.error('  The SDL moved or lost its marker, and this gate was checking nothing.');
+      return 1;
+    }
+    scan.documents += one.documents;
+    scan.offenders.push(...one.offenders);
   }
 
   if (scan.documents === 0) {

@@ -9,7 +9,8 @@ import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
+import { SDL_PART_FILES } from './sdl-part-files.mjs';
 import {
   SPECS_MEMORY,
   escapeAnnotationData,
@@ -100,7 +101,8 @@ function sandbox(files: { snapshot?: string | null; baseline?: string | null } =
   const dir = mkdtempSync(join(tmpdir(), 'sdl4586-'));
   mkdirSync(join(dir, 'scripts'));
   mkdirSync(join(dir, 'src/composition/api/graphql/schema'), { recursive: true });
-  for (const f of ['check-sdl-spec-citations.mjs', 'refresh-sdl-spec-citation-snapshot.mjs']) {
+  // #6153: the gate reads every part of the schema text from the list beside it, so the list and each part go with it.
+  for (const f of ['check-sdl-spec-citations.mjs', 'refresh-sdl-spec-citation-snapshot.mjs', 'sdl-part-files.mjs']) {
     copyFileSync(join(root, 'scripts', f), join(dir, 'scripts', f));
   }
   const put = (name: string, body: string | null | undefined, fallback: string) => {
@@ -110,6 +112,11 @@ function sandbox(files: { snapshot?: string | null; baseline?: string | null } =
   put('sdl-spec-citations-snapshot.txt', files.snapshot, 'cor:agt:130:04\n');
   put('sdl-spec-citations-baseline.txt', files.baseline, '');
   writeFileSync(join(dir, 'src/composition/api/graphql/schema/typeDefs.ts'), '// clean\n');
+  for (const part of SDL_PART_FILES) {
+    if (part === 'src/composition/api/graphql/schema/typeDefs.ts') continue;
+    mkdirSync(dirname(join(dir, part)), { recursive: true });
+    writeFileSync(join(dir, part), '// clean\n');
+  }
   const git = (...a: string[]) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir, encoding: 'utf8' });
     expect(r.status, `git ${a.join(' ')}: ${r.stderr}`).toBe(0);

@@ -35,11 +35,14 @@ const GUARDED: Inventory = [
     ['POST', `/auth/${p}`, 'rest', 'none', 'json'], ['GET', `/auth/${p}/callback`, 'rest', 'none', 'json'],
   ] as Inventory),
 ];
-/** Auth/OAuth routes deliberately WITHOUT the shared charge: own limiters (email, code, DCR), discovery, dev login. */
+/** Auth/OAuth routes deliberately WITHOUT the shared charge: own limiters (email, code, DCR), discovery, dev login, a schema read. */
 const EXCLUDED: Array<[string, string]> = [
   ['POST', '/auth/email'], ['POST', '/oauth/authorize/email'], ['POST', '/oauth/authorize/email/code'],
   ['POST', '/oauth/register'], ['GET', '/auth/dev/login'],
   ['GET', '/.well-known/oauth-protected-resource'], ['GET', '/.well-known/oauth-authorization-server'],
+  // #6153: the schema read of auth's own GraphQL endpoint. Not a sign-in route: it stands under /auth/ because the
+  // module is named auth, and it is the same handler as GET /graphql/schema, which carries no shared charge either.
+  ['GET', '/auth/v1/graphql/schema'],
 ];
 
 const savedClientId = process.env.MICROSOFT_CLIENT_ID;

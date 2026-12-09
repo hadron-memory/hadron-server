@@ -9,7 +9,7 @@ import crypto from 'crypto';
 import { mountTeamSpecSchemaRoutes } from '../modules/team/api/teamSpecSchema.js';
 import { readTeamRecordKeys } from '../modules/team/lib/teamSpec/record.js';
 import * as Sentry from '@sentry/node';
-import { ApolloServer, type ApolloServerPlugin, type BaseContext } from '@apollo/server';
+import { ApolloServer, type ApolloServerOptionsWithTypeDefs, type ApolloServerPlugin, type BaseContext } from '@apollo/server';
 import { memoryPressurePlugin } from './api/graphql/memoryPressurePlugin.js';
 import { expressMiddleware } from '@as-integrations/express4';
 import cookieParser from 'cookie-parser';
@@ -93,7 +93,9 @@ import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults
 import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/periodGrant.js';
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
-import { deploymentSchema } from './api/graphql/schema/deploymentSchema.js';
+import { deploymentSchema, moduleDeploymentSchema } from './api/graphql/schema/deploymentSchema.js';
+import { modules } from './modules.js';
+import { moduleGraphqlPath, moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
   isExpectedClientError,
@@ -152,6 +154,7 @@ import { startTaskMatcherLoop } from '../modules/proj/jobs/taskMatcher.js';
 import { mountWebhookRoutes } from '../modules/platform/api/webhooks.js';
 import { mountHealthRoutes, type ReadinessSource } from './api/health.js';
 import { mountCapabilitiesRoute } from './api/capabilities.js';
+import { mountModuleEndpointsRoute } from './api/moduleEndpoints.js';
 import { mountPublicAssetRoutes } from '../modules/core/api/assetPublic.js';
 import { mountEmailEventRoutes } from '../modules/platform/api/emailEvents.js';
 import { mountSlackEventRoutes } from '../modules/platform/api/slackEvents.js';
@@ -201,6 +204,9 @@ const GITHUB_WEBHOOK_PATH = '/github/webhook';
 // `asset.bytes_missing` where it is discovered, so they are silenced here now.
 // Do not read the list as "everything formatError touches is silent here";
 // read the flag.
+/** What Apollo takes as a resolver map for a schema given as text. */
+type GraphqlResolvers = NonNullable<ApolloServerOptionsWithTypeDefs<Context>['resolvers']>;
+
 const sentryApolloPlugin: ApolloServerPlugin<BaseContext> = {
   async requestDidStart() {
     return {
@@ -300,6 +306,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #1925: before the global CORS middleware, which allows the portal's origin WITH credentials; this
   // unauthenticated read answers any origin without them. See src/api/capabilities.ts.
   mountCapabilitiesRoute(app);
+  // #6153 (D15a): the list of module endpoints, readable without a credential and before the global CORS
+  // middleware for the same reason. See src/composition/api/moduleEndpoints.ts.
+  mountModuleEndpointsRoute(app, modules);
   // #1789: the request id exists before anything that can fail, including body parsing and auth. After the capabilities
   // route on purpose: its answer is byte-identical and ETag-cached, and a per-request header would break both.
   app.use(assignRequestId);
@@ -344,8 +353,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       },
     }),
   );
+  // #6153: a module's own GraphQL endpoint takes the same body limit as /graphql.
+  const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
   app.use((req, res, next) => {
-    if (req.path === '/graphql' || req.path.startsWith('/graphql/')) {
+    if (graphqlPaths.some((path) => req.path === path || req.path.startsWith(`${path}/`))) {
       jsonParserLarge(req, res, next);
     } else {
       jsonParser(req, res, next);
@@ -1242,7 +1253,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // GraphQL
   // ---------------------------------------------------------------------------
 
-  const { typeDefs, resolvers: deploymentResolvers } = deploymentSchema();
   // hadron-internal#3 L1-L3: fleet-wide bounds on every client-supplied document,
   // read here so a malformed value refuses boot.
   const admission = readGraphqlAdmissionConfig();
@@ -1260,141 +1270,160 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     maxCost: admission.maxCost, listFactor: admission.listFactor, maxQueryBytes: admission.maxQueryBytes,
     maxTokens: admission.maxTokens, maxSelections: admission.maxSelections,
   }));
-  const apollo = new ApolloServer({
-    // #3021: shutdown belongs to src/index.ts. Apollo's default handler runs stop() and then re-raises the
-    // signal (ApolloServer.js signalHandler), which killed the process in ~0.3 s before the stopping drain
-    // window could run (Otto's rehearsal, real image under `doppler run`).
-    stopOnTerminationSignals: false,
-    // #2087: concealed errors must not depend on the deployment's NODE_ENV.
-    includeStacktraceInErrorResponses: false,
-    // #4593: Apollo 5 answers a variable-coercion error with HTTP 400 by default; 4 answered 200 with `errors`.
-    // Keep the 4 answer: flipping it is a client-visible contract change (S2 of #4521), not part of the bump.
-    status400ForVariableCoercionErrors: false,
-    typeDefs,
-    resolvers: deploymentResolvers,
-    plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
-    // #918 — typed client errors carry their stable `extensions.code`.
-    // The mapping list lives beside the Sentry predicate that reads it.
-    formatError: formatGraphQLError,
-    // L2: graphql-js aborts the lexer at this many tokens (GRAPHQL_PARSE_FAILED, 400).
-    parseOptions: { maxTokens: admission.maxTokens },
-    // L3: Apollo's document-level rule, fragments expanded and memoized (GRAPHQL_VALIDATION_FAILED, 400).
-    maxRecursiveSelections: admission.maxSelections,
-  });
-  await apollo.start();
+  /**
+   * One GraphQL endpoint: its own Apollo instance over the schema given, the schema read at `<path>/schema`, and the
+   * mount. #6153 (slice Y; decisions D15 and D15a): /graphql and each module's own endpoint are mounted by this one
+   * function, so the query bounds, the request-scoped stores, the credential and session steps of the context, the
+   * plugins and the error format cannot differ between them.
+   */
+  const mountGraphqlEndpoint = async (path: string, { typeDefs, resolvers: deploymentResolvers }: { typeDefs: string; resolvers: GraphqlResolvers }): Promise<void> => {
+    const apollo = new ApolloServer({
+      // #3021: shutdown belongs to src/index.ts. Apollo's default handler runs stop() and then re-raises the
+      // signal (ApolloServer.js signalHandler), which killed the process in ~0.3 s before the stopping drain
+      // window could run (Otto's rehearsal, real image under `doppler run`).
+      stopOnTerminationSignals: false,
+      // #2087: concealed errors must not depend on the deployment's NODE_ENV.
+      includeStacktraceInErrorResponses: false,
+      // #4593: Apollo 5 answers a variable-coercion error with HTTP 400 by default; 4 answered 200 with `errors`.
+      // Keep the 4 answer: flipping it is a client-visible contract change (S2 of #4521), not part of the bump.
+      status400ForVariableCoercionErrors: false,
+      typeDefs,
+      resolvers: deploymentResolvers,
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
+      // #918 — typed client errors carry their stable `extensions.code`.
+      // The mapping list lives beside the Sentry predicate that reads it.
+      formatError: formatGraphQLError,
+      // L2: graphql-js aborts the lexer at this many tokens (GRAPHQL_PARSE_FAILED, 400).
+      parseOptions: { maxTokens: admission.maxTokens },
+      // L3: Apollo's document-level rule, fragments expanded and memoized (GRAPHQL_VALIDATION_FAILED, 400).
+      maxRecursiveSelections: admission.maxSelections,
+    });
+    await apollo.start();
 
-  // #499 — schema discovery for CLI / raw-`hadron api` agents. Apollo
-  // introspection is disabled in production (its default), yet `hadron api
-  // <raw GraphQL>` is the documented fallback for anything the curated CLI
-  // commands don't cover — which is unusable without the schema. Serve the SDL
-  // at a stable route for any AUTHENTICATED principal (an anonymous scraper
-  // still can't enumerate the API). Registered BEFORE the '/graphql' Apollo
-  // mount so this exact path wins over that catch-all `app.use`.
-  let sdlCache: string | null = null;
-  const graphqlSdl = (): string => {
-    if (sdlCache == null) {
+    // #499 — schema discovery for CLI / raw-`hadron api` agents. Apollo
+    // introspection is disabled in production (its default), yet `hadron api
+    // <raw GraphQL>` is the documented fallback for anything the curated CLI
+    // commands don't cover — which is unusable without the schema. Serve the SDL
+    // at a stable route for any AUTHENTICATED principal (an anonymous scraper
+    // still can't enumerate the API). Registered BEFORE the '/graphql' Apollo
+    // mount so this exact path wins over that catch-all `app.use`.
+    let sdlCache: string | null = null;
+    const graphqlSdl = (): string => {
+      if (sdlCache == null) {
+        try {
+          // Round-trip through the type system → validated, canonical SDL.
+          sdlCache = printSchema(buildSchema(typeDefs));
+        } catch {
+          // typeDefs is already valid SDL (Apollo parsed it above); if the
+          // stricter buildSchema ever rejects it, serve the raw source rather
+          // than 500 the discovery route.
+          sdlCache = typeDefs;
+        }
+      }
+      return sdlCache;
+    };
+    app.get(`${path}/schema`, async (req, res, next) => {
+      // Express 4 does not catch a rejected async handler, so an unexpected throw
+      // (e.g. resolveAuthContext hitting a DB failure) would hang the request —
+      // forward it to the error middleware instead.
       try {
-        // Round-trip through the type system → validated, canonical SDL.
-        sdlCache = printSchema(buildSchema(typeDefs));
-      } catch {
-        // typeDefs is already valid SDL (Apollo parsed it above); if the
-        // stricter buildSchema ever rejects it, serve the raw source rather
-        // than 500 the discovery route.
-        sdlCache = typeDefs;
-      }
-    }
-    return sdlCache;
-  };
-  app.get('/graphql/schema', async (req, res, next) => {
-    // Express 4 does not catch a rejected async handler, so an unexpected throw
-    // (e.g. resolveAuthContext hitting a DB failure) would hang the request —
-    // forward it to the error middleware instead.
-    try {
-      const { auth } = await resolveCredentialContextWithStatus(req, db);
-      if (!auth.userId && !auth.appId) {
-        res.status(401).json({ error: 'Authentication required to read the GraphQL schema.' });
-        return;
-      }
-      const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
-      if (surfaceRefusal) {
-        // #1303: the prose is unchanged; `code` + `reason` make it matchable.
-        res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface.'), code: 'FORBIDDEN', ...surfaceRefusal });
-        return;
-      }
-      // #5097: a billing-only principal reaches the two ledger writes and no other surface.
-      if (isBillingOnlyPrincipal(auth)) {
-        res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
-        return;
-      }
-      await bindPresentedSession(req, db, auth);
-      res.type('text/plain; charset=utf-8').send(graphqlSdl());
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  app.use(
-    '/graphql',
-    // L1 (hadron-internal#3): the query source bound, before anything else runs.
-    querySourceCap(admission.maxQueryBytes),
-    // Spec 041: establish the request-scoped key store BEFORE Apollo so the
-    // context builder and every resolver run inside it. Keys staged here are
-    // invisible to concurrent requests and vanish with the request's async
-    // context — aborted responses included (PR-514 review, Codex P1 ×2).
-    bindRequestId,
-    (_req, _res, next) => requestKeyStorage.run(new Map(), next),
-    (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
-    (_req, _res, next) => requestOperationKeyStorage.run({}, next),
-    // #1610: the Worker / Agent behind this request's writes, filled by
-    // resolveAuthContext from the validated session binding.
-    (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
-    expressMiddleware(apollo, {
-      context: async ({ req }) => {
-        const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+        const { auth } = await resolveCredentialContextWithStatus(req, db);
+        if (!auth.userId && !auth.appId) {
+          res.status(401).json({ error: 'Authentication required to read the GraphQL schema.' });
+          return;
+        }
         const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
         if (surfaceRefusal) {
-          // #1303: `code` and prose unchanged; `reason` & co. are additive.
-          // `http.status: 403` replaces Apollo's context-failure 500 for THIS
-          // error only (no global mapping change). The CLI keys on the envelope,
-          // not the status, so the move is safe (hadron-cli, team chat #1313).
-          throw new GraphQLError(oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface.'), {
-            extensions: { code: 'FORBIDDEN', ...surfaceRefusal, http: { status: 403 } },
-          });
+          // #1303: the prose is unchanged; `code` + `reason` make it matchable.
+          res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface.'), code: 'FORBIDDEN', ...surfaceRefusal });
+          return;
         }
-        try {
-          await bindPresentedSession(req, db, auth);
-        } catch (error) {
-          // #3818: a pre-work refusal is not an ambiguous gateway/internal 5xx to clients.
-          if (isSessionSupersededError(error)) throw new GraphQLError(error.message, {
-            extensions: { ...error.extensions, http: { status: 409 } },
-          });
-          throw error;
+        // #5097: a billing-only principal reaches the two ledger writes and no other surface.
+        if (isBillingOnlyPrincipal(auth)) {
+          res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
+          return;
         }
-        stageRequestOperationKey(req.headers[OPERATION_KEY_HEADER], auth);
-        // Stage caller-held unlock keys from the request header. Every
-        // encrypt/decrypt call site consults sessionKeyCache.getByMemoryId,
-        // which checks the request store first — this is the whole
-        // stateless-unlock integration. A wrong key fails HERE (typed),
-        // before any resolver.
-        await stageRequestMemoryKeys(
-          db,
-          req.headers[REQUEST_KEYS_HEADER],
-          (auth as { userId?: string | null }).userId,
-          {
-            impersonated: !!(auth as { impersonation?: unknown }).impersonation,
-            encryptMemoryTarget: () => encryptMemoryTargetRef(req.body),
-          },
-        ).catch((err) => {
-          if (err instanceof MemoryUnlockError) {
-            throw new GraphQLError(err.message, { extensions: { code: err.code } });
+        await bindPresentedSession(req, db, auth);
+        res.type('text/plain; charset=utf-8').send(graphqlSdl());
+      } catch (err) {
+        next(err);
+      }
+    });
+
+    app.use(
+      path,
+      // L1 (hadron-internal#3): the query source bound, before anything else runs.
+      querySourceCap(admission.maxQueryBytes),
+      // Spec 041: establish the request-scoped key store BEFORE Apollo so the
+      // context builder and every resolver run inside it. Keys staged here are
+      // invisible to concurrent requests and vanish with the request's async
+      // context — aborted responses included (PR-514 review, Codex P1 ×2).
+      bindRequestId,
+      (_req, _res, next) => requestKeyStorage.run(new Map(), next),
+      (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
+      (_req, _res, next) => requestOperationKeyStorage.run({}, next),
+      // #1610: the Worker / Agent behind this request's writes, filled by
+      // resolveAuthContext from the validated session binding.
+      (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
+      expressMiddleware(apollo, {
+        context: async ({ req }) => {
+          const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+          const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
+          if (surfaceRefusal) {
+            // #1303: `code` and prose unchanged; `reason` & co. are additive.
+            // `http.status: 403` replaces Apollo's context-failure 500 for THIS
+            // error only (no global mapping change). The CLI keys on the envelope,
+            // not the status, so the move is safe (hadron-cli, team chat #1313).
+            throw new GraphQLError(oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface.'), {
+              extensions: { code: 'FORBIDDEN', ...surfaceRefusal, http: { status: 403 } },
+            });
           }
-          throw err;
-        });
-        const portalHuman = portalHumanUserId(auth);
-        return { db, ...auth, credentialStatus, ...(portalHuman ? { portalHumanUserId: portalHuman } : {}) };
-      },
-    }),
-  );
+          try {
+            await bindPresentedSession(req, db, auth);
+          } catch (error) {
+            // #3818: a pre-work refusal is not an ambiguous gateway/internal 5xx to clients.
+            if (isSessionSupersededError(error)) throw new GraphQLError(error.message, {
+              extensions: { ...error.extensions, http: { status: 409 } },
+            });
+            throw error;
+          }
+          stageRequestOperationKey(req.headers[OPERATION_KEY_HEADER], auth);
+          // Stage caller-held unlock keys from the request header. Every
+          // encrypt/decrypt call site consults sessionKeyCache.getByMemoryId,
+          // which checks the request store first — this is the whole
+          // stateless-unlock integration. A wrong key fails HERE (typed),
+          // before any resolver.
+          await stageRequestMemoryKeys(
+            db,
+            req.headers[REQUEST_KEYS_HEADER],
+            (auth as { userId?: string | null }).userId,
+            {
+              impersonated: !!(auth as { impersonation?: unknown }).impersonation,
+              encryptMemoryTarget: () => encryptMemoryTargetRef(req.body),
+            },
+          ).catch((err) => {
+            if (err instanceof MemoryUnlockError) {
+              throw new GraphQLError(err.message, { extensions: { code: err.code } });
+            }
+            throw err;
+          });
+          const portalHuman = portalHumanUserId(auth);
+          return { db, ...auth, credentialStatus, ...(portalHuman ? { portalHumanUserId: portalHuman } : {}) };
+        },
+      }),
+    );
+  };
+  await mountGraphqlEndpoint('/graphql', deploymentSchema());
+  // #6153 (D15, D15a): a module that states a part of the API is served at its own path too, beside /graphql,
+  // which keeps serving everything. The same deployment switches prune it (moduleDeploymentSchema).
+  for (const manifest of modules) {
+    const path = moduleGraphqlPath(manifest);
+    if (!path || !manifest.graphql) continue;
+    // The list holds manifests of any module, so the resolver map's exact type is not known here. Apollo checks it
+    // against the schema when the endpoint is built: a resolver for a field the part does not have refuses the start.
+    const { typeDefs, resolvers } = moduleDeploymentSchema(manifest.graphql);
+    await mountGraphqlEndpoint(path, { typeDefs, resolvers: resolvers as GraphqlResolvers });
+  }
 
   // ---------------------------------------------------------------------------
   // REST endpoints

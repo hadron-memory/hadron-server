@@ -26,6 +26,8 @@ src/composition/api/graphql/schema/deploymentSchema.ts	composition
 src/composition/api/graphql/schema/deploymentSchema1895.test.ts	composition
 src/composition/api/graphql/schema/derivedSlugRaceBarrier5617.test.ts	composition
 src/composition/api/graphql/schema/docDescriptions3762.test.ts	composition
+src/composition/api/graphql/schema/moduleSchema.ts	composition
+src/composition/api/graphql/schema/moduleSchema6153.test.ts	composition
 src/composition/api/graphql/schema/priceLeadWording5743.test.ts	composition
 src/composition/api/graphql/schema/resolvers.authContext.test.ts	composition
 src/composition/api/graphql/schema/resolvers.callerRefusals77.test.ts	composition
@@ -53,6 +55,7 @@ src/composition/api/graphql/selectsField.ts	composition
 src/composition/api/graphql/selectsField2980.test.ts	composition
 src/composition/api/health.test.ts	composition
 src/composition/api/health.ts	composition
+src/composition/api/moduleEndpoints.ts	composition
 src/composition/api/readyE2eContract3021.test.ts	composition
 src/composition/controller/controller.ts	composition
 src/composition/hooks.ts	composition
@@ -64,6 +67,7 @@ src/composition/index.shutdownStep3845.test.ts	composition
 src/composition/index.ts	composition
 src/composition/instrument.test.ts	composition
 src/composition/instrument.ts	composition
+src/composition/modules.ts	composition
 src/composition/lib/entityRef/fr026Disclosure433.test.ts	composition
 src/composition/lib/httpShutdown.ts	composition
 src/composition/lib/internalFaultErrorHandler.ts	composition
@@ -89,6 +93,7 @@ src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
+src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/coreNeeds6153.test.ts	composition
@@ -237,6 +242,8 @@ src/modules/auth/api/graphql/schema/resolvers.query.org.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.rateLimit.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.rateLimit1793.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.security1794.test.ts	auth
+src/modules/auth/api/graphql/schema/resolvers.ts	auth
+src/modules/auth/api/graphql/schema/resolvers.types.ts	auth
 src/modules/platform/test/integration/resolvers.sharedOrganizations2179.test.ts	platform
 src/modules/platform/test/integration/resolvers.systemRead1807.test.ts	platform
 src/modules/auth/api/graphql/schema/resolvers.updateMyProfile.test.ts	auth
@@ -249,6 +256,7 @@ src/modules/auth/api/graphql/schema/resolvers.userKeyLineage1253.test.ts	auth
 src/modules/platform/test/integration/resolvers.userlessPrincipals3653.test.ts	platform
 src/modules/auth/api/graphql/schema/serverInfoPresence4068.test.ts	auth
 src/modules/auth/api/graphql/schema/sharedOrganizations.ts	auth
+src/modules/auth/api/graphql/schema/typeDefs.ts	auth
 src/modules/auth/api/graphql/signedOutRefDoors85.test.ts	auth
 src/modules/auth/api/graphql/signedOutRefDoorsPlugin.ts	auth
 src/modules/auth/api/passkeyCeremony1631.test.ts	auth
@@ -479,6 +487,7 @@ src/modules/auth/mcp/server.whoamiPrincipal4290.test.ts	auth
 src/modules/auth/middleware/auth.billingRole5012.test.ts	auth
 src/modules/auth/middleware/auth.test.ts	auth
 src/modules/auth/middleware/auth.ts	auth
+src/modules/auth/module.ts	auth
 src/modules/auth/needs.ts	auth
 src/modules/auth/test/beginPendingSignIn.ts	auth
 src/modules/auth/test/cleanDbInvitations2965.test.ts	auth
@@ -3443,6 +3452,7 @@ src/shared/api/graphql/pageBounds.ts	shared
 src/shared/api/graphql/refArg.test.ts	shared
 src/shared/api/graphql/refArg.ts	shared
 src/shared/api/graphql/schema/dateTimeScalar.ts	shared
+src/shared/api/graphql/schema/typeDefs.ts	shared
 src/shared/config.ts	shared
 src/shared/enums.ts	shared
 src/shared/integrations/db/app-schema-phase1.test.ts	shared
@@ -3489,6 +3499,7 @@ src/shared/lib/jsonKeyReserved.ts	shared
 src/shared/lib/jsonKeyReservedBound5861.test.ts	shared
 src/shared/lib/jsonObjectInput.ts	shared
 src/shared/lib/listPage.ts	shared
+src/shared/lib/moduleManifest.ts	shared
 src/shared/lib/portFile.ts	shared
 src/shared/lib/portalUrl.test.ts	shared
 src/shared/lib/portalUrl.ts	shared

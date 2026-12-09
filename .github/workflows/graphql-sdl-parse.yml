@@ -32,7 +32,8 @@ name: Template literals + GraphQL SDL
 # run — the #1087 lesson one line up.
 #
 # SECOND: the SDL parses.
-# Imports the `typeDefs` template literal from
+# Reads every part of the schema text (`scripts/sdl-part-files.mjs`; #6153:
+# a module holds its own part), imports the whole `typeDefs` from
 # `src/composition/api/graphql/schema/typeDefs.ts` and runs `graphql.parse()` on
 # it. Catches the class of bug from PR #136: two adjacent
 # `"""docstring"""` blocks on the same definition silently merged

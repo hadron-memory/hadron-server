@@ -787,7 +787,7 @@
       "target": "UserApiKey",
       "class": "parent-implies-child",
       "audience": "Only the caller's own presented hdr_user_ key (ctx.apiKeyId); UserApiKey carries no secret. Agent did not trace an impersonation path to it.",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AuthContext"
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::AuthContext"
     },
     "AuthContext.impersonation": {
       "class": "parent-implies-child",
@@ -799,7 +799,7 @@
       "target": "User",
       "class": "parent-implies-child",
       "audience": "Only the caller's own User (ctx.userId); the User's own field gates still apply.",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AuthContext"
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::AuthContext"
     },
     "Channel.memory": {
       "target": "Memory",
@@ -1680,7 +1680,7 @@
       "class": "parent-implies-child",
       "audience": "reached via Organization.members; nested User exception, personal fields gated",
       "spec": "cor:acl:110:02",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields",
       "target": "User"
     },
     "Organization.agentOrgGrants": {

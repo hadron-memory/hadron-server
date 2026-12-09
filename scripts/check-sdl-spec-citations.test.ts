@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addedLines, compareWithBaseline, findBareCitations, onAddedLines, parseBaseline } from './check-sdl-spec-citations.mjs';
+import { SDL_PART_FILES } from './sdl-part-files.mjs';
 
 describe('#1722 — findBareCitations', () => {
   it('finds a bare citation, at any depth, and its line', () => {
@@ -56,13 +57,15 @@ describe('#1722 — the baseline ratchet', () => {
   it('one more than the baseline fails, and so does a citation with no entry', () => {
     const { over } = compareWithBaseline([at('cor:acl:040:02', 3), at('cor:acl:040:02', 9), at('cor:agt:050:21', 7)], baseline);
     expect(over).toEqual([
-      { citation: 'cor:acl:040:02', count: 2, allowed: 1, lines: [3, 9] },
-      { citation: 'cor:agt:050:21', count: 1, allowed: 0, lines: [7] },
+      // #6153: a finding names its place as file and line; a site that states no file is in the one-file form.
+      { citation: 'cor:acl:040:02', count: 2, allowed: 1, lines: [3, 9], places: ['typeDefs.ts:3', 'typeDefs.ts:9'] },
+      { citation: 'cor:agt:050:21', count: 1, allowed: 0, lines: [7], places: ['typeDefs.ts:7'] },
     ]);
   });
 
   it('the real SDL is within the real baseline', () => {
-    const found = findBareCitations(readFileSync(new URL('../src/composition/api/graphql/schema/typeDefs.ts', import.meta.url), 'utf8'));
+    // #6153: every part of the schema text counts against the one baseline.
+    const found = SDL_PART_FILES.flatMap((part: string) => findBareCitations(readFileSync(new URL(`../${part}`, import.meta.url), 'utf8')));
     const base = parseBaseline(readFileSync(new URL('./sdl-spec-citations-baseline.txt', import.meta.url), 'utf8'));
     expect(compareWithBaseline(found, base).over).toEqual([]);
   });

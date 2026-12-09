@@ -17,9 +17,9 @@ the web portal and the command-line client live in their own repositories.
 
 | Path | What it holds |
 |------|---------------|
-| `src/modules/<name>/` | The source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`, `chatbot`, `analytics`, `fed`, `billing`). Each keeps the same layout inside: `api/graphql/` (the GraphQL resolvers served at `/graphql`), `mcp/` (the MCP tools served at `/mcp`), `lib/`, `jobs/` (background loops), `test/` |
+| `src/modules/<name>/` | The source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`, `chatbot`, `analytics`, `fed`, `billing`). Each keeps the same layout inside: `api/graphql/` (the GraphQL resolvers served at `/graphql`), `mcp/` (the MCP tools served at `/mcp`), `lib/`, `jobs/` (background loops), `test/`. A module with a manifest (`module.ts`; `auth` is the first) also holds its part of the schema text and is served at its own endpoint as well (`/auth/v1/graphql`); see `scripts/modules/README.md` |
 | `src/modules/auth/auth/` | Sign-in, tokens and OAuth |
-| `src/composition/` | What wires the modules into one server: `index.ts`, `server.ts`, the GraphQL schema (`api/graphql/schema/typeDefs.ts`) and the MCP server (`mcp/server.ts`) |
+| `src/composition/` | What wires the modules into one server: `index.ts`, `server.ts`, the list of module manifests (`modules.ts`), the GraphQL schema text that is not yet cut by module (`api/graphql/schema/typeDefs.ts`) and the MCP server (`mcp/server.ts`) |
 | `src/shared/` | Code every module may use, and the test harness (`test/`) |
 | `src/tools/gh/` | The GitHub integration |
 | `scripts/modules/map.tsv` | Which folder each source file belongs to |

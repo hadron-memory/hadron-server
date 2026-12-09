@@ -3,7 +3,6 @@ import '../../../hooks.js';
 import { utilizationQueries } from '../../../../modules/team/api/graphql/schema/resolvers.utilization.js';
 import { teamMetricsQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamMetrics.js';
 import { runTeamSnapshotMutations, runTeamSnapshotQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.runTeamSnapshot.js';
-import { rateLimitQueries, rateLimitMutations } from '../../../../modules/auth/api/graphql/schema/resolvers.rateLimit.js';
 import { registerRolePickQueries } from '../../../../modules/team/api/graphql/schema/resolvers.registerRolePick.js';
 import { registerRoleCandidateQueries } from '../../../../modules/team/api/graphql/schema/resolvers.registerRoleCandidates.js';
 import { actionRegisterIndexFieldResolvers, actionRegisterIndexQueries } from '../../../../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
@@ -20,7 +19,6 @@ import { automationPinQueries, automationPinMutations } from '../../../../module
 // This file only imports those slices and spreads them into the resolver map.
 // `Context` is re-exported so existing importers (mcp/server.ts + the resolver
 // test suite, ~80 files) keep importing it from './resolvers.js' unchanged.
-import { passkeyQueries } from '../../../../modules/auth/api/graphql/schema/resolvers.passkeys.js';
 import { withBranchNodeGuard } from '../../../../modules/core/api/graphql/schema/branchNodeFields.js';
 import { withInstallConcealment } from '../../../../modules/platform/api/graphql/schema/installMemory.js';
 import { withInheritedNodeProjection } from '../../../../modules/platform/api/graphql/schema/resolvers.inheritedNode.js';
@@ -30,6 +28,10 @@ export type { Context };
 
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { typeResolvers } from './resolvers.types.js';
+import { moduleManifests } from '../../../modules.js';
+
+// #6153: auth is reached through its manifest. Its map holds the resolvers of its own types, queries and mutations.
+const auth = moduleManifests.auth.graphql.resolvers;
 
 import { nodeAuthoringCheckQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.js';
 import { nodeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.node.js';
@@ -38,7 +40,6 @@ import { skillQueries } from '../../../../modules/platform/api/graphql/schema/re
 import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.edge.js';
 import { assetQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.asset.js';
 import { memoryQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.memory.js';
-import { orgQueries } from '../../../../modules/auth/api/graphql/schema/resolvers.query.org.js';
 import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.js';
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
@@ -54,20 +55,13 @@ import { homeAssistantQueries } from '../../../../modules/platform/api/graphql/s
 import { resendSenderQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.resendSender.js';
 import { secretChangeQueries, secretChangeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.secretChanges.js';
 import { secretMutations, secretQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
-import {
-  impersonationMutations,
-  impersonationQueries,
-  impersonationTypeResolvers,
-} from '../../../../modules/auth/api/graphql/schema/resolvers.impersonation.js';
 import { dashboardQueries, dashboardMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.dashboard.js';
 
 import { nodeMutations } from '../../../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { objectQueries, objectMutations } from '../../../../modules/core/api/graphql/schema/resolvers.object.js';
 import { appRunMutations, appRunQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { meteringMutations, meteringQueries, meteringTypeResolvers } from '../../../../modules/billing/api/graphql/schema/resolvers.metering.js';
-import { ownerLimitMutations, ownerLimitQueries } from '../../../../modules/auth/api/graphql/schema/resolvers.ownerLimits.js';
 import { connectionGrantMutations, connectionGrantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.connectionGrant.js';
-import { principalGrantMutations, principalGrantQueries } from '../../../../modules/auth/api/graphql/schema/resolvers.principalGrant.js';
 import { grantFieldResolvers, grantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grant.js';
 import { grantCreateMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantCreate.js';
 import { grantManageMutations, grantManageQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantManage.js';
@@ -78,7 +72,6 @@ import { assetMutations } from '../../../../modules/core/api/graphql/schema/reso
 import { memoryMutations } from '../../../../modules/core/api/graphql/schema/resolvers.mutation.memory.js';
 import { memoryTransferMutations } from '../../../../modules/core/api/graphql/schema/resolvers.mutation.memoryTransfer.js';
 import { appMemoryMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.appMemory.js';
-import { orgMutations } from '../../../../modules/auth/api/graphql/schema/resolvers.mutation.org.js';
 import { agentMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agent.js';
 import { agentCloneMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentClone.js';
 import { installGrantReportMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.installGrantReport5525.js';
@@ -163,9 +156,11 @@ export const resolvers = {
   // Issue #205: every date field is declared `DateTime`, so serialization is a
   // property of the schema rather than something each type has to remember.
   DateTime: dateTimeScalar,
+  // auth's types first: User and Organization in typeResolvers hold auth's fields and add the ones that point to
+  // the modules above; Query and Mutation below do the same for the root fields.
+  ...auth,
   ...typeResolvers,
   ...recoveryFieldResolvers,
-  ...impersonationTypeResolvers,
   ...workerFieldResolvers,
   ...agentTaskFieldResolvers,
   ...tickerFieldResolvers,
@@ -224,8 +219,8 @@ export const resolvers = {
   MemoryConfigTemplate: memoryConfigTemplateFieldResolvers.MemoryConfigTemplate,
   MemoryConfigTemplateRule: memoryConfigTemplateFieldResolvers.MemoryConfigTemplateRule,
   Query: {
+    ...auth.Query,
     ...chatbotAiConfigQueries,
-    ...passkeyQueries,
     ...recoveryQueries,
     ...nodeQueries,
     ...runNodeQueries,
@@ -242,7 +237,6 @@ export const resolvers = {
     ...assetQueries,
     ...memoryQueries,
     ...usageQueries,
-    ...orgQueries,
     ...effectiveAccessQueries,
     ...globalSearchQueries,
     ...agentQueries,
@@ -301,17 +295,14 @@ export const resolvers = {
     ...automationPinQueries,
     ...runTeamSnapshotQueries,
     ...connectionGrantQueries,
-    ...principalGrantQueries,
     ...grantQueries,
     ...grantManageQueries,
     ...grantActionQueries,
     ...grantSigningQueries,
     ...meteringQueries,
-    ...ownerLimitQueries,
-    ...rateLimitQueries,
-    ...impersonationQueries,
   },
   Mutation: {
+    ...auth.Mutation,
     ...recoveryMutations,
     ...nodeMutations,
     ...googleDocMutations,
@@ -320,17 +311,13 @@ export const resolvers = {
     ...appRunMutations,
     ...automationPinMutations,
     ...meteringMutations,
-    ...ownerLimitMutations,
-    ...rateLimitMutations,
     ...connectionGrantMutations,
-    ...principalGrantMutations,
     ...importNodeMutations,
     ...assetMutations,
     ...memoryMutations,
     ...gitMirrorMutations,
     ...memoryTransferMutations,
     ...appMemoryMutations,
-    ...orgMutations,
     ...agentMutations,
     ...agentCloneMutations,
     ...installGrantReportMutations,
@@ -397,6 +384,5 @@ export const resolvers = {
     ...resendSenderMutations,
     ...secretMutations,
     ...secretChangeMutations,
-    ...impersonationMutations,
   },
 };

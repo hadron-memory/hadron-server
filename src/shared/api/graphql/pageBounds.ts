@@ -11,3 +11,13 @@ export const PAGE_ARGS_MAX = 200;
 export function pageTake(limit: number | null | undefined): number {
   return Math.min(PAGE_ARGS_MAX, Math.max(0, limit ?? PAGE_ARGS_DEFAULT));
 }
+
+/** The `take` and `skip` of a `<field>Page` sibling, from its size arguments. A negative or omitted offset is 0. */
+export function pageArgs(args: { limit?: number | null; offset?: number | null }): { take: number; skip: number } {
+  return { take: pageTake(args.limit), skip: Math.max(0, args.offset ?? 0) };
+}
+
+/** `{ items, total, hasMore }`: hasMore is whether rows remain past this page. */
+export function pageEnvelope<T>(items: T[], total: number, skip: number) {
+  return { items, total, hasMore: skip + items.length < total };
+}
