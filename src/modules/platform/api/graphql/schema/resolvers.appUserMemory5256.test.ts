@@ -5,7 +5,8 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';

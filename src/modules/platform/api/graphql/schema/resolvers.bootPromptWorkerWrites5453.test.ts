@@ -18,7 +18,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';

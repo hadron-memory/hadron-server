@@ -5,10 +5,10 @@ import {
   cleanDb,
   createDbOrgAndGraph,
   createDbNode,
-  createDbAppWithKey,
   createDbAppAgent,
   createDbAppMember,
 } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { buildSchema } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';

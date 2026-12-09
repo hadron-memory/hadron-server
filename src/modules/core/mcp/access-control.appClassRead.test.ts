@@ -37,10 +37,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import {
   cleanDb,
-  createDbAppWithKey,
   createDbAppAgent,
   createDbAppMember,
 } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canReadMemory, canWriteToMemory, getMemoryAccess, getWorkerMemoryAccess } from './access-control.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';

@@ -9,7 +9,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../test/softPasskey.js';
 import { cancelFirstPasskey, issueCancelToken } from '../../../lib/passkeys/cancel.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 
 const Q = resolvers.Query as any;
 let ana: string;
@@ -17,7 +17,7 @@ let bea: string;
 let anaKey: string;
 let anaFirst: string;
 
-const ctx = (over: Partial<Context>): Context => ({ db, roles: ['READER'], ...over } as Context);
+const ctx = (over: Partial<AuthRequest>): AuthRequest => ({ db, roles: ['READER'], ...over } as AuthRequest);
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -58,7 +58,7 @@ describe('myPasskeys', () => {
     ['an impersonation session', { userId: () => ana, impersonation: () => ({ adminUserId: bea }) }, 'FORBIDDEN'],
   ])('refuses %s', async (_c, over, code) => {
     const resolved = Object.fromEntries(Object.entries(over).map(([k, v]) => [k, typeof v === 'function' ? (v as () => unknown)() : v]));
-    await expect(Q.myPasskeys({}, {}, ctx(resolved as Partial<Context>))).rejects.toMatchObject({ extensions: { code } });
+    await expect(Q.myPasskeys({}, {}, ctx(resolved as Partial<AuthRequest>))).rejects.toMatchObject({ extensions: { code } });
   });
 });
 

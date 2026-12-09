@@ -5,7 +5,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbNode, createDbOrgAndGraph, createDbWorkerAttribution } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../platform/test/workerAttribution.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './payload.js';

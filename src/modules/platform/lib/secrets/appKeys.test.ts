@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../test/appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptBytesAad } from '../../../../shared/lib/tokenCrypto.js';
 import {

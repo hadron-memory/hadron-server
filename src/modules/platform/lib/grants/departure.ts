@@ -104,6 +104,20 @@ export async function endHeldGrants<K extends GrantHolderKind>(
 }
 
 /**
+ * `auth`'s slot `endDepartedMemberGrants` (`auth/needs.ts`, #6153): a person's membership of `organizationId` was just
+ * ended in the caller's transaction, and the grants the person holds in that organization's Apps end with it (#4171).
+ * `auth` says how the membership ended in its own words; the cause recorded on the grant is this module's (#4180).
+ */
+export async function endDepartedMemberGrants(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  userId: string,
+  departure: 'left' | 'removed',
+): Promise<void> {
+  await endHeldGrants(tx, 'user', userId, departure === 'left' ? 'ORG_LEFT' : 'ORG_REMOVED', { organizationId });
+}
+
+/**
  * #4172: end the grants AGENTS hold in the Apps they no longer have an effective installation in, in ONE lock phase. `pairs` is
  * every (App, agent) the door judged departed under its installation locks; the caller has already taken every anchor and
  * installation lock, so the grant row locks here are the LAST locks of the transaction (the rule in this file's header), taken

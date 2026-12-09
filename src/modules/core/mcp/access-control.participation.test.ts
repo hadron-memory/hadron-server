@@ -29,10 +29,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import {
   cleanDb,
-  createDbAppWithKey,
   createDbAppAgent,
   createDbAppMember,
 } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
 import { getMemoryAccess, getPrincipalAppMemoryAccess } from './access-control.js';
 import { participantAppIds } from '../../platform/lib/auth/appParticipation.js';
 import {

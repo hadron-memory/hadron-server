@@ -13,7 +13,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canWriteToMemory } from '../../core/mcp/access-control.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
