@@ -99,8 +99,15 @@ describe('the loop itself (#4573)', () => {
     expect(autoDelete).toHaveBeenCalledTimes(ticks);
   });
 
-  it('the hand-run guard compares file URLs, so a path with a space or # still runs one tick', () => {
+  // #6153: the hand-run entry is `scripts/jobs/secretSweep.ts`, which asks nothing about its own path, so a path with a
+  // space or # has no guard to fail. This file's own check (it refuses a direct run) is the shared helper, which
+  // compares real paths (`shared/jobs/isProcessEntry4348.test.ts` holds a path with a space).
+  it('the hand-run entry has no path guard, and the job file refuses a direct run by the shared helper', () => {
+    const entry = readFileSync(new URL('../../../../scripts/jobs/secretSweep.ts', import.meta.url), 'utf8');
+    expect(entry).not.toMatch(/import\.meta\.url|process\.argv\[1\]/);
+    expect(entry).toContain('console.log(JSON.stringify(await secretSweepTick(db)));');
     const src = readFileSync(new URL('./secretSweep.ts', import.meta.url), 'utf8');
-    expect(src).toContain("import.meta.url === pathToFileURL(process.argv[1] ?? '').href");
+    expect(src).toContain("refuseDirectRun(import.meta.url, 'scripts/jobs/secretSweep.ts');");
+    expect(src).not.toMatch(/import\.meta\.url ===|process\.argv\[1\]/);
   });
 });

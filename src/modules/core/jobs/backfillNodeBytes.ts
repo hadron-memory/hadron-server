@@ -19,9 +19,10 @@
  * It is NOT scheduled and never part of a migration. Running it against production needs the recorded grant (authorizations
  * register); code deploy and the production run are separate acts.
  *
- *   pnpm tsx src/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
+ *   pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
  */
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 export const BACKFILL_STATEMENT_TIMEOUT_MS = 60_000;
 export const DEFAULT_BATCH = 1_000;
@@ -147,28 +148,4 @@ export async function backfillNodeBytes(db: PrismaClient, opts: NodeBytesBackfil
   return report;
 }
 
-// Hand-run entry point (run through tsx, as the usage line says: a compiled or wrapped copy would not match this name and would do nothing).
-if (process.argv[1] && process.argv[1].endsWith('backfillNodeBytes.ts')) {
-  const { db: prisma } = await import('../../../shared/integrations/db/client.js');
-  const shutdown = async (code: number): Promise<never> => {
-    await prisma.$disconnect();
-    process.exit(code);
-  };
-  let parsed: NodeBytesBackfillOptions;
-  try {
-    parsed = parseBackfillArgs(process.argv.slice(2));
-  } catch (e) {
-    console.error(`${(e as Error).message}\nusage: backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]`);
-    await shutdown(2);
-  }
-  try {
-    const report = await backfillNodeBytes(prisma, { ...parsed!, onBatch: (cursor, filled) => console.error(`batch committed: ${filled} filled so far, resume with --after ${cursor}`) });
-    console.log(JSON.stringify(report, null, 2));
-    if (parsed!.apply !== true) console.log('\nDry run, nothing written. Re-run with --apply (production needs the recorded grant).');
-    if (!report.complete) console.log(`\nPartial: continue with --after ${report.cursor}`);
-  } catch (e) {
-    console.error(e);
-    await shutdown(1);
-  }
-  await shutdown(0);
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/backfillNodeBytes.ts');

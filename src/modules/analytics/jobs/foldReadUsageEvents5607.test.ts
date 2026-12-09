@@ -657,7 +657,7 @@ describe('#5607 the local seat delta P3s at 25b6626e (P3-A to P3-C)', () => {
     const { execFile } = await import('node:child_process');
     const res = await new Promise<{ code: number | null; out: string }>((resolve) => {
       const child = execFile(
-        'node_modules/.bin/tsx', ['src/modules/analytics/jobs/foldReadUsageEvents.ts'],
+        'node_modules/.bin/tsx', ['scripts/jobs/foldReadUsageEvents.ts'],
         { env: { ...process.env, DATABASE_URL: 'postgresql://fold5607:secretpw5607@127.0.0.1:1/none' }, timeout: 90_000 },
         (_err, stdout, stderr) => resolve({ code: child.exitCode, out: `${stdout}${stderr}` }),
       );
@@ -733,7 +733,7 @@ describe('#6010 the hand-run CLI failure classes', () => {
     const { execFile } = await import('node:child_process');
     return new Promise<{ code: number | null; out: string }>((resolve) => {
       const child = execFile(
-        'node_modules/.bin/tsx', [...(preload ? ['--import', preload] : []), 'src/modules/analytics/jobs/foldReadUsageEvents.ts'],
+        'node_modules/.bin/tsx', [...(preload ? ['--import', preload] : []), 'scripts/jobs/foldReadUsageEvents.ts'],
         { env: { ...process.env, ...env }, timeout: 90_000 },
         (_err, stdout, stderr) => resolve({ code: child.exitCode, out: `${stdout}${stderr}` }),
       );

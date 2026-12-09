@@ -29,6 +29,11 @@
  * |---|---|
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
  *
+ * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
+ * |---|---|
+ * | `authoredNodeFields` | `core` (which node fields make an authored edit) |
+ * | `refusalOfDatabaseError` | `platform` (the refusal for a reference to a worker that no longer exists) |
+ *
  * Importing this module registers them. `registerOwnerRootHooks` is exported for a test that cleared them.
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../modules/auth/lib/hooks/ownerRoot.js';
@@ -38,6 +43,9 @@ import { markNeedsComposed } from '../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../modules/platform/lib/teamTagSnapshot.js';
 import { organizationsOnceNamed } from '../modules/core/lib/urnAlias.js';
 import { coreNeeds } from '../modules/core/needs.js';
+import { dbClientNeeds } from '../shared/integrations/db/needs.js';
+import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
+import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
 import { questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
@@ -81,6 +89,14 @@ export function provideCoreNeeds(): void {
 }
 
 provideCoreNeeds();
+
+/** The database client's two required slots (`shared/integrations/db/needs.ts`): what it does for a module on every write. */
+export function provideDbClientNeeds(): void {
+  dbClientNeeds.provide('authoredNodeFields', 'core', authoredNodeFields);
+  dbClientNeeds.provide('refusalOfDatabaseError', 'platform', workerReferenceError);
+}
+
+provideDbClientNeeds();
 
 // Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
 // and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.

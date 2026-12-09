@@ -55,8 +55,8 @@
  * row is an orphan.
  *
  * Run by hand with:
- *   tsx src/jobs/reapOrphanAssetObjects.ts            # dry run
- *   tsx src/jobs/reapOrphanAssetObjects.ts --apply    # actually delete
+ *   tsx scripts/jobs/reapOrphanAssetObjects.ts            # dry run
+ *   tsx scripts/jobs/reapOrphanAssetObjects.ts --apply    # actually delete
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
@@ -69,7 +69,7 @@ import {
 import { logAssetEvent } from '../lib/asset/audit.js';
 import { ORPHAN_MIN_AGE_MS } from '../lib/asset/retention.js';
 import { isStagingKey, parseObjectIdFromKey } from '../lib/asset/storageKey.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 /** Objects requested per ListObjectsV2 call (the S3 maximum). */
 const PAGE_SIZE = 1000;
@@ -369,20 +369,4 @@ export function startOrphanObjectReaperLoop(
   return initial;
 }
 
-// Allow `tsx src/jobs/reapOrphanAssetObjects.ts [--apply]` to run it directly.
-if (isProcessEntry(import.meta.url)) {
-  // `--apply` forces a real run; without it the env flag decides (so a
-  // hand-run on a host with reaping enabled behaves like the loop does).
-  const apply = process.argv.includes('--apply') ? true : undefined;
-  reapOrphanAssetObjects({ apply })
-    .then((outcome) => {
-      // eslint-disable-next-line no-console
-      console.log(JSON.stringify({ ...outcome, ranAt: new Date().toISOString() }));
-      process.exit(outcome.errors > 0 ? 1 : 0);
-    })
-    .catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error(err);
-      process.exit(1);
-    });
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/reapOrphanAssetObjects.ts');
