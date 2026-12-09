@@ -102,6 +102,7 @@ src/composition/test/horizonWaitGate6127.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
 src/composition/test/dbClientNeeds6153.test.ts	composition
 src/composition/test/dbClientSetup6153.test.ts	composition
+src/composition/test/organizationOwnInclude6153.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
 src/composition/test/integration/033-constraints.test.ts	composition
 src/composition/test/integration/033-polish-validate.test.ts	composition
@@ -241,6 +242,7 @@ src/modules/auth/api/graphql/schema/resolvers.passkeys.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.principalGrant.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.publicOrgPage3873.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.query.org.ts	auth
+src/modules/auth/api/graphql/schema/orgInclude.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.rateLimit.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.rateLimit1793.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.security1794.test.ts	auth
@@ -371,6 +373,7 @@ src/modules/auth/lib/auth/activeOrg.test.ts	auth
 src/modules/auth/lib/auth/activeOrg.ts	auth
 src/modules/auth/lib/auth/authRequest.test.ts	auth
 src/modules/auth/lib/auth/authRequest.ts	auth
+src/modules/auth/lib/auth/orgScope.ts	auth
 src/modules/auth/lib/auth/authorityAnchors.test.ts	auth
 src/modules/auth/lib/auth/authorityAnchors.ts	auth
 src/modules/auth/lib/auth/authoritySnapshot.test.ts	auth

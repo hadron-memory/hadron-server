@@ -1305,6 +1305,41 @@ const nodeBytesOf = tickBatch<string, { stored: number | null; revision: bigint 
 }, null);
 
 /**
+ * #6153: an organization's memories, subscriptions and Apps, for the three `Organization` fields when the parent row
+ * does not carry them. `auth`'s doors preload only the members (`auth/api/graphql/schema/orgInclude.ts`), so every
+ * organization of a list reaches these; the organizations raised in the same tick share ONE query per field, with the
+ * filter, the include and the order the per-organization query had, so each organization gets the rows it got, in the
+ * order it got them. The read gate of each field runs after, per organization, as before.
+ */
+const byOrganization = <Row extends { organizationId: string | null }>(rows: Row[]): Map<string, Row[]> => {
+  const found = new Map<string, Row[]>();
+  for (const row of rows) {
+    if (row.organizationId === null) continue;
+    const list = found.get(row.organizationId);
+    if (list) list.push(row); else found.set(row.organizationId, [row]);
+  }
+  return found;
+};
+type OrgMemoryRow = Prisma.MemoryGetPayload<{ include: typeof ORG_INCLUDE.memories.include }>;
+const orgMemoriesOf = tickBatch<string, OrgMemoryRow[]>(async (ctx, organizationIds) => byOrganization(await ctx.db.memory.findMany({
+  where: { organizationId: { in: organizationIds }, ...ORG_INCLUDE.memories.where },
+  include: ORG_INCLUDE.memories.include,
+  orderBy: ORG_INCLUDE.memories.orderBy,
+})), []);
+type OrgSubscriptionRow = Prisma.MemorySubscriptionGetPayload<{ include: typeof ORG_INCLUDE.subscriptions.include }>;
+const orgSubscriptionsOf = tickBatch<string, OrgSubscriptionRow[]>(async (ctx, organizationIds) => byOrganization(await ctx.db.memorySubscription.findMany({
+  where: { organizationId: { in: organizationIds }, ...ORG_INCLUDE.subscriptions.where },
+  include: ORG_INCLUDE.subscriptions.include,
+  orderBy: ORG_INCLUDE.subscriptions.orderBy,
+})), []);
+type OrgAppRow = Prisma.AppGetPayload<{ include: typeof APP_INCLUDE }>;
+const orgAppsOf = tickBatch<string, OrgAppRow[]>(async (ctx, organizationIds) => byOrganization(await ctx.db.app.findMany({
+  where: { organizationId: { in: organizationIds }, deletedAt: null },
+  include: APP_INCLUDE,
+  orderBy: { name: 'asc' },
+})), []);
+
+/**
  * #3932: `AiServiceConfig.urn` owner lookups raised in the same tick share one query per owner kind
  * ({@link loadAiConfigOwners}); keyed by the request Context, so nothing is kept past the tick. The batch is keyed by
  * the string {@link aiConfigOwnerKey}; the ref behind each key is kept beside it, so the key is never parsed back (#3958).
@@ -2749,11 +2784,7 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      const rows = org.subscriptions ?? await ctx.db.memorySubscription.findMany({
-        where: { organizationId: org.id, ...ORG_INCLUDE.subscriptions.where },
-        include: ORG_INCLUDE.subscriptions.include,
-        orderBy: ORG_INCLUDE.subscriptions.orderBy,
-      });
+      const rows = org.subscriptions ?? await orgSubscriptionsOf(ctx, org.id);
       const readable = await filterReadableMemoryRecords(ctx, rows.map(row => row.memory));
       const readableIds = new Set(readable.map(memory => memory.id));
       return rows.filter(row => readableIds.has(row.memoryId));
@@ -2778,21 +2809,13 @@ export const typeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
-      const rows = org.memories ?? await ctx.db.memory.findMany({
-        where: { organizationId: org.id, ...ORG_INCLUDE.memories.where },
-        include: ORG_INCLUDE.memories.include,
-        orderBy: ORG_INCLUDE.memories.orderBy,
-      });
+      const rows = org.memories ?? await orgMemoriesOf(ctx, org.id);
       return filterReadableMemoryRecords(ctx, rows);
     },
     apps: async (org: { id: string; apps?: unknown[] }, _: unknown, ctx: Context) => {
       // An Organization may be nested under a readable Memory even when its
       // Apps are not. Scope each returned App to its own read audience.
-      const apps = org.apps ?? await ctx.db.app.findMany({
-        where: { organizationId: org.id, deletedAt: null },
-        include: APP_INCLUDE,
-        orderBy: { name: 'asc' },
-      });
+      const apps = org.apps ?? await orgAppsOf(ctx, org.id);
       return filterReadableAppRows(ctx, apps as Array<{
         id: string;
         organizationId: string | null;
