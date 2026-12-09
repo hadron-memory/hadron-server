@@ -157,7 +157,6 @@ import	src/modules/team/mcp/stopSignalTools.ts	4
 import	src/modules/team/mcp/tickerTools.ts	4
 import	src/modules/team/test/contextResetFixture.ts	1
 import	src/modules/team/test/tickRegister2733.ts	1
-import	src/shared/integrations/db/client.ts	2
 import	src/tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.ts	1
 import	src/tools/gh/integrations/github/syncGraphFromGithub.ts	4
 import	src/tools/gh/lib/runner/tools/githubTools.ts	3

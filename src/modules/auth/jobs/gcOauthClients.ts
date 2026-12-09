@@ -15,13 +15,13 @@
  * nothing. Production enablement waits on that count (#155, Q1).
  *
  * Run one pass by hand:
- *   tsx src/jobs/gcOauthClients.ts            # the env flag decides
- *   tsx src/jobs/gcOauthClients.ts --apply    # collect for real
+ *   tsx scripts/jobs/gcOauthClients.ts            # the env flag decides
+ *   tsx scripts/jobs/gcOauthClients.ts --apply    # collect for real
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { OAUTH_CLIENT_GC_GRACE_MS } from '../lib/oauthClientLifetime.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 export { OAUTH_CLIENT_GC_GRACE_MS };
 
@@ -107,9 +107,4 @@ export function startOauthClientGcLoop(
   }, initialDelayMs);
 }
 
-if (isProcessEntry(import.meta.url)) {
-  const { db } = await import('../../../shared/integrations/db/client.js');
-  const apply = process.argv.includes('--apply') ? true : undefined;
-  console.log(JSON.stringify(await gcOauthClients(db, { apply })));
-  await db.$disconnect();
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/gcOauthClients.ts');

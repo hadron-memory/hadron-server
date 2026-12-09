@@ -192,5 +192,5 @@ pnpm admin:mint-token --email you@example.com
 # triggers existed: dry run by default, bounded (--batch default 1000, --limit), resumable (--after <node id>
 # from the partial report), idempotent, writes only those two columns. Hand-run, never part of a migration;
 # production needs its own register grant (ops step O2a (5)).
-pnpm tsx src/modules/core/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
+pnpm tsx scripts/jobs/backfillNodeBytes.ts [--apply] [--batch N] [--limit N] [--after <node id>]
 ```

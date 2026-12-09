@@ -25,13 +25,13 @@
  * never repairs: a reader of a drifted cell sees the rollup value, so this check is the control.
  *
  * Run by hand (no loop, off by default):
- *   tsx src/jobs/usageActivityRollup.ts backfill
- *   tsx src/jobs/usageActivityRollup.ts drift
+ *   tsx scripts/jobs/usageActivityRollup.ts backfill
+ *   tsx scripts/jobs/usageActivityRollup.ts drift
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { ROLLUP_CELL_MS } from '../lib/usageActivity.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 const naive = (d: Date): string => d.toISOString().replace('Z', '');
 const floorCell = (ms: number): number => Math.floor(ms / ROLLUP_CELL_MS) * ROLLUP_CELL_MS;
@@ -182,14 +182,4 @@ export async function findUsageActivityRollupDrift(
   };
 }
 
-if (isProcessEntry(import.meta.url)) {
-  const { db } = await import('../../../shared/integrations/db/client.js');
-  const command = process.argv[2];
-  if (command === 'backfill') console.log(JSON.stringify(await backfillUsageActivityRollup(db)));
-  else if (command === 'drift') console.log(JSON.stringify(await findUsageActivityRollupDrift(db)));
-  else {
-    console.error('usage: tsx src/modules/analytics/jobs/usageActivityRollup.ts backfill|drift');
-    process.exitCode = 1;
-  }
-  await db.$disconnect();
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/usageActivityRollup.ts');

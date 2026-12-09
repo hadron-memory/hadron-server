@@ -143,6 +143,11 @@ describe('a process that did not load the composition', () => {
     await expect(locked(live, (tx) => assertMemoryMayBeRemoved(tx, live, 'delete the corpus'))).rejects.toBeInstanceOf(NeedsNotComposedError);
     await expect(db.$transaction((tx) => assertMemoriesMayBeRemoved(tx, [live], 'delete a parent over'))).rejects.toBeInstanceOf(NeedsNotComposedError);
     await expect(db.$transaction((tx) => reclaimTombstonedMemory(tx, tomb, [null]))).rejects.toBeInstanceOf(NeedsNotComposedError);
+    // `core`'s own slot refuses under its own name. Through a door the database client refuses sooner, at the
+    // door's first statement (`shared/integrations/db/needs.ts`); either way nothing was removed.
+    expect(() => coreNeeds.use('beforeMemoryRemoved')).toThrow(expect.objectContaining({ name: 'NeedsNotComposedError', slot: 'core.beforeMemoryRemoved' }));
+    restore();
+    restore = null;
     expect(await exists(tomb)).toBe(true);
   });
 });

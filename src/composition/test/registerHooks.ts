@@ -18,6 +18,9 @@ import { coreNeeds } from '../../modules/core/needs.js';
 import { markNeedsComposed } from '../../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
+import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
+import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
+import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -66,6 +69,13 @@ authNeeds.provide('endDepartedMemberGrants', 'platform', async (tx, organization
 const containment = () => import('../../modules/platform/lib/questions/memoryContainment.js');
 
 coreNeeds.provide('beforeMemoryRemoved', 'platform', async (tx, removal) => (await containment()).questionsBeforeMemoryRemoved(tx, removal));
+
+// The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
+// inside a statement and answer at once, so neither can load its module on the call. Neither needs to:
+// `core/lib/nodeTrackedFields.ts` imports nothing at run time, `platform/lib/workerReferenceError.ts` imports only
+// `graphql` and the generated client, and no test mocks any of the three.
+dbClientNeeds.provide('authoredNodeFields', 'core', authoredNodeFields);
+dbClientNeeds.provide('refusalOfDatabaseError', 'platform', workerReferenceError);
 
 // The setup stands in for the composition, so it also says the registers are filled (`shared/lib/needs.ts`).
 markNeedsComposed();

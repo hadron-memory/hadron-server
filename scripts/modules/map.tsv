@@ -95,6 +95,8 @@ src/composition/test/coreNeeds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
+src/composition/test/dbClientNeeds6153.test.ts	composition
+src/composition/test/dbClientSetup6153.test.ts	composition
 src/composition/test/organizationOwnInclude6153.test.ts	composition
 src/composition/test/integration/025-trust-proxy-boot.test.ts	composition
 src/composition/test/integration/033-constraints.test.ts	composition
@@ -1239,6 +1241,7 @@ src/modules/core/lib/nodeMoveAlias.test.ts	core
 src/modules/core/lib/nodeRevisionRead.ts	core
 src/modules/core/lib/nodeRevisionSnapshot.test.ts	core
 src/modules/core/lib/nodeRevisionSnapshot.ts	core
+src/modules/core/lib/nodeTrackedFields.ts	core
 src/modules/core/lib/nodeRevisionStateHash.parity.test.ts	core
 src/modules/core/lib/nodeRoleWriters.ts	core
 src/modules/core/lib/nodeSeq.test.ts	core
@@ -1342,6 +1345,7 @@ src/shared/lib/lockSet.test.ts	shared
 src/shared/lib/lockSet.ts	shared
 src/shared/lib/needs.test.ts	shared
 src/shared/lib/needs.ts	shared
+src/shared/lib/naiveUtc.ts	shared
 src/shared/lib/urnEmit.action2610.test.ts	shared
 src/shared/lib/urnEmit.test.ts	shared
 src/shared/lib/urnEmit.ts	shared
@@ -3452,6 +3456,7 @@ src/shared/integrations/db/app-schema-phase1.test.ts	shared
 src/shared/integrations/db/client.modelsWithoutId455.test.ts	shared
 src/shared/integrations/db/client.poolUrl.test.ts	shared
 src/shared/integrations/db/client.ts	shared
+src/shared/integrations/db/needs.ts	shared
 src/shared/integrations/db/poolUrl.ts	shared
 src/shared/integrations/db/provider.test.ts	shared
 src/shared/integrations/db/provider.ts	shared

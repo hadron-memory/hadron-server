@@ -9,12 +9,12 @@
  * and a merge's sealed receipt (`user_merges`) are never touched.
  *
  * Run one sweep by hand:
- *   tsx src/jobs/sweepMergeConsents.ts
+ *   tsx scripts/jobs/sweepMergeConsents.ts
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { sweepRetiredMergeConsents } from '../lib/userMergeConsent.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 const BATCH_SIZE = 500;
 const MAX_PASSES = 20;
@@ -51,8 +51,4 @@ export function startMergeConsentSweepLoop(
   }, initialDelayMs);
 }
 
-if (isProcessEntry(import.meta.url)) {
-  const { db } = await import('../../../shared/integrations/db/client.js');
-  console.log(`deleted ${await sweepMergeConsents(db)}`);
-  await db.$disconnect();
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/sweepMergeConsents.ts');

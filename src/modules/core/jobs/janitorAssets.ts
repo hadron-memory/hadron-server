@@ -7,7 +7,7 @@
  *       spec FR-018.
  *
  * Run via:
- *   tsx src/jobs/janitorAssets.ts
+ *   tsx scripts/jobs/janitorAssets.ts
  *
  * This sweep only ever acts on a tombstone — a row whose `deletedAt` has
  * aged out. Objects with NO row at all (cascaded deletes, encrypted
@@ -23,6 +23,7 @@ import { decryptStorageKey } from '../lib/asset/encryption.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { ASSET_RETENTION_WINDOW_MS } from '../lib/asset/retention.js';
 import { withSweepLock, type SweepLockResult } from '../../../shared/lib/sweepLock.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 export interface JanitorOutcome {
   scanned: number;
@@ -176,17 +177,4 @@ export function startAssetJanitorLoop(
   return initial;
 }
 
-// Allow `tsx src/jobs/janitorAssets.ts` to run the janitor directly.
-if (import.meta.url === `file://${process.argv[1]}`) {
-  runAssetJanitor()
-    .then((outcome) => {
-      // eslint-disable-next-line no-console
-      console.log(JSON.stringify({ ...outcome, ranAt: new Date().toISOString() }));
-      process.exit(outcome.errors > 0 ? 1 : 0);
-    })
-    .catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error(err);
-      process.exit(1);
-    });
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/janitorAssets.ts');

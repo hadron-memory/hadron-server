@@ -11,13 +11,13 @@
  * A failure logs a fixed tag and the database error code only, never ids, names or values, and the next tick retries.
  *
  * Run one tick by hand:
- *   pnpm tsx src/jobs/secretSweep.ts
+ *   pnpm tsx scripts/jobs/secretSweep.ts
  */
-import { pathToFileURL } from 'node:url';
 import { safeErrorCode } from '../../../shared/lib/safeErrorCode.js';
 import { sweepSecretAutoDelete } from '../lib/secrets/autoDelete.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { purgeExpiredSecretEvents, purgeSupersededVersions } from '../lib/secrets/purge.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 const TAG = 'secret_sweep';
 
@@ -104,8 +104,4 @@ export function startSecretSweepLoop(
   };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const { db } = await import('../../../shared/integrations/db/client.js');
-  console.log(JSON.stringify(await secretSweepTick(db)));
-  await db.$disconnect();
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/secretSweep.ts');

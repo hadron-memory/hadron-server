@@ -19,12 +19,13 @@
  * It is NOT scheduled at boot. Running it against production needs the recorded grant (authorizations register); code
  * deploy and the production run are separate acts.
  *
- *   pnpm tsx src/jobs/backfillSystemMemoryEmbeddings.ts [--apply] [--node-limit N] [--memory-limit M] [--batch N] [--after memoryId:nodeId]
+ *   pnpm tsx scripts/jobs/backfillSystemMemoryEmbeddings.ts [--apply] [--node-limit N] [--memory-limit M] [--batch N] [--after memoryId:nodeId]
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { stampMemoryEmbeddingsBatch, publishEmbedWake } from '../services/embedding/enqueue.js';
 import { SYSTEM_MEMORY_CLASS } from '../lib/embedding/indexing.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 export const BACKFILL_STATEMENT_TIMEOUT_MS = 10_000;
 
@@ -147,33 +148,4 @@ export async function backfillSystemMemoryEmbeddings(
   return report;
 }
 
-// Hand-run entry point. It exits explicitly: an apply that stamps anything publishes the drain
-// wake, which opens the process-wide bus client, and that open connection would otherwise keep
-// the process alive after the report (#2243).
-if (process.argv[1] && process.argv[1].endsWith('backfillSystemMemoryEmbeddings.ts')) {
-  const { db: prisma } = await import('../../../shared/integrations/db/client.js');
-  const { closeBusClient } = await import('../../../shared/lib/bus/index.js');
-  const shutdown = async (code: number): Promise<never> => {
-    await closeBusClient();
-    await prisma.$disconnect();
-    process.exit(code);
-  };
-  let parsed: ReturnType<typeof parseBackfillArgs>;
-  try {
-    parsed = parseBackfillArgs(process.argv.slice(2));
-  } catch (e) {
-    console.error(`${(e as Error).message}\nusage: backfillSystemMemoryEmbeddings.ts [--apply] [--node-limit N] [--memory-limit M] [--batch N] [--after memoryId:nodeId]`);
-    await shutdown(2);
-  }
-  try {
-    const apply = parsed!.apply === true;
-    const report = await backfillSystemMemoryEmbeddings(prisma, parsed!);
-    console.log(JSON.stringify(report, null, 2));
-    if (!apply) console.log('\nDry run — nothing written. Re-run with --apply (production needs the recorded grant).');
-    if (!report.complete) console.log(`\nPartial: continue with --after ${report.cursor}`);
-  } catch (e) {
-    console.error(e);
-    await shutdown(1);
-  }
-  await shutdown(0);
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/backfillSystemMemoryEmbeddings.ts');
