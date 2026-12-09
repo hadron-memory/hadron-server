@@ -10,7 +10,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';

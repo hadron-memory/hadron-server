@@ -6,7 +6,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { questionDataSchema, MAX_ANSWERS, type AnswerEntry, type QuestionData } from '../../../lib/questions/codec.js';

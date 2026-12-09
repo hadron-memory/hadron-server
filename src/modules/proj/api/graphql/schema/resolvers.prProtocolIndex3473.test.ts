@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import { cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../../platform/test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { freezersAtHeadSql } from './resolvers.prProtocol.js';
 

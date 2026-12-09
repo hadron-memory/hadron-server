@@ -1,5 +1,3 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../modules/auth/lib/auth/liveOrgMembership.js';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { Client } from 'pg';
@@ -8,18 +6,16 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { stringify } from 'yaml';
 import { createHash, randomBytes } from 'crypto';
-import { APP_KEY_PREFIX } from '../../modules/auth/middleware/auth.js';
 import type { PrismaClient, Role } from '../../generated/prisma/index.js';
 import type { Request, Response } from 'express';
 import { vi, expect } from 'vitest';
-import { drainNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
-import { clearPriceCache } from '../../modules/billing/lib/metering/priceCache.js';
+import { bindCleanupSteps } from './cleanupSteps.js';
 
-/** Build a deterministic test App key with the canonical `hdr_app_` prefix. */
-export function buildAppKey(suffix?: string): string {
-  const body = suffix ?? randomBytes(32).toString('hex');
-  return `${APP_KEY_PREFIX}${body}`;
-}
+/**
+ * What `cleanDb` asks of the modules above `shared`, bound here, when this file is loaded: the same module instances
+ * the static imports of `analytics` and `billing` that stood in this place bound (`cleanupSteps.ts` says why).
+ */
+const cleanupSteps = bindCleanupSteps();
 
 // ---------------------------------------------------------------------------
 // Database helpers
@@ -246,7 +242,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   // #1189: a late batched usage INSERT takes FK locks on these parents and
   // can deadlock with their DELETE/SetNull cascades. Finish all recorder chunks
   // before deleting any fixture; deleting usage rows last alone is not enough.
-  await drainNodeUsage(db);
+  await cleanupSteps.finishWrites(db);
   // #1631: test-only cleanup bypasses row-delete guards, before deleting owners.
   // #1632: signature records reference passkeys and requests; both refuse a row
   // DELETE while their node exists, so they are truncated with them.
@@ -419,7 +415,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.$executeRawUnsafe(truncateRowsSql(['usage_activity_cells']));
   // The price cache describes rows that no longer exist: a cached row's id would make the next unit's insert
   // fail its price-row key (#5021), so the cache is reset with the table.
-  clearPriceCache();
+  await cleanupSteps.forgetState();
   // #992 — reinstall the per-chat seq unique index if a reader fixture
   // dropped it (see restoreChatSeqUniqueness): vitest workers reuse one
   // clone across files, and rows are gone by here, so reinstalling is safe.
@@ -483,42 +479,6 @@ export async function createDbNode(
       ...(fields.isRunnable != null ? { isRunnable: fields.isRunnable } : {}),
     },
   });
-}
-
-/**
- * Insert a test App + AppKey, returning both plus the raw key. The raw key
- * is what callers send in the Authorization: Bearer header during tests;
- * the stored hash is SHA-256 of the raw key (matching the resolver).
- */
-export async function createDbAppWithKey(
-  db: PrismaClient,
-  name: string,
-  organizationId: string,
-  opts: { rawKey?: string } = {},
-): Promise<{
-  app: Awaited<ReturnType<PrismaClient['app']['create']>>;
-  appKey: Awaited<ReturnType<PrismaClient['appKey']['create']>>;
-  rawKey: string;
-}> {
-  const rawKey = opts.rawKey ?? buildAppKey();
-  const keyHash = createHash('sha256').update(rawKey).digest('hex');
-  const app = await db.app.create({
-    data: {
-      id: generateId(),
-      name,
-      urn: `${organizationId}:${name}`,
-      organizationId,
-    },
-  });
-  const appKey = await db.appKey.create({
-    data: {
-      id: generateId(),
-      appId: app.id,
-      keyHash,
-      keyPreview: rawKey.slice(-4),
-    },
-  });
-  return { app, appKey, rawKey };
 }
 
 /**
@@ -844,18 +804,6 @@ export async function chatNodeByLocOrThrow(
   const node = await chatNodeByLoc(db, chatId, opts);
   if (!node) throw new Error(`No chat node at loc "${chatId}"`);
   return node;
-}
-
-/** #1162: attribution fixtures must name a real Worker, not an invented audit id. */
-export async function createDbWorkerAttribution(db: PrismaClient, userId: string, workerId: string, sessionId?: string): Promise<void> {
-  const suffix = generateId();
-  const membership = await db.orgMember.findFirst({ where: { userId, ...LIVE_ORG_MEMBERSHIP } });
-  const ownership = membership ? { organizationId: membership.organizationId } : { ownerUserId: userId };
-  const agent = await db.agent.create({ data: { ...ownership, name: 'Attribution fixture', urn: `fixture-${suffix}.example:role` } });
-  const app = await db.app.create({ data: { ...ownership, name: 'Attribution fixture', urn: `fixture-${suffix}.example:app` } });
-  await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
-  await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: workerId, appId: app.id, agentId: agent.id, name: 'Fixture', slug: 'fixture' } });
-  if (sessionId) await db.session.create({ data: { id: sessionId, workerId, userId, appId: app.id } });
 }
 
 /**

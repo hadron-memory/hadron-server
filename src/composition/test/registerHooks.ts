@@ -16,11 +16,18 @@ import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../
 import { authNeeds } from '../../modules/auth/needs.js';
 import { markNeedsComposed } from '../../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
+import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
 registerOwnerRootRenamedHandler('platform', async (tx, fact) => (await handlers()).platformOwnerRootRenamed(tx, fact));
 registerUsersMergedHandler('platform', async (tx, fact) => (await handlers()).platformUsersMerged(tx, fact));
+
+// What `cleanDb` asks of the modules above `shared` (`shared/test/cleanupSteps.ts`), a register only this file fills.
+// Each filler is a loader that `shared/test/helpers.ts` calls when it is loaded, so a step acts on the module instance
+// a static import in that file would have bound, and a test's `vi.mock` of either module still applies.
+testCleanupNeeds.provide('writesToFinish', 'analytics', async () => (await import('../../modules/analytics/lib/usageRecorder.js')).drainNodeUsage);
+testCleanupNeeds.provide('stateToForget', 'billing', async () => (await import('../../modules/billing/lib/metering/priceCache.js')).clearPriceCache);
 
 // `auth`'s two slots (`auth/needs.ts`), under the composition's names. The alias lookup loads `core` when it is first
 // called, like the handlers above: tests mock `core/lib/urnAlias.js`. The handle check is synchronous, so it cannot

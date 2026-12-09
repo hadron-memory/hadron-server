@@ -120,6 +120,7 @@ src/composition/test/schemaCoordinates6253.ts	composition
 src/composition/test/startServerFixture.guard3066.test.ts	composition
 src/composition/test/startServerFixture.test.ts	composition
 src/composition/test/startServerFixture.ts	composition
+src/composition/test/testCleanup6153.test.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition
 src/composition/test/testdata/post-push-fixture/i-included.sql	composition
 src/composition/test/testdata/post-push-fixture/include.sql	composition
@@ -2814,6 +2815,7 @@ src/modules/platform/test/023-app-shape/multi-agent-app.test.ts	platform
 src/modules/platform/test/023-app-shape/subscription-license-only.test.ts	platform
 src/modules/platform/test/appFieldInventory.ts	platform
 src/modules/platform/test/appGrants5404.ts	platform
+src/modules/platform/test/appWithKey.ts	platform
 src/modules/platform/test/chatReadObserver.ts	platform
 src/modules/platform/test/e2eBootPrompt.test.ts	platform
 src/modules/platform/test/e2eBootPrompt.ts	platform
@@ -2880,6 +2882,7 @@ src/modules/platform/test/secretAutoDeleteTrigger.ts	platform
 src/modules/platform/test/servedBootPrompt.ts	platform
 src/modules/platform/test/sessionActivityProbe.ts	platform
 src/modules/platform/test/startWorkerSessionGql.ts	platform
+src/modules/platform/test/workerAttribution.ts	platform
 src/modules/proj/api/graphql/globalSearchAgentTaskWorkerSession3986.test.ts	proj
 src/modules/proj/api/graphql/schema/agentTaskExternalIdSdl5161.test.ts	proj
 src/modules/proj/api/graphql/schema/fixtures/agentTaskPhraseReport2665.test.ts	proj
@@ -3507,6 +3510,8 @@ src/shared/test/advisoryWaiter.ts	shared
 src/shared/test/advisoryWaiter1739.test.ts	shared
 src/shared/test/bigintJson.ts	shared
 src/shared/test/catalogSnapshot.ts	shared
+src/shared/test/cleanupSteps.test.ts	shared
+src/shared/test/cleanupSteps.ts	shared
 src/shared/test/connectInterstitial.ts	shared
 src/shared/test/dbWorkers.test.ts	shared
 src/shared/test/dbWorkers.ts	shared

@@ -1,7 +1,8 @@
 /** #3343: intermediate item-ceiling contracts and query budgets; no eligibility change. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../../core/mcp/access-control.js';
 import { independentUserItemAccess } from '../../core/lib/auth/independentUserItemAccess.js';

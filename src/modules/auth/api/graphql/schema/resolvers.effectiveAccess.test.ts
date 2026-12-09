@@ -11,11 +11,11 @@ import {
   cleanDb,
   createDbOrgAndGraph,
   createDbNode,
-  createDbAppWithKey,
   createDbAppMember,
   createDbAgentSubscription,
   createDbAgentOrgGrant,
 } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 

@@ -1,7 +1,8 @@
 /** #3233: runs reuse the installed/licensed own-definition fold, not install order or the user's participation. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory, getPrincipalAppMemoryAccess } from '../../core/mcp/access-control.js';
