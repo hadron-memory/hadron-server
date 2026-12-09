@@ -14,7 +14,7 @@ import { createServer as httpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../shared/integrations/db/client.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../modules/auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 vi.mock('../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

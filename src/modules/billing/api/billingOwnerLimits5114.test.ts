@@ -22,7 +22,7 @@ import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { BILLING_ONLY_FIELDS } from '../../auth/lib/auth/billingRole.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../auth/lib/ownerLimits/defaults.js';
 import { OWNER_LIMIT_KEY_LIST } from '../../auth/lib/ownerLimits/keys.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { formatGraphQLError } from '../../../composition/api/graphql/formatError.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';

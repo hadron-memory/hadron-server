@@ -24,7 +24,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { signJwt } from '../../auth/auth/jwt.js';
 import { isBillingOnlyPrincipal } from '../../auth/lib/auth/billingRole.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../../auth/test/oauthConsentFixture.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

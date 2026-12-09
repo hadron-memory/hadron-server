@@ -26,7 +26,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { mintUserApiKey, type AuthContext } from '../../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';

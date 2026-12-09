@@ -9,7 +9,7 @@ import { ApolloServer } from '@apollo/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { formatGraphQLError } from '../../../../composition/api/graphql/formatError.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';

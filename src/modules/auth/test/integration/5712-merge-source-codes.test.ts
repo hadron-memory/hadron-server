@@ -13,12 +13,12 @@ import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../mergeConsent.js';
 import { issueExchangeStartNonce, redeemExchangeStartNonce, redeemLoginCode } from '../../auth/authHandoff.js';
 import { createSignIn } from '../../auth/signIn.js';
 import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;

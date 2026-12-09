@@ -19,7 +19,7 @@ import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/
 import { DB_NOW, dropTestActions, insertGrant, seedWorld, type World } from '../../../platform/lib/grants/grantFixtures3668.js';
 import { grantTermsFromRow, grantTermsHash } from '../../../platform/lib/grants/terms.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../../platform/lib/signing/grantPayload.js';
 import { loadGrantSignatureStatuses } from '../../../platform/lib/signing/grantStatus.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './payload.js';

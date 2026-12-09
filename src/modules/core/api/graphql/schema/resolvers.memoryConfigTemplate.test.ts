@@ -1,5 +1,5 @@
 import { WORKER_CONNECTION_LIMIT } from '../../../../../shared/test/dbWorkers.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 /**
  * #1325 part (c) — the MemoryConfigTemplate API, through the executable schema
  * with the production error formatter, so the codes asserted here are the wire

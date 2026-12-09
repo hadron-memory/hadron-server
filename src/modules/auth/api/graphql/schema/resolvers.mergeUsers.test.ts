@@ -11,7 +11,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { mergeUsers, approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers, approvedMergeProof } from '../../../test/mergeConsent.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';

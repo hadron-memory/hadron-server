@@ -1,11 +1,11 @@
 /** #3066: the shared start-the-app helper and its teardown. */
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer } from 'node:http';
-import { createServer } from '../../composition/server.js';
-import { db } from '../integrations/db/client.js';
+import { createServer } from '../server.js';
+import { db } from '../../shared/integrations/db/client.js';
 import { assertRateReadiness, RateConfigurationError } from '../../modules/auth/lib/rateLimit/index.js';
 import { readRateKeys } from '../../modules/auth/lib/rateLimit/config.js';
-import { cleanDb } from './helpers.js';
+import { cleanDb } from '../../shared/test/helpers.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 const savedRing = process.env.RATE_LIMIT_KEYRING;

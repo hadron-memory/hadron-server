@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { splitGitArgv } from '../../../../shared/test/gitArgv.js';
+import { splitGitArgv } from '../../test/gitArgv.js';
 
 // ---------------------------------------------------------------------------
 // Mock child_process.execFile. `git rev-parse --verify --quiet <ref>` resolves

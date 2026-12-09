@@ -11,7 +11,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbWorkerAttribution } from '../../../shared/test/helpers.js';
-import { createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';

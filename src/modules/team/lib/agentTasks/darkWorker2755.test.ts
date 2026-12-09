@@ -11,7 +11,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { GraphQLError } from 'graphql';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { evaluateDarkWorkers } from './darkWorker.js';
 import { taskStallTick } from '../../../proj/jobs/taskStallEvaluator.js';
 

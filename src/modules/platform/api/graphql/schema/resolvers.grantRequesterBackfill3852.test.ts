@@ -41,7 +41,7 @@ import { grantSignaturePayloadBytes, GRANT_SIGNATURE_PAYLOAD_V1 } from '../../..
 import { newSigningRequestId } from '../../../../core/lib/signing/requests.js';
 import { clearSignatureVerifyCache } from '../../../../auth/lib/signing/verify.js';
 import { insertSoftPasskey, softPasskey } from '../../../../auth/test/softPasskey.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { deleteUserAccount } from '../../../../auth/controller/operations/deleteUser.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

@@ -1,5 +1,5 @@
-import type { PrismaClient } from '../../generated/prisma/index.js';
-import { activeMemoryWriteGrant } from '../../modules/platform/test/appGrants5404.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { activeMemoryWriteGrant } from './appGrants5404.js';
 
 /**
  * #4624 — the E2E stack's script-node fixture flows (cor:agt:010:04). A script node makes one run-tool call with NO

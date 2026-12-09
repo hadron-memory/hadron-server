@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { mergeUsers } from '../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../auth/test/mergeConsent.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { testRunAgentId } from '../../platform/test/runAgent.js';
 import { getUsageActivity, ROLLUP_CELL_MS, ROLLUP_MIN_MS } from '../lib/usageActivity.js';

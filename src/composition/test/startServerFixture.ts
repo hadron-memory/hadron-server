@@ -11,9 +11,9 @@
  */
 import type { Express } from 'express';
 import type { Server } from 'node:http';
-import { createServer } from '../../composition/server.js';
-import { db } from '../integrations/db/client.js';
-import { cleanDb } from './helpers.js';
+import { createServer } from '../server.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
 
 /** Empty the worker database, then build the app. */
 export async function createServerOnCleanDb(): Promise<Express> {

@@ -33,7 +33,7 @@ import { appendChatMessage } from '../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { drainNodeUsage } from '../../../analytics/lib/usageRecorder.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

@@ -17,7 +17,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { ownerChain } from './stall.js';
 import { appManagerUserIds, managesApp } from '../../../platform/lib/auth/appManagement.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 

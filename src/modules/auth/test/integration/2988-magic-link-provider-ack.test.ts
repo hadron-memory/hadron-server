@@ -13,7 +13,7 @@ import type { AddressInfo } from 'node:net';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { sendMagicLink } from '../../auth/email.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 const sendMock = vi.hoisted(() => vi.fn());
 vi.mock('resend', () => ({

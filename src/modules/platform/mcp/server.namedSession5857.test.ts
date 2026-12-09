@@ -16,7 +16,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppWithKey, createDbWorkerAttribution } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { SESSIONLESS_NO_SESSION_ARGUMENT_TOOLS } from '../../../composition/mcp/server.js';
 import { bindNamedSession, raiseNamedSessionOutcome, resolveNamedSessionOutcome } from '../lib/requestSessionBinding.js';
 import { bindResolutionOf, deriveSessionSelection, namedSessionOfRequest, saveSessionSelection } from '../lib/mcpNamedSession.js';

@@ -10,7 +10,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import * as questionsModule from './resolvers.questions.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

@@ -20,7 +20,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey, type AuthContext } from '../middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import {
   adoptUserDefault,
   loadMcpSessionState,

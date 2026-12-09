@@ -20,6 +20,7 @@ src/composition/api/graphql/formatError.test.ts	composition
 src/composition/api/graphql/formatError.ts	composition
 src/composition/api/graphql/memoryPressurePlugin.test.ts	composition
 src/composition/api/graphql/memoryPressurePlugin.ts	composition
+src/composition/api/graphql/refArgumentsAliased.test.ts	composition
 src/composition/api/graphql/schema/__fixtures__/refEcho5168.codes.json	composition
 src/composition/api/graphql/schema/deploymentSchema.ts	composition
 src/composition/api/graphql/schema/deploymentSchema1895.test.ts	composition
@@ -87,6 +88,7 @@ src/composition/mcp/toolShapes.ts	composition
 src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
+src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
@@ -104,6 +106,7 @@ src/composition/test/memoryOnlyZeroApps6153.test.ts	composition
 src/composition/test/migrations/partialIndexes4335.test.ts	composition
 src/composition/test/migrations/taskNumber2666.test.ts	composition
 src/composition/test/migrations/uniqueConstraints4333.test.ts	composition
+src/composition/test/mintFieldsLeaveSchema6253.test.ts	composition
 src/composition/test/namespace1137.test.ts	composition
 src/composition/test/noLiteralNulBytes.test.ts	composition
 src/composition/test/nullContext3705.test.ts	composition
@@ -113,6 +116,10 @@ src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
 src/composition/test/registerHooks.ts	composition
+src/composition/test/schemaCoordinates6253.ts	composition
+src/composition/test/startServerFixture.guard3066.test.ts	composition
+src/composition/test/startServerFixture.test.ts	composition
+src/composition/test/startServerFixture.ts	composition
 src/composition/test/testdata/post-push-fixture/i-entry.sql	composition
 src/composition/test/testdata/post-push-fixture/i-included.sql	composition
 src/composition/test/testdata/post-push-fixture/include.sql	composition
@@ -177,6 +184,8 @@ src/modules/auth/api/graphql/impersonationReadOnlyPlugin.ts	auth
 src/modules/auth/api/graphql/impersonationReadOnlyStatus3374.test.ts	auth
 src/modules/auth/api/graphql/schema/authorizedTx.ts	auth
 src/modules/auth/api/graphql/schema/publicRefs.ts	auth
+src/modules/auth/api/graphql/schema/refArgs.test.ts	auth
+src/modules/auth/api/graphql/schema/refArgs.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.acceptInvitationRefusals2867.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.authContext.e2e.test.ts	auth
 src/modules/auth/api/graphql/schema/resolvers.crossEntityUser1522.test.ts	auth
@@ -340,6 +349,8 @@ src/modules/auth/jobs/sweepPasskeyCeremonies.test.ts	auth
 src/modules/auth/jobs/sweepPasskeyCeremonies.ts	auth
 src/modules/auth/lib/auth/activeOrg.test.ts	auth
 src/modules/auth/lib/auth/activeOrg.ts	auth
+src/modules/auth/lib/auth/authRequest.test.ts	auth
+src/modules/auth/lib/auth/authRequest.ts	auth
 src/modules/auth/lib/auth/authorityAnchors.test.ts	auth
 src/modules/auth/lib/auth/authorityAnchors.ts	auth
 src/modules/auth/lib/auth/authoritySnapshot.test.ts	auth
@@ -356,9 +367,11 @@ src/modules/auth/lib/auth/memberOrgIds.ts	auth
 src/modules/auth/lib/auth/orgAction.ts	auth
 src/modules/auth/lib/auth/orgRole.ts	auth
 src/modules/auth/lib/auth/personAsThemselves.ts	auth
+src/modules/auth/lib/auth/platformRole.ts	auth
 src/modules/auth/lib/auth/principalProjection.test.ts	auth
 src/modules/auth/lib/auth/principalProjection.ts	auth
 src/modules/auth/lib/auth/requestPrincipal.ts	auth
+src/modules/auth/lib/auth/requireOrgRole.ts	auth
 src/modules/auth/lib/auth/revokeOrgInvitations.ts	auth
 src/modules/auth/lib/auth/runPrincipal.ts	auth
 src/modules/auth/lib/auth/strictOwner.test.ts	auth
@@ -490,6 +503,7 @@ src/modules/auth/test/integration/onboarding-org-member-access.test.ts	auth
 src/modules/auth/test/integration/principal-grants.test.ts	auth
 src/modules/auth/test/integration/rateLimitProductionProxy1793.test.ts	auth
 src/modules/auth/test/integration/security1794.test.ts	auth
+src/modules/auth/test/mergeConsent.ts	auth
 src/modules/auth/test/migrations/oauthClientExpiresAt155.test.ts	auth
 src/modules/auth/test/migrations/userMergeRecord5212.test.ts	auth
 src/modules/auth/test/oauthConsentFixture.ts	auth
@@ -2803,6 +2817,8 @@ src/modules/platform/test/appGrants5404.ts	platform
 src/modules/platform/test/chatReadObserver.ts	platform
 src/modules/platform/test/e2eBootPrompt.test.ts	platform
 src/modules/platform/test/e2eBootPrompt.ts	platform
+src/modules/platform/test/e2eScriptFlow.test.ts	platform
+src/modules/platform/test/e2eScriptFlow.ts	platform
 src/modules/platform/test/e2eWorkerNames.ts	platform
 src/modules/platform/test/encryptMemoryWithSecret.ts	platform
 src/modules/platform/test/fixtures/installationCosts3459.approved.json	platform
@@ -3398,9 +3414,12 @@ src/modules/team/test/fixtures/s7-sdl-removal3696/surviving-surface/cli-delivery
 src/modules/team/test/fixtures/s7-sdl-removal3696/surviving-surface/cli-wake.graphql	team
 src/modules/team/test/fixtures/s7-sdl-removal3696/surviving-surface/portal-delivery.graphql	team
 src/modules/team/test/integration/947-team-work-wire.test.ts	team
+src/modules/team/test/stopLanes.ts	team
 src/modules/team/test/tickRegister2733.ts	team
 src/shared/api/graphql/listTake.ts	shared
 src/shared/api/graphql/pageBounds.ts	shared
+src/shared/api/graphql/refArg.test.ts	shared
+src/shared/api/graphql/refArg.ts	shared
 src/shared/api/graphql/schema/dateTimeScalar.ts	shared
 src/shared/config.ts	shared
 src/shared/enums.ts	shared
@@ -3497,8 +3516,6 @@ src/shared/test/diagnostics/fixtureGuard3638.ts	shared
 src/shared/test/diagnostics/queryCount3638.test.ts	shared
 src/shared/test/diagnostics/queryCount3638.ts	shared
 src/shared/test/disableMirrorWriteCapture.ts	shared
-src/shared/test/e2eScriptFlow.test.ts	shared
-src/shared/test/e2eScriptFlow.ts	shared
 src/shared/test/finishWarningCarrier.ts	shared
 src/shared/test/fixtureLifetime.ts	shared
 src/shared/test/fixtureResources.test.ts	shared
@@ -3506,7 +3523,6 @@ src/shared/test/fixtureResources.ts	shared
 src/shared/test/fixtureWiring.test.ts	shared
 src/shared/test/fixtureWiring.ts	shared
 src/shared/test/fixtures/licenceQueryCosts3638.observed.json	shared
-src/shared/test/gitArgv.ts	shared
 src/shared/test/globalSetup.ts	shared
 src/shared/test/goldenCollation3872.test.ts	shared
 src/shared/test/goldenCollation3872.ts	shared
@@ -3525,7 +3541,6 @@ src/shared/test/lockObserver.ts	shared
 src/shared/test/lockObserver3748.test.ts	shared
 src/shared/test/lockWait.ts	shared
 src/shared/test/lockWait3272.test.ts	shared
-src/shared/test/mergeConsent.ts	shared
 src/shared/test/operationKey.ts	shared
 src/shared/test/perWorkerDb.ts	shared
 src/shared/test/projectionHash2801.test.ts	shared
@@ -3545,10 +3560,6 @@ src/shared/test/slowTests.ts	shared
 src/shared/test/slowTestsSetup.ts	shared
 src/shared/test/sourceScan.test.ts	shared
 src/shared/test/sourceScan.ts	shared
-src/shared/test/startServerFixture.guard3066.test.ts	shared
-src/shared/test/startServerFixture.test.ts	shared
-src/shared/test/startServerFixture.ts	shared
-src/shared/test/stopLanes.ts	shared
 src/shared/test/teamEventHorizon.ts	shared
 src/shared/test/teamEventHorizon5165.test.ts	shared
 src/shared/test/teamEventHorizonGate6101.test.ts	shared
@@ -3688,6 +3699,7 @@ src/tools/gh/lib/runner/tools/githubTools.issueSnapshot2485.test.ts	tools/gh
 src/tools/gh/lib/runner/tools/githubTools.ts	tools/gh
 src/tools/gh/lib/sourceNamesRepo.test.ts	tools/gh
 src/tools/gh/mcp/server.syncFault1789.test.ts	tools/gh
+src/tools/gh/test/gitArgv.ts	tools/gh
 src/tools/gh/test/integration/025-auth-github-return-to.test.ts	tools/gh
 src/tools/gh/test/integration/1578-git-error-token.test.ts	tools/gh
 src/tools/gh/test/integration/syncFault1789.test.ts	tools/gh

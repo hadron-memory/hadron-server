@@ -17,7 +17,7 @@ import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey, type OAuthScope } from '../../auth/middleware/auth.js';
 import { signJwt } from '../../auth/auth/jwt.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { mcpServingMode, mcpTransportStateForTests, runSessionlessAdapter } from '../../../composition/mcp/server.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { EventEmitter } from 'node:events';

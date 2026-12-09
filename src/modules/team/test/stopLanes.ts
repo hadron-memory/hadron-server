@@ -1,5 +1,5 @@
-import type { PrismaClient } from '../../generated/prisma/index.js';
-import { recordStopConsumerDeclaration, UNHOSTED_LANE } from '../../modules/team/lib/stopSignals/delivery.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { recordStopConsumerDeclaration, UNHOSTED_LANE } from '../lib/stopSignals/delivery.js';
 
 /**
  * Test helper (#2169): declare every serving lane of `appId` (the unhosted lane and each host registration) as having a
