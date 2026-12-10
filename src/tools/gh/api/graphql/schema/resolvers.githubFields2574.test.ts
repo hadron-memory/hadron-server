@@ -19,7 +19,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../../../modules/platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { resolveRevisionEditor } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveRevisionEditor } from '../../../../../modules/core/api/graphql/schema/resolvers.typeFields.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });

@@ -13,7 +13,7 @@ import type { NodeContentValidationOutcome } from '../../../../../generated/pris
 import type { Context } from './resolvers.helpers.js';
 import { isMemoryHiddenForWrite, isMemoryReadableCached, memoryWriteForbidden, requireCallerIdentity, requireMemoryWriteAccess } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { resolveContentValidation, resolveNodeUrnField } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveContentValidation, resolveNodeUrnField } from './resolvers.typeFields.js';
 import { liveReadSnapshotContext, liveTxContext, withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { memoryAuthorityAnchors } from '../../../../platform/api/graphql/schema/installMemory.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
