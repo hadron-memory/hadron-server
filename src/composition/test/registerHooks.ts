@@ -12,9 +12,10 @@
  *
  * A test of the hook itself clears the handlers (`clearOwnerRootHandlers`) and registers what it needs.
  */
+import { beforeAll } from 'vitest';
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
 import { authNeeds } from '../../modules/auth/needs.js';
-import { coreNeeds } from '../../modules/core/needs.js';
+import { coreNeeds, type OwnedNodeFamily } from '../../modules/core/needs.js';
 import { markNeedsComposed } from '../../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
@@ -69,6 +70,27 @@ authNeeds.provide('endDepartedMemberGrants', 'platform', async (tx, organization
 const containment = () => import('../../modules/platform/lib/questions/memoryContainment.js');
 
 coreNeeds.provide('beforeMemoryRemoved', 'platform', async (tx, removal) => (await containment()).questionsBeforeMemoryRemoved(tx, removal));
+
+// `core`'s slot `ownedNodeFamilies`, under the composition's name. `core`'s doors call it inside loops and it answers
+// at once, so it cannot load its module on the call; and it must not be imported here either, because two test files
+// replace `platform/lib/bootPrompt.js` with `vi.mock` and a module this file imports is evaluated before a test's
+// mocks apply. So the families are loaded before the first test of each file, when the file's mocks are in place.
+// A door called earlier than that (while a test file is being collected) is refused, never answered with no family.
+let nodeFamilies: readonly OwnedNodeFamily[] | null = null;
+
+beforeAll(async () => {
+  nodeFamilies = (await import('../../modules/platform/lib/ownedNodeFamilies.js')).platformNodeFamilies;
+});
+
+coreNeeds.provide('ownedNodeFamilies', 'platform', () => {
+  if (nodeFamilies === null) {
+    throw new Error(
+      "core's slot ownedNodeFamilies was read before the test setup loaded the families (src/composition/test/registerHooks.ts " +
+        'loads them before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
+    );
+  }
+  return nodeFamilies;
+});
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:

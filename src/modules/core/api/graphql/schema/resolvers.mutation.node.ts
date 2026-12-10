@@ -6,10 +6,12 @@ import { stampEmbeddingObligation } from '../../../services/embedding/obligation
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
-import { assertBootPromptWriteAllowed, assertNoBootPromptRows, inCompileScope, isCompiledBootPrompt, withBootPromptPartType } from '../../../../platform/lib/bootPrompt.js';
+import {
+  asStoredByFamily, assertGenericNodeWriteAllowed, assertNoKeptRecords, assertNoKeptRecordsAmong, assertNoOwnerWrittenNodes,
+  assertNotPlacedAtReservedLoc, isOwnerWrittenNode, ownerIsWritingNode,
+} from '../../../lib/ownedNodeFamilies.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentError, commentGovernedError } from '../../../lib/comments/index.js';
 import { commentIdsAmong, hardDeleteThreadsOfTargets, restoreThreadsOfTargets, softDeleteThreadsOfTargets } from '../../../lib/comments/lifecycle.js';
-import { questionContainedError, isQuestionFamilyRole, refuseQuestionFamily, refuseUnderQuestionLog } from '../../../../platform/lib/questions/index.js';
 import { refuseLiveThreadsOnFold } from '../../../lib/comments/merge.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 // Spec 049 S4 — the protected-loc gate on the in-place update paths and the bulk skip.
@@ -272,7 +274,7 @@ export async function deleteEdgeInDoorTx(
     throw new GraphQLError('Edge not found', { extensions: { code: 'EDGE_NOT_FOUND' } });
   }
   await assertEdgeWriteMemory(tx, edgeId, memoryId);
-  await assertNoBootPromptRows(tx, [lockedEdge.source_id], 'update');
+  await assertNoOwnerWrittenNodes(tx, [lockedEdge.source_id], 'update');
   await refuseGovernedEdge(tx, edgeId);
   await tx.edge.delete({ where: { id: edgeId } });
 }
@@ -738,11 +740,11 @@ async function writeNodeCoreRaw(
       if (!opts?.copiesSeq || existing) assertNoGenericMessageSeqWrite(existing, input.nodeType, input.seq, mode === 'update' ? 'update' : 'create');
       // #2043 — the compiled-node guard: only a compile writes one. #5453 Ask 5: it asks nothing about the caller. A worker
       // session's write of a source or a rule is decided by the memory's write gate above, like any other node's, with no grant.
-      assertBootPromptWriteAllowed(existing, { nodeType: input.nodeType, role: normalizeRole(input.role) }, mode === 'update' ? 'update' : 'create');
+      assertGenericNodeWriteAllowed(existing, { nodeType: input.nodeType, role: normalizeRole(input.role) }, mode === 'update' ? 'update' : 'create');
       // #1641 — a log's child locs are its question codes: only the question
       // doors write there, so a squatter can never block a code.
       if (!existing && opts?.ownsKind !== 'question') {
-        await refuseUnderQuestionLog(ctx.db, input.memoryId, input.loc, 'Creating this node');
+        await assertNotPlacedAtReservedLoc(ctx.db, input.memoryId, input.loc, 'create');
       }
       assertGovernedWrite(
         existing,
@@ -1334,7 +1336,7 @@ async function writeNodeCoreRaw(
         assertNotCommentWrite(current.nodeType, input.nodeType, 'update');
         // #2987 — re-checked under the lock with the row it guards, like the comment gate.
         if (!opts?.copiesSeq) assertNoGenericMessageSeqWrite(current, input.nodeType, input.seq, 'update');
-        assertBootPromptWriteAllowed(current, { nodeType: input.nodeType, role: normalizeRole(input.role) }, 'update');
+        assertGenericNodeWriteAllowed(current, { nodeType: input.nodeType, role: normalizeRole(input.role) }, 'update');
         assertGovernedWrite(
           current,
           mergedGovernedState(current, { role: input.role, isRunnable: input.isRunnable }),
@@ -1478,7 +1480,7 @@ async function writeNodeCoreRaw(
             const lockedAbstractHash = hashAgainstLockedContent(current.content);
             // #5647: a type a boot-prompt source or rule never takes is not a change.
             const changes = diffNodeChanges(currentForDiff, {
-              ...withBootPromptPartType(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
+              ...asStoredByFamily(suppliedForDiff, current.role), abstractOriginHash: lockedAbstractHash,
             });
             const changesUnversionedField =
               input.ownerRepo !== undefined && input.ownerRepo !== current.ownerRepo;
@@ -1493,7 +1495,7 @@ async function writeNodeCoreRaw(
             // checks its token without consuming it.
             const needsRevision =
               changes.length > 0 ||
-              (opts?.forceRevision === true && inCompileScope()) ||
+              (opts?.forceRevision === true && ownerIsWritingNode()) ||
               (opts?.guardRevSeq !== undefined && changesUnversionedField);
             if (!needsRevision && !changesUnversionedField && resolvedEdges === null) {
               // A stale guard is refused even when the write is a no-op: the
@@ -1785,7 +1787,7 @@ async function writeNodeCoreRaw(
               if (!authoritative.deletedAt) storedForIncludes = authoritativeForDiff.content ?? null;
               authoritativeAbstractHash = hashAgainstLockedContent(authoritative.content);
               authoritativeChanges = diffNodeChanges(authoritativeForDiff, {
-                ...withBootPromptPartType(suppliedForDiff, authoritative.role), abstractOriginHash: authoritativeAbstractHash,
+                ...asStoredByFamily(suppliedForDiff, authoritative.role), abstractOriginHash: authoritativeAbstractHash,
               });
               await createNodeRevision(tx, {
                 ...buildNodeRevisionSnapshot(authoritative, editorFromAuth(ctx), {
@@ -2575,7 +2577,7 @@ async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: s
     await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${nodeId} FOR UPDATE`;
     const current = await tx.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, role: true, loc: true } });
     if (!current || current.memoryId !== memoryId) throw nodeNotFoundError(nodeId);
-    if (isQuestionFamilyRole(current.role)) throw questionContainedError("Editing a question's history", [current.loc]);
+    assertNoKeptRecords([current], 'edit-history');
     return work(tx, txCtx);
   });
 }
@@ -3284,7 +3286,7 @@ export const nodeMutations = {
         if (governedKindsOf({ role: row.role, isRunnable: row.isRunnable }).length > 0 || row.nodeType === COMMENT_NODE_TYPE
           // #2043 — compiled boot prompts are written only by a compile (#5453: compiled by role). A source and a rule are
           // replaced in like any other node, by a worker session too (#5453 Ask 5).
-          || isCompiledBootPrompt(row)) {
+          || isOwnerWrittenNode(row)) {
           skipCounts.governed += 1;
           continue;
         }
@@ -3915,10 +3917,10 @@ export const nodeMutations = {
           // #1606 (cor:dmo:110:04/05) — a comment is removed only by the comment
           // path's thread delete; a target takes its threads with it.
           if ((await commentIdsAmong(tx, affectedIds)).length > 0) throw commentGovernedError('delete', 'removes');
-          await assertNoBootPromptRows(tx, affectedIds, 'delete');
+          await assertNoOwnerWrittenNodes(tx, affectedIds, 'delete');
           // #1641 §3.2 — a question is withdrawn, never deleted, and deleting a
           // log or an ancestor of one would erase question history.
-          await refuseQuestionFamily(tx, affectedIds, 'Deleting this node');
+          await assertNoKeptRecordsAmong(tx, affectedIds, 'delete');
           // A governed node is removed only after its marker is cleared through
           // the kind's door: the whole affected set is judged here, on locked
           // rows, before any write.
@@ -4178,7 +4180,7 @@ export const nodeMutations = {
           });
         }
         // Writer level of the source node, on the locked source.
-        await assertNoBootPromptRows(tx, [locked.source.id], 'update');
+        await assertNoOwnerWrittenNodes(tx, [locked.source.id], 'update');
         await assertEdgeSourceWritersById(tx, txCtx, locked.source.id);
         // #2803 — the `(loc, memory_id)` unique is the only constraint a fresh
         // id can violate, and it is judged here, after every read/write gate
@@ -4338,7 +4340,7 @@ export const nodeMutations = {
           });
         }
         await assertEdgeWriteMemory(tx, resolvedEdgeId, edgeMem.memoryId);
-        await assertNoBootPromptRows(tx, [current.source_id], 'update');
+        await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
         return tx.edge.update({
           where: { id: resolvedEdgeId },
@@ -4661,8 +4663,8 @@ export const nodeMutations = {
       if (source.nodeType === COMMENT_NODE_TYPE || target.nodeType === COMMENT_NODE_TYPE) {
         throw commentGovernedError('merge', 'edits');
       }
-      assertBootPromptWriteAllowed(source, { nodeType: undefined, role: undefined }, 'merge');
-      assertBootPromptWriteAllowed(target, { nodeType: undefined, role: undefined }, 'merge');
+      assertGenericNodeWriteAllowed(source, { nodeType: undefined, role: undefined }, 'merge');
+      assertGenericNodeWriteAllowed(target, { nodeType: undefined, role: undefined }, 'merge');
       // #1664 — moving the source's edges is safe (governed edges never re-home);
       // DELETING a source with live threads refuses, but only under the source
       // lock, after every gate (#1682 review: a pre-lock check raced, and ran
@@ -4924,8 +4926,7 @@ export const nodeMutations = {
         if (deleteSource) await refuseLiveThreadsOnFold(tx, [source.id]);
         // #1641 §3.2 — a question is never merged, as source or target: its
         // content is rendered from its payload, and a fold would rewrite it.
-        const mergedQuestions = [lockedSource, lockedTarget].filter((n) => isQuestionFamilyRole(n.role));
-        if (mergedQuestions.length > 0) throw questionContainedError('Merging these nodes', mergedQuestions.map((n) => n.loc));
+        assertNoKeptRecords([lockedSource, lockedTarget], 'merge');
         // A hard-deleted source is a removal. The source row was locked FOR
         // UPDATE and re-read above, so this judges its current state: a governed
         // node is removed only after its marker is cleared through the kind's door.
@@ -5272,7 +5273,7 @@ export const nodeMutations = {
       assertNotCommentWrite(node.nodeType, (restoreFields as { nodeType?: string | null }).nodeType, 'restore');
       // #2987 — a revision restores a message's old seq verbatim: that is a reorder (security P2-2).
       assertNoGenericMessageSeqWrite(node, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
-      assertBootPromptWriteAllowed(node, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
+      assertGenericNodeWriteAllowed(node, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
       assertGovernedWrite(
         node,
         mergedGovernedState(node, {
@@ -5385,7 +5386,7 @@ export const nodeMutations = {
         // protect a restore that waited behind a concurrent writer.
         assertNotCommentWrite(current.nodeType, (restoreFields as { nodeType?: string | null }).nodeType, 'restore');
         assertNoGenericMessageSeqWrite(current, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
-        assertBootPromptWriteAllowed(current, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
+        assertGenericNodeWriteAllowed(current, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
         assertGovernedWrite(
           current,
           mergedGovernedState(current, {
@@ -5547,7 +5548,7 @@ export const nodeMutations = {
       await nodeDoorWritePreflight(ctx, node.memoryId, notFound);
       // #1641 §3.2 — a question's history is its audit trail. Unlocked: no
       // write ever turns an existing node into a question or back.
-      if (isQuestionFamilyRole(node.role)) throw questionContainedError("Deleting a question's revision", [node.loc]);
+      assertNoKeptRecords([node], 'delete-revision');
       // No protected-loc gate: a revision row is history, not the address.
       return withNodeHistoryWrite(ctx, node.id, node.memoryId, notFound, async tx => {
         await tx.nodeRevision.delete({ where: { id: revisionId } });
@@ -5630,7 +5631,7 @@ export const nodeMutations = {
       if (!node) throw notFound();
       await nodeDoorWritePreflight(ctx, node.memoryId, notFound);
       // #1641 §3.2 — a question's history is its audit trail (as deleteNodeRevision).
-      if (isQuestionFamilyRole(node.role)) throw questionContainedError("Clearing a question's history", [node.loc]);
+      assertNoKeptRecords([node], 'clear-history');
       return withNodeHistoryWrite(ctx, nodeId, node.memoryId, notFound, async tx => {
         const { count } = await tx.nodeRevision.deleteMany({ where: { nodeId } });
         return count;

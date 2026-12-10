@@ -25,7 +25,7 @@ import { clearNodeAuthorship } from './nodeAuthorship.js';
 import { normalizeRole } from './enforceNodeSchema.js';
 import { modernBootPromptKind } from '../../platform/lib/bootPrompt.js';
 import { isTaskRole, modernTaskKind } from '../../platform/lib/instructionRoles.js';
-import { isQuestionFamilyRole } from '../../platform/lib/questions/index.js';
+import { isKeptRecordRole } from './ownedNodeFamilies.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
@@ -406,7 +406,7 @@ export async function createNodeRevision(
   const role = data.role !== undefined
     ? data.role
     : (await db.node.findUnique({ where: { id: data.nodeId }, select: { role: true } }))?.role;
-  if (isQuestionFamilyRole(role)) return;
+  if (isKeptRecordRole(role)) return;
 
   const max =
     (
