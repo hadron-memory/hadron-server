@@ -1,4 +1,4 @@
-import { lockMemoriesForChannelChange } from '../../../platform/lib/channels.js';
+import { lockMemoryStructures } from '../../lib/memoryStructureLock.js';
 import { notKeptRecordWhere, notOwnerWrittenWhere } from '../../lib/ownedNodeFamilies.js';
 import { assertCopiedIncludesWritable, resyncDerivedIncludesForNodes, type ReadableMemoryIds } from '../../lib/includes/writeIncludes.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
@@ -242,7 +242,7 @@ export async function cloneMemoryGraphInTx(
   args: CloneMemoryArgs,
 ): Promise<CloneMemoryInTxResult> {
   // #1213: cloneAgent predeclares this key before its rows; standalone clones take it here at entry.
-  await lockMemoriesForChannelChange(tx, [args.sourceMemoryId]);
+  await lockMemoryStructures(tx, [args.sourceMemoryId]);
   const source = await tx.memory.findUniqueOrThrow({
     where: { id: args.sourceMemoryId },
   });

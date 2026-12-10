@@ -48,6 +48,7 @@ import type { InputJsonValue } from '../../../generated/prisma/runtime/library.j
 import { generateId } from '../../../shared/lib/id.js';
 import { escapePrismaLikePattern } from '../../core/lib/literalLocPrefix.js';
 import { ancestorLocs, lockAncestorsForCreateMany } from '../../core/lib/nodeSubtreeLock.js';
+import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { getMemoryEncryptionInfo, decryptNodeFields, encryptNodeFields, type MemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { locsOverlap } from '../../core/lib/protectedLoc.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
@@ -82,42 +83,6 @@ export function translateSessionExpired<T>(memoryId: string, fn: () => T): T {
       );
     }
     throw e;
-  }
-}
-
-/**
- * The memory-level advisory lock Channel creation and `deleteMemory` share,
- * so "is this memory live?" / "does this memory host a Channel?" cannot be
- * answered on both sides at once (Copilot on PR #1165, round 2). The
- * one-argument form keys a different space from the (memory, loc) pairs the
- * subtree locks use, so it never contends with them.
- */
-export async function lockMemoryForChannelChange(tx: Prisma.TransactionClient, memoryId: string): Promise<void> {
-  await lockMemoriesForChannelChange(tx, [memoryId]);
-}
-
-/**
- * Acquire a complete memory set before loc or row locks. Order the resolved
- * signed PostgreSQL keys, not memory IDs: hash collisions can invert ID order
- * (#1213). Preserve the existing one-argument advisory namespace.
- */
-export async function lockMemoriesForChannelChange(
-  tx: Prisma.TransactionClient,
-  memoryIds: readonly string[],
-): Promise<void> {
-  const ids = [...new Set(memoryIds)];
-  if (ids.length === 0) return;
-  if (ids.length === 1) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'channel-host:' + ids[0]}))`;
-    return;
-  }
-  const rows = await tx.$queryRaw<Array<{ key: number }>>`
-    SELECT hashtext('channel-host:' || m.id) AS key
-    FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) AS m(id)
-  `;
-  const keys = [...new Set(rows.map((row) => row.key))].sort((a, b) => a - b);
-  for (const key of keys) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key}::bigint)`;
   }
 }
 
@@ -476,7 +441,7 @@ export async function ensureChannelWithRoot(
     // `:messages` child's parent), so a concurrent generic write of the root
     // and a concurrent Channel create on an overlapping address both queue
     // here and re-check after the grant.
-    await lockMemoryForChannelChange(tx, args.memoryId);
+    await lockMemoryStructure(tx, args.memoryId);
     // Transfer takes FOR UPDATE on this row. FOR SHARE fences it through
     // Channel create/restore while allowing concurrent posts to take the FK's
     // KEY SHARE lock after their path lock (FOR UPDATE deadlocks with that path).

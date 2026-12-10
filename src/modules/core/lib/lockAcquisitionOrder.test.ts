@@ -238,10 +238,10 @@ function firstAcquisitionsOrdered(keys: ActualKey[]): boolean {
 }
 
 it('the loc-order observer excludes the independent one-argument memory-key namespace (#1213)', async () => {
-  const { lockMemoriesForChannelChange } = await import('../../platform/lib/channels.js');
+  const { lockMemoryStructures } = await import('./memoryStructureLock.js');
   const { ctx: c, keys } = recordingCtx();
   await c.db.$transaction(async tx => {
-    await lockMemoriesForChannelChange(tx, [memory.id]);
+    await lockMemoryStructures(tx, [memory.id]);
     await acquireLockSet(tx, [{ memoryId: memory.id, loc: 'a' }, { memoryId: memory.id, loc: 'b' }]);
   });
   const expected = await db.$queryRaw<ActualKey[]>`

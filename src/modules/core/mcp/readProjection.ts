@@ -14,7 +14,7 @@ import { GraphQLError } from 'graphql';
 import { resolveInheritedEdges, type InheritedFrom } from '../../platform/lib/effectiveSystemMemory.js';
 import { COMMENT_NODE_TYPE } from '../lib/comments/index.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
-import { composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
 import { emitEntityUrnV2, emitEventCodeUrnV2, registerEntryCode } from '../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../shared/lib/portalUrl.js';
 import { userUrn } from '../../auth/lib/userHandle.js';

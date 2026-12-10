@@ -83,7 +83,7 @@ import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/wo
 import { postRepairNoticesDeferred, type RepairNotice } from '../../../lib/agentTasks/hostRepairNotice.js';
 import { noteRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
 import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput } from '../../../lib/workerTerminal.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import {
   authorizeContextResetStop,
   cancelLiveReset,

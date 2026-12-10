@@ -24,7 +24,7 @@ import {
   startSessionReaperLoop,
   type SessionReaperLoop,
 } from './reapSessions.js';
-import { idleWindowMsFor } from '../lib/sessionActivity.js';
+import { idleWindowMsFor } from '../../../shared/lib/sessionIdleWindow.js';
 
 const HOUR = 60 * 60 * 1000;
 const now = new Date('2026-08-11T12:00:00.000Z');

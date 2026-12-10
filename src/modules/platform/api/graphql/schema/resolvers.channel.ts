@@ -26,7 +26,8 @@ import { isAppRefResolutionFailure } from '../../../lib/auth/workerRead.js';
 import { resolveChannelRefId } from '../../../lib/entityRef/channelRef.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
-import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../../lib/channels.js';
+import { ensureChannelWithRoot } from '../../../lib/channels.js';
+import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import { lockPathForCreateUnder } from '../../../../core/lib/nodeSubtreeLock.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
@@ -179,7 +180,7 @@ export const channelMutations = {
       // Reuse and delete serialize on the host memory. The explicit
       // incarnation token distinguishes reuse from ordinary posts/metadata
       // updates while the stable Channel and root ids stay the same.
-      await lockMemoryForChannelChange(tx, row.memoryId);
+      await lockMemoryStructure(tx, row.memoryId);
       // The same key a post takes (`appendChatMessage` locks `<loc>:messages`'
       // path): a post in flight finishes before the tombstone lands and none
       // starts after it, so a deleted Channel never gains messages (Copilot

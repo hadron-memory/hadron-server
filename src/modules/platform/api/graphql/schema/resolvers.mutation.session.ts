@@ -1,4 +1,4 @@
-import { lockMemoryForChannelChange } from '../../../lib/channels.js';
+import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { edgeRunOrder } from '../../../../core/lib/edgeOrder.js';
@@ -2817,7 +2817,7 @@ export const sessionMutations = {
         async (tx) => {
           // #1213: this owning restore can recreate snapshot roles and tombstone live signals.
           // Join the bounded system-memory handshake before any loc or node-row lock/read.
-          await lockMemoryForChannelChange(tx, sysMemId);
+          await lockMemoryStructure(tx, sysMemId);
           const snapshotLocs = snapshot.nodes.map((n) => n.loc as string).filter((l) => typeof l === 'string' && l !== '');
           // #3587 (D1/Riana Q2): ONE complete advisory set first, in the one global order (#1214): the snapshot
           // locs' ancestors plus the `revisions` path key the auto-save takes. No advisory key may be first taken

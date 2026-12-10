@@ -6,8 +6,8 @@ import { describe, expect, it, vi } from 'vitest';
 import ts from 'typescript';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { lockMemoriesForChannelChange, lockMemoryForChannelChange } from './channels.js';
-import { lockEdgeEndpointMemories } from '../../core/lib/edgeEndpointLock.js';
+import { lockMemoryStructures, lockMemoryStructure } from './memoryStructureLock.js';
+import { lockEdgeEndpointMemories } from './edgeEndpointLock.js';
 
 // Real PostgreSQL hash collision. X < Z < Y in input order, H < hash(Z).
 const X = '1213-023094';
@@ -131,7 +131,7 @@ describe('#1213 memory-key ordering', () => {
 
   it('the singleton and set entry points contend on the same real key and release at commit', async () => {
     const h = await hashes(); const held = latch(); const release = latch(); const pid = latch<number>();
-    const a = db.$transaction(async (tx) => { await lockMemoryForChannelChange(tx, X); held.resolve(); await release.promise; });
+    const a = db.$transaction(async (tx) => { await lockMemoryStructure(tx, X); held.resolve(); await release.promise; });
     const ra = Promise.allSettled([a]); let rb: ReturnType<typeof Promise.allSettled> | undefined;
     try {
       await held.promise;
@@ -175,7 +175,7 @@ describe('#1213 memory-key ordering', () => {
 
   it.each([
     ['the edge-endpoint entry point', (tx: Prisma.TransactionClient, ids: string[]) => lockEdgeEndpointMemories(tx, ids)],
-    ['the set helper directly', (tx: Prisma.TransactionClient, ids: string[]) => lockMemoriesForChannelChange(tx, ids)],
+    ['the set helper directly', (tx: Prisma.TransactionClient, ids: string[]) => lockMemoryStructures(tx, ids)],
   ])('acquires real keys in numeric signed order, not string or unsigned order, through %s', async (_label, lock) => {
     const { numeric } = await orderKeys();
     const input = [ORDER.D, ORDER.A, ORDER.C, ORDER.B];
@@ -184,9 +184,9 @@ describe('#1213 memory-key ordering', () => {
   });
 
   describe('repeated-acquisition guard', () => {
-    const ADOPTER = /lockMemoryForChannelChange|lockMemoriesForChannelChange|lockEdgeEndpointMemories|lockLiveEdgeEndpoint/;
-    const SINGLETON = new Set(['lockMemoryForChannelChange']);
-    const SET_HELPERS = new Set(['lockMemoriesForChannelChange', 'lockEdgeEndpointMemories', 'lockLiveEdgeEndpoints', 'lockLiveEdgeEndpointSet']);
+    const ADOPTER = /lockMemoryStructure|lockMemoryStructures|lockEdgeEndpointMemories|lockLiveEdgeEndpoint/;
+    const SINGLETON = new Set(['lockMemoryStructure']);
+    const SET_HELPERS = new Set(['lockMemoryStructures', 'lockEdgeEndpointMemories', 'lockLiveEdgeEndpoints', 'lockLiveEdgeEndpointSet']);
     const ITERATING_METHODS = new Set(['forEach', 'map', 'flatMap', 'reduce', 'reduceRight', 'filter', 'some', 'every', 'find', 'findLast', 'findIndex']);
     const CONCURRENT = new Set(['all', 'allSettled', 'race', 'any']);
     const calleeName = (e: ts.Expression) => ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : null;
@@ -232,22 +232,22 @@ describe('#1213 memory-key ordering', () => {
     }
 
     it.each([
-      ['a for loop', 'async function f(tx, ids) { for (const id of ids) { await lockMemoryForChannelChange(tx, id); } }'],
-      ['forEach', 'function f(tx, ids) { ids.forEach((id) => lockMemoryForChannelChange(tx, id)); }'],
-      ['map inside Promise.all', 'async function f(tx, ids) { await Promise.all(ids.map((id) => lockMemoryForChannelChange(tx, id))); }'],
-      ['Promise.all of direct calls', 'async function f(tx, a, b) { await Promise.all([lockMemoryForChannelChange(tx, a), lockMemoryForChannelChange(tx, b)]); }'],
-      ['reduce', 'function f(tx, ids) { return ids.reduce((p, id) => p.then(() => lockMemoryForChannelChange(tx, id)), Promise.resolve()); }'],
-      ['a set helper called per memory', 'async function f(tx, ids) { for (const id of ids) { await lockMemoriesForChannelChange(tx, [id]); } }'],
+      ['a for loop', 'async function f(tx, ids) { for (const id of ids) { await lockMemoryStructure(tx, id); } }'],
+      ['forEach', 'function f(tx, ids) { ids.forEach((id) => lockMemoryStructure(tx, id)); }'],
+      ['map inside Promise.all', 'async function f(tx, ids) { await Promise.all(ids.map((id) => lockMemoryStructure(tx, id))); }'],
+      ['Promise.all of direct calls', 'async function f(tx, a, b) { await Promise.all([lockMemoryStructure(tx, a), lockMemoryStructure(tx, b)]); }'],
+      ['reduce', 'function f(tx, ids) { return ids.reduce((p, id) => p.then(() => lockMemoryStructure(tx, id)), Promise.resolve()); }'],
+      ['a set helper called per memory', 'async function f(tx, ids) { for (const id of ids) { await lockMemoryStructures(tx, [id]); } }'],
       ['the edge-endpoint set helper in a callback', 'function f(tx, ids) { ids.map((id) => lockEdgeEndpointMemories(tx, [id])); }'],
-      ['a loop inside the transaction callback', 'async function f(db, ids) { await db.$transaction(async (tx) => { for (const id of ids) await lockMemoryForChannelChange(tx, id); }); }'],
+      ['a loop inside the transaction callback', 'async function f(db, ids) { await db.$transaction(async (tx) => { for (const id of ids) await lockMemoryStructure(tx, id); }); }'],
     ])('flags %s', (_label, text) => {
       expect(repeatedAcquisitions('fixture.ts', text)).toHaveLength(_label === 'Promise.all of direct calls' ? 2 : 1);
     });
 
     it.each([
-      ['one complete set per transaction', 'async function f(db, ids) { await db.$transaction(async (tx) => { await lockMemoriesForChannelChange(tx, ids); }); }'],
-      ['a new transaction per loop iteration', 'async function f(db, ids) { for (const id of ids) { await db.$transaction(async (tx) => { await lockMemoryForChannelChange(tx, id); }); } }'],
-      ['one singleton call', 'async function f(tx, id) { await lockMemoryForChannelChange(tx, id); }'],
+      ['one complete set per transaction', 'async function f(db, ids) { await db.$transaction(async (tx) => { await lockMemoryStructures(tx, ids); }); }'],
+      ['a new transaction per loop iteration', 'async function f(db, ids) { for (const id of ids) { await db.$transaction(async (tx) => { await lockMemoryStructure(tx, id); }); } }'],
+      ['one singleton call', 'async function f(tx, id) { await lockMemoryStructure(tx, id); }'],
       ['an unrelated map', 'function f(ids) { return ids.map((id) => id.trim()); }'],
     ])('does not flag %s', (_label, text) => {
       expect(repeatedAcquisitions('fixture.ts', text)).toEqual([]);

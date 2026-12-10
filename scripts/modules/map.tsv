@@ -1065,6 +1065,7 @@ src/modules/core/lib/auth/userHolding.ts	core
 src/modules/core/lib/authoringAttestation.ts	core
 src/modules/core/lib/batchRead.ts	core
 src/modules/core/lib/bulkMutationGate.ts	core
+src/modules/core/lib/channelMemoryLock1213.test.ts	core
 src/modules/core/lib/childLoc.test.ts	core
 src/modules/core/lib/childLoc.ts	core
 src/modules/core/lib/chunking.test.ts	core
@@ -1225,6 +1226,7 @@ src/modules/core/lib/memoryRemoval.ts	core
 src/modules/core/lib/memorySchema.test.ts	core
 src/modules/core/lib/memorySchema.ts	core
 src/modules/core/lib/memoryScopeRefs.ts	core
+src/modules/core/lib/memoryStructureLock.ts	core
 src/modules/core/lib/memoryUnlock.test.ts	core
 src/modules/core/lib/memoryUnlock.ts	core
 src/modules/core/lib/memoryUnlock3450.test.ts	core
@@ -1249,6 +1251,7 @@ src/modules/core/lib/nodeCrypto.envelope.test.ts	core
 src/modules/core/lib/nodeCrypto.ts	core
 src/modules/core/lib/nodeExport.test.ts	core
 src/modules/core/lib/nodeExport.ts	core
+src/modules/core/lib/nodeFrontmatterBuilders.ts	core
 src/modules/core/lib/nodeLockCompatibility2054.test.ts	core
 src/modules/core/lib/nodeMerge.ts	core
 src/modules/core/lib/nodeMoveAlias.test.ts	core
@@ -2354,7 +2357,6 @@ src/modules/platform/lib/bootPromptPointer.ts	platform
 src/modules/platform/lib/bootPromptPointer2045.test.ts	platform
 src/modules/platform/lib/channelCheck2138.test.ts	platform
 src/modules/platform/lib/channelIncarnation2181.test.ts	platform
-src/modules/platform/lib/channelMemoryLock1213.test.ts	platform
 src/modules/platform/lib/channelReadState.test.ts	platform
 src/modules/platform/lib/channelReadState.ts	platform
 src/modules/platform/lib/channelReadStateUtc3194.test.ts	platform
@@ -3509,6 +3511,7 @@ src/shared/lib/entityRef/refNamesNothing.test.ts	shared
 src/shared/lib/entityRef/refNamesNothing.ts	shared
 src/shared/lib/entityRef/shape.test.ts	shared
 src/shared/lib/entityRef/shape.ts	shared
+src/shared/lib/entityRef/workerUrn.ts	shared
 src/shared/lib/errorDiagnostics.ts	shared
 src/shared/lib/hadronServer.ts	shared
 src/shared/lib/httpTimeouts.ts	shared
@@ -3542,6 +3545,7 @@ src/shared/lib/serializableRetry.test.ts	shared
 src/shared/lib/serializableRetry.ts	shared
 src/shared/lib/serializableRetry2876.test.ts	shared
 src/shared/lib/serializableRetry4318.test.ts	shared
+src/shared/lib/sessionIdleWindow.ts	shared
 src/shared/lib/shutdownSteps.test.ts	shared
 src/shared/lib/shutdownSteps.ts	shared
 src/shared/lib/signaturePayload.fixture.json	shared

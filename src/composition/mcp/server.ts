@@ -78,7 +78,7 @@ import {
   composeUrnV2,
   UrnNotQualifiedError,
 } from '../../shared/lib/urn.js';
-import { composeWorkerUrn } from '../../modules/platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import {
   emitEntityUrnV2,
@@ -121,7 +121,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { foreignEdgeMemoryIds } from '../../modules/core/lib/foreignEdgeMemories.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockLocForWrite, lockNodeForDelete } from '../../modules/core/lib/nodeSubtreeLock.js';
 import { createChatbotContainers, missingChatbotContainers } from '../../modules/chatbot/lib/chatbotAncestors.js';
-import { lockMemoryForChannelChange } from '../../modules/platform/lib/channels.js';
+import { lockMemoryStructure } from '../../modules/core/lib/memoryStructureLock.js';
 import { governedAmong, governedRemovalError, lockGovernedRowsIn, lockRemovalRows } from '../../modules/core/lib/governedRemoval.js';
 import { escapePrismaLikePattern } from '../../modules/core/lib/literalLocPrefix.js';
 import {
@@ -7028,7 +7028,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
         pendingSourceMemories = []; // a retried attempt starts clean
         // Keep the dead-Channel cleanup verdict stable through the delete.
         // Channel resurrection takes this same key before any loc key.
-        await lockMemoryForChannelChange(tx, memory.id);
+        await lockMemoryStructure(tx, memory.id);
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR SHARE`;
         if (!(await canWriteToMemory(tx as typeof db, auth, memory.id, EXPLICIT_REF))) {
           return { refused: 'access' };

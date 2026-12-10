@@ -54,7 +54,7 @@ import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { lockMemoriesForChannelChange } from '../../../../modules/platform/lib/channels.js';
+import { lockMemoryStructures } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
 import {
@@ -637,7 +637,7 @@ const syncGraphFromGithubAsSystem = async (
       // Hold every endpoint memory key in one stable order for the ENTIRE
       // snapshot-to-cleanup/edge-write interval. This includes graph.id, so it
       // preserves the cleanup-vs-resurrection serialization added earlier.
-      await lockMemoriesForChannelChange(tx, edgeEndpointMemoryIds);
+      await lockMemoryStructures(tx, edgeEndpointMemoryIds);
       // #664/#752: a git-sync bulk-upserts/moves rows into an EXISTING memory,
       // bypassing the locked create surfaces. Lock the ancestor path of every
       // synced loc (deduped, in resolved-key order) up front so a concurrent non-recursive

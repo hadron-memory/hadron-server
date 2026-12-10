@@ -12,7 +12,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { NodeNotFoundError, NodeAbstractTooLongError } from '../../../../../shared/lib/entityRef/errors.js';
 import { governedKindsOf } from '../../../../core/lib/governedRole.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import { protectedLocsIn, protectedLocCovers } from '../../../../core/lib/protectedLoc.js';
 import {
   buildReplacer,
@@ -379,7 +379,7 @@ export async function searchReplaceInSpecNodes(
     // Channel creation takes this memory key. Lock every selected Node before
     // the Memory row: ordinary node writers take Node then Memory FOR SHARE.
     // Minting and memory deletion update the Memory row after these locks.
-    await lockMemoryForChannelChange(tx, memoryId);
+    await lockMemoryStructure(tx, memoryId);
     await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${selectedIds}::text[]) ORDER BY id FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR NO KEY UPDATE`;
 

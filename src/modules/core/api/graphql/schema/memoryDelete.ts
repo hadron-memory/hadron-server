@@ -2,7 +2,7 @@ import { GraphQLError } from 'graphql';
 import type { Memory, Prisma } from '../../../../../generated/prisma/index.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
 import { isInstallMemoryRow } from '../../../../platform/lib/auth/installMemory.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
 import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
 import type { Context } from './resolvers.helpers.js';
@@ -33,9 +33,9 @@ export async function deleteMemoryInTx(
   // Spec 049 §8.5: a memory hosting a live Channel is not deleted around
   // the Channel — delete the Channel through its own operation first.
   // Checked and tombstoned under the memory-level lock Channel creation
-  // also takes (`lockMemoryForChannelChange`), so a Channel cannot land
+  // also takes (`lockMemoryStructure`), so a Channel cannot land
   // between the check and the tombstone (Copilot on PR #1165, round 2).
-  await lockMemoryForChannelChange(tx, memoryId);
+  await lockMemoryStructure(tx, memoryId);
   // A transfer can commit after the first authorization and before this
   // transaction starts. Lock and recheck the current owner before the
   // tombstone write; the pre-transfer caller must not delete the new

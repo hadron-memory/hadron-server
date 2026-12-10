@@ -6,13 +6,10 @@ import { makeTmpDir } from '../../../../shared/test/helpers.js';
 import { computeContentHash } from '../../../../modules/core/lib/contentHash.js';
 import { loadNodeFromFs } from '../localFs/loadNodeFromFs.js';
 import {
-  buildNodeFrontmatter,
-  buildEdgeFrontmatter,
   nodeFilePath,
   orphanedLegacyPaths,
-  type FrontmatterNodeFields,
-  type EdgeForGit,
 } from './nodeFrontmatter.js';
+import { buildNodeFrontmatter, buildEdgeFrontmatter, type FrontmatterNodeFields, type EdgeForGit } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { loadGraphFromFs } from '../localFs/loadGraphFromFs.js';
 
 const base: FrontmatterNodeFields = { id: 'n1', name: 'A node', tags: [] };

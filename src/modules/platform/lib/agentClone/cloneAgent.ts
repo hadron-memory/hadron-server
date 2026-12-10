@@ -7,7 +7,7 @@
  *   1. authority anchors, exclusive, in one `lockAuthorityAnchors` call: target org, caller, source
  *      Agent, each import Agent, source system memory, the source's owner org/user;
  *   2. `afterAnchors`, advisory only and before ANY row lock: the source system memory's channel-host key
- *      (`lockMemoryForChannelChange`), then the base-graph lock. `setAgentBase` takes the graph lock and then
+ *      (`lockMemoryStructure`), then the base-graph lock. `setAgentBase` takes the graph lock and then
  *      the child row FOR UPDATE, so a clone holding an Agent row FOR SHARE and waiting for the graph lock
  *      would cycle with it;
  *   3. the anchor rows FOR SHARE (org, user, memory, agent), then in `afterLock` the memory rows sorted by id
@@ -34,7 +34,7 @@ import { backfillMemoryEmbeddings } from '../../../core/services/embedding/enque
 import { writeAgentBase, lockAgentBaseGraph } from '../agentBase.js';
 import { type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
 import { classifyOrgAgentLicense } from '../auth/orgAgentInstallLicense.js';
-import { lockMemoryForChannelChange } from '../channels.js';
+import { lockMemoryStructure } from '../../../core/lib/memoryStructureLock.js';
 import { resolveAgentRef } from '../entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveOrgRef } from '../../../auth/lib/entityRef/orgRef.js';
@@ -209,7 +209,7 @@ async function cloneAttempts(
           // Advisory keys first, before ANY row lock (Andi/Dara P2 on #2245): setAgentBase takes the graph lock and
           // then the child row FOR UPDATE, and every channel-host key holder takes the key before a memory row.
           afterAnchors: async (tx) => {
-            await lockMemoryForChannelChange(tx, plan.systemMemoryId);
+            await lockMemoryStructure(tx, plan.systemMemoryId);
             await lockAgentBaseGraph(tx);
           },
           afterLock: async (tx) => {

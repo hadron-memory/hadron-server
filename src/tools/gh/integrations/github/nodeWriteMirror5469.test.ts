@@ -438,7 +438,7 @@ describe('#5469 the sweep applies the debt and the ordinary mirror settles it', 
 
 describe('#5469 the trigger column list and the closed words', () => {
   // The UPDATE trigger's column list, read back from pg_trigger: the file is the frontmatter (FrontmatterNodeFields in
-  // nodeFrontmatter.ts) plus the body, so a serialized field that is missing here is a silently stale mirror file.
+  // nodeFrontmatterBuilders.ts) plus the body, so a serialized field that is missing here is a silently stale mirror file.
   const EXPECTED = [
     'name', 'alias', 'loc', 'node_type', 'object_type', 'description', 'abstract', 'abstract_origin_hash', 'content', 'content_hash',
     'tags', 'seq', 'data', 'properties', 'role', 'is_runnable', 'is_placeholder', 'authorship_kind', 'authored_by_task',
@@ -453,7 +453,7 @@ describe('#5469 the trigger column list and the closed words', () => {
   });
 
   it('every column the frontmatter builder reads from a node is in that list', () => {
-    const src = readFileSync(new URL('./nodeFrontmatter.ts', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('../../../../modules/core/lib/nodeFrontmatterBuilders.ts', import.meta.url), 'utf8');
     const iface = /export interface FrontmatterNodeFields \{([\s\S]*?)\n\}/.exec(src)![1]!;
     const camel = [...iface.matchAll(/^\s{2}(\w+)\??:/gm)].map(m => m[1]!).filter(f => f !== 'id');
     // #5478: a floor, so a reformat of the interface (a regex that matches nothing) cannot pass this test vacuously.

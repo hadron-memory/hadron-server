@@ -5,12 +5,12 @@ import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { db as defaultDb } from '../../../../shared/integrations/db/client.js';
 import { isCiphertext } from '../../../../shared/lib/crypto.js';
 import {
-  buildNodeFrontmatter,
   preserveUnmanagedFrontmatter,
   nodeFilePath,
   orphanedLegacyPaths,
   readNodeFileId,
 } from './nodeFrontmatter.js';
+import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { removeLegacySidecar } from './legacySidecar.js';
 
 export interface NodeForGit {
@@ -89,7 +89,7 @@ export function nodePayloadHasCiphertext(node: Pick<NodeForGit, 'content' | 'abs
  * Reshape a checkout's working tree so `node`'s file reflects the DB row.
  *
  * Writes one self-contained frontmatter markdown file per node (props + edges
- * inline; no README, no edge sidecar) via the shared `nodeFrontmatter` builders,
+ * inline; no README, no edge sidecar) via the shared `nodeFrontmatterBuilders` builders,
  * and clears the legacy paths the node may still occupy from the old export
  * format. Pure filesystem work — no git, no commit — so a caller that reshapes
  * SEVERAL nodes (the move mirror) can batch them into one commit. Returns
@@ -114,7 +114,7 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   // bulk pushMemoryToGit path emitting the exact same fields, edges included).
   // Every importer-consumed field (abstract, abstractOriginHash, contentHash,
   // type, nodes) is emitted when set, or a re-sync would null it; see
-  // nodeFrontmatter.ts.
+  // nodeFrontmatterBuilders.ts.
   const frontmatter = buildNodeFrontmatter({
     id: node.id,
     name: node.name,

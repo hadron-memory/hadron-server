@@ -1,4 +1,4 @@
-import { composeWorkerUrn } from '../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 /** #2829/#2830: blocking single-shot matching, role sets and reporting-team pools. */
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';

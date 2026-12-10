@@ -17,7 +17,8 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer, describeEdgeUpdate, EDGE_DESCRIPTION_DOC } from '../../../composition/mcp/server.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../platform/lib/channels.js';
+import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../lib/memoryStructureLock.js';
 import { acquireLockSet } from '../lib/nodeSubtreeLock.js';
 import { runPendingEdgePromotionSweep } from '../jobs/promotePendingEdges.js';
 import { pendingEdgeStableTargetKey } from '../lib/pendingEdgePromotion.js';
@@ -162,7 +163,7 @@ describe('the hazard #835 exists to remove', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -231,7 +232,7 @@ describe('the hazard #835 exists to remove', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -279,7 +280,7 @@ describe('the hazard #835 exists to remove', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -327,7 +328,7 @@ describe('the hazard #835 exists to remove', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -337,7 +338,7 @@ describe('the hazard #835 exists to remove', () => {
     // loc-keyed create callback. Queue the resurrection transaction itself so
     // it wins the shared memory lock before the sweep revalidates the target.
     const resurrecting = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       return tx.node.update({
         where: { id: target.id },
         data: { deletedAt: null, deletedBy: null },
@@ -408,7 +409,7 @@ describe('the hazard #835 exists to remove', () => {
     let memoryHolderPid = -1;
     const memoryHolder = db.$transaction(async tx => {
       memoryHolderPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
-      await lockMemoryForChannelChange(tx, memId);
+      await lockMemoryStructure(tx, memId);
       signalMemoryHeld(); await memoryRelease;
     }, { timeout: 20_000 });
     let moving: Promise<string> | undefined;

@@ -5,7 +5,7 @@ import { inRunTeamReadTx } from '../../../api/graphql/schema/resolvers.agentTask
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { loadTeamRoster } from '../../agentTasks/roster.js';
 import { applyTeamReadStatementBudget } from '../../agentTasks/teamReadBudget.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import type { RunToolDef } from '../../../../platform/lib/runner/tools/types.js';
 

@@ -23,7 +23,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { composeWorkerUrn } from '../../../lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { LAUNCH_GRANT_PREFIX } from '../../../../team/lib/hostOperations/launch.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
