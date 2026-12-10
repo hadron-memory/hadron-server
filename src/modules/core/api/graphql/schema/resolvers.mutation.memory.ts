@@ -109,7 +109,6 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
-import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import {
   agentSlugFromUrn,
@@ -139,19 +138,15 @@ import {
   type Context,
   requireRole,
   requireOrgRole,
-  requireAgentAccess,
-  resolveReadableAgentRef,
   requireOwnerOrOrgRole,
   requireMemoryManageAccess,
   concealUnreadableDenial,
-  requireAgentMemoryGrant,
   resolveMemoryRefForWrite,
   canOpenMemoryRecordById,
   refArgNotFoundError,
   requireMemoryWriteAccess,
   withoutRequestCaches,
   MEMORY_INCLUDE,
-  AGENT_INCLUDE,
   ORG_INCLUDE,
   requireMemoryMemberOwner,
   requireMemoryMemberOwnerOrSelf,
@@ -299,67 +294,6 @@ async function resolveGranteeId(
  */
 const resolveShareMemoryRef = (ctx: Context, memoryRef: string): Promise<string> =>
   resolveMemoryRefConcealed(ctx, memoryRef, memoryShareForbidden);
-
-/**
- * Lock the (memory, agent) pair an attachment depends on, then re-read both
- * inside the transaction (#1349, @codex on PR #1357).
- *
- * `requireAgentMemoryGrant` decides from a memory's VISIBILITY and tenancy and
- * from the agent's VISIBILITY — three values another in-flight mutation may be
- * changing. Read outside the write's transaction, every one of those checks is
- * a check-then-act race:
- *
- *   - an attach reads the memory while it is PUBLIC, `updateMemory` narrows it
- *     and finds no link to revoke, then the attach writes its grant from the
- *     stale PUBLIC snapshot — a live foreign link to a now-private memory;
- *   - an attach reads the agent as non-PUBLIC while `updateAgent` publishes it
- *     and sees no read-write item — a PUBLIC agent holding write knowledge.
- *
- * Both writers already take `FOR UPDATE` on their own row (`updateMemory` on
- * the memory, `updateAgent` on the agent), so taking BOTH here serializes the
- * attach behind whichever is in flight and makes the re-read authoritative.
- *
- * LOCK ORDER IS MEMORY, THEN AGENT, and it matters: a pair of transactions
- * taking the same two rows in opposite orders deadlocks. No other path locks an
- * agent row and then a memory row (`updateAgent` syncs its system memory in a
- * SEPARATE transaction), so this order is consistent with what exists.
- */
-async function lockAttachmentPair(
-  tx: Prisma.TransactionClient,
-  memoryId: string,
-  agentId: string,
-  // The caller's own refs, for the miss errors below.
-  refs: { memoryRef: string; agentRef: string },
-) {
-  await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
-  await tx.$queryRaw`SELECT id FROM agents WHERE id = ${agentId} FOR UPDATE`;
-  const memory = await tx.memory.findUniqueOrThrow({
-    where: { id: memoryId },
-    select: {
-      deletedAt: true,
-      id: true,
-      class: true,
-      visibility: true,
-      appId: true,
-      userId: true,
-      ownerUserId: true,
-      organizationId: true,
-      userMemoryOfAgentId: true,
-    },
-  });
-  const agent = await tx.agent.findUniqueOrThrow({
-    where: { id: agentId },
-    select: { id: true, organizationId: true, ownerUserId: true, visibility: true, deletedAt: true },
-  });
-  // LIVENESS under the lock (@copilot, PR #1357). The resolvers refused a
-  // deleted row only BEFORE the transaction, so a concurrent deleteAgent — or a
-  // memory soft-delete — committing in between would otherwise get a grant
-  // written onto a row that no longer exists. Answered exactly as the
-  // resolvers answer a miss, agent first as they resolve.
-  if (agent.deletedAt) throw new AgentNotFoundError(refs.agentRef);
-  if (memory.deletedAt) throw new MemoryNotFoundError(refs.memoryRef);
-  return { memory, agent };
-}
 
 /**
  * Refuse a subscription mutation on a memory this caller cannot open, with
@@ -1853,172 +1787,6 @@ export const memoryMutations = {
           include: MEMORY_INCLUDE,
         });
       });
-    },
-
-    // ── Agent management ──────────────────────────────────────────────────
-
-    addMemoryToAgent: async (
-      _: unknown,
-      { agentRef, memoryRef, role }: { agentRef: string; memoryRef: string; role?: string },
-      ctx: Context,
-    ) => {
-      requireCallerIdentity(ctx);
-      // 007-entity-id-or-urn: agentId and memoryId may be IDs, bare URNs,
-      // or prefixed URNs. Resolve both to definite IDs before any
-      // subsequent checks. #1944: the Agent through the read gate, so one
-      // the caller can't read answers as absent.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
-      // #1349: the role is validated before anything is stored (the column is
-      // a free String, so an unknown value used to persist as an inert grant)
-      // — by the gate below, AFTER its concealment decision (@copilot, PR #1357).
-      // #1349 — the gate and the write are ONE transaction, over locked rows
-      // (see lockAttachmentPair). Everything the gate decides from — the
-      // memory's visibility and tenancy, the agent's visibility — is re-read
-      // under those locks, so no concurrent narrowing or publication can be
-      // stale by the time the grant is persisted.
-      let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
-      let grantedRole: Awaited<ReturnType<typeof requireAgentMemoryGrant>>;
-      await withAuthorizedMemoryTx(
-        ctx, resolvedMemoryId,
-        [
-          { kind: 'agent', id: resolvedAgentId },
-          ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
-          ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
-        ],
-        async (txCtx) => {
-          if (lockedPair.agent.organizationId !== agent.organizationId ||
-              lockedPair.agent.ownerUserId !== agent.ownerUserId) {
-            throw new Error('Agent ownership changed; retry the operation');
-          }
-          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);
-        },
-        async (tx) => {
-          await tx.agentMemoryItem.upsert({
-        where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
-        create: {
-          agentId: resolvedAgentId,
-          memoryId: resolvedMemoryId,
-          role: grantedRole,
-          createdBy: ctx.userId ?? ctx.clientId ?? null,
-        },
-        update: {
-          role: grantedRole,
-          deletedAt: null,
-          deletedBy: null,
-          updatedAt: new Date(),
-          updatedBy: ctx.userId ?? ctx.clientId ?? null,
-        },
-          });
-        },
-        { lockMode: 'exclusive', afterLock: async (tx) => {
-          lockedPair = await lockAttachmentPair(tx, resolvedMemoryId, resolvedAgentId, { memoryRef, agentRef });
-        } },
-      );
-      return ctx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId }, include: AGENT_INCLUDE });
-    },
-
-    updateAgentMemoryRole: async (
-      _: unknown,
-      { agentRef, memoryRef, role }: { agentRef: string; memoryRef: string; role: string },
-      ctx: Context,
-    ) => {
-      // #1944: an Agent the caller can't read answers as absent.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
-      // #1349: re-role is its own escalation path — an existing `read` row
-      // becomes the write cap here — so the NEW role gets the same memory-side
-      // gate as a fresh attach, not merely the agent gate. The new role is
-      // parsed by that gate, after its concealment decision (@copilot, PR #1357).
-      // #1349 — gate and write in ONE transaction over locked rows, for the
-      // same reason as addMemoryToAgent: a re-role to `read-write` racing an
-      // `updateAgent(visibility: PUBLIC)` could otherwise leave a PUBLIC agent
-      // holding write knowledge, with both guards having passed.
-      let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
-      let grantedRole: Awaited<ReturnType<typeof requireAgentMemoryGrant>>;
-      const updated = await withAuthorizedMemoryTx(
-        ctx, resolvedMemoryId,
-        [
-          { kind: 'agent', id: resolvedAgentId },
-          ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
-          ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
-        ],
-        async (txCtx) => {
-          if (lockedPair.agent.organizationId !== agent.organizationId ||
-              lockedPair.agent.ownerUserId !== agent.ownerUserId) {
-            throw new Error('Agent ownership changed; retry the operation');
-          }
-          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);
-        },
-        async (tx) => {
-      // #501: only a LIVE grant is updatable — updateMany + deletedAt:null
-      // (findUnique on the composite PK can't filter soft-deletes; the
-      // requireOrgRole-pattern rule from findings:revoked-membership-auth-
-      // gates, PR-512 review). Zero rows = typed NOT_FOUND, never a raw
-      // P2025 → 500; a soft-deleted grant stays inactive until
-      // addMemoryToAgent resurrects it.
-          return tx.agentMemoryItem.updateMany({
-        where: { agentId: resolvedAgentId, memoryId: resolvedMemoryId, deletedAt: null },
-        // #1349: stamp the actor. Before this the row recorded WHO escalated it
-        // nowhere, so a later audit could not tell an original grant from a
-        // re-role — which is what made a delegator-attribution containment
-        // strategy unworkable.
-        data: { role: grantedRole, updatedBy: ctx.userId ?? ctx.clientId ?? null },
-          });
-        },
-        { lockMode: 'exclusive', afterLock: async (tx) => {
-          lockedPair = await lockAttachmentPair(tx, resolvedMemoryId, resolvedAgentId, { memoryRef, agentRef });
-        } },
-      );
-      if (updated.count === 0) {
-        throw new GraphQLError(
-          'No active grant exists for this agent+memory pair — use addMemoryToAgent to create one.',
-          { extensions: { code: 'NOT_FOUND' } },
-        );
-      }
-      return ctx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId }, include: AGENT_INCLUDE });
-    },
-
-    removeMemoryFromAgent: async (
-      _: unknown,
-      { agentRef, memoryRef }: { agentRef: string; memoryRef: string },
-      ctx: Context,
-    ) => {
-      requireCallerIdentity(ctx);
-      // #1944: an Agent the caller can't read answers as absent.
-      const agent = await resolveReadableAgentRef(ctx, agentRef);
-      const resolvedAgentId = agent.id;
-      const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
-      await requireAgentAccess(ctx, agent, 'ADMIN');
-      let lockedPair: Awaited<ReturnType<typeof lockAttachmentPair>>;
-      await withAuthorizedMemoryTx(
-        ctx, resolvedMemoryId,
-        [
-          { kind: 'agent', id: resolvedAgentId },
-          ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
-          ...(agent.ownerUserId ? [{ kind: 'user' as const, id: agent.ownerUserId }] : []),
-        ],
-        async (txCtx) => {
-          if (lockedPair.agent.organizationId !== agent.organizationId ||
-              lockedPair.agent.ownerUserId !== agent.ownerUserId) {
-            throw new Error('Agent ownership changed; retry the operation');
-          }
-          await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-        },
-        (tx) => tx.agentMemoryItem.delete({
-          where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
-        }).then(() => undefined),
-        { lockMode: 'exclusive', afterLock: async (tx) => {
-          lockedPair = await lockAttachmentPair(tx, resolvedMemoryId, resolvedAgentId, { memoryRef, agentRef });
-        } },
-      );
-      return ctx.db.agent.findUniqueOrThrow({ where: { id: resolvedAgentId }, include: AGENT_INCLUDE });
     },
 
     // ── Memory subscriptions ─────────────────────────────────────────────

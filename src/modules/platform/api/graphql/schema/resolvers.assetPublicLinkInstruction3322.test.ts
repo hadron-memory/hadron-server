@@ -14,7 +14,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { wakeStampsFor } from '../../../../team/lib/tickers/postStamp.js';
-import { SHAPE_HADRON_SET_ASSET_PUBLIC_LINK } from '../../../../core/mcp/assetTools.js';
+import { SHAPE_HADRON_SET_ASSET_PUBLIC_LINK } from '../../../../../composition/mcp/assetTools.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

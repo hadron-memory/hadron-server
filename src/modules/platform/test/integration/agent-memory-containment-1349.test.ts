@@ -22,7 +22,7 @@ import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../../../core/mcp/access-control.js';
 import { sharedChatKnowledgeMemoryIds } from '../../api/graphql/schema/chat-scope.js';
 import { sessionScopedMemoryIds } from '../../lib/auth/sessionScopedMemoryIds.js';
-import { resolveAssetTargetMemoryId } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveAssetTargetMemoryId } from '../../api/graphql/schema/resolvers.helpers.agentAsset.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../servedBootPrompt.js';
 

@@ -1128,7 +1128,7 @@
     "DriveFilePage.files": {
       "class": "parent-implies-child",
       "audience": "the owner of the named drive connection (runOwnedEmailOperation owner-only gate; a denial is byte-identical to a missing connection); the provider's data for the caller's own connection",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.helpers.ts::runOwnedEmailOperation",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.helpers.connection.ts::runOwnedEmailOperation",
       "target": "DriveFile"
     },
     "DueChannel.channel": {

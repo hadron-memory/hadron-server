@@ -1777,7 +1777,7 @@ describe('#1357 round 7 — first-attach promotion and renames (@copilot, PR #13
 
 describe('#1357 round 8 — the same-App install check holds a lock (@copilot, PR #1357)', () => {
   it('checks and locks a cross-org install license before an App-scoped grant', async () => {
-    const { requireAgentMemoryGrant } = await import('../../../core/api/graphql/schema/resolvers.helpers.js');
+    const { requireAgentMemoryGrant } = await import('../../api/graphql/schema/resolvers.mutation.agentMemory.js');
     const actor = await db.user.create({
       data: { id: generateId(), name: 'license-admin', handle: `license-admin-${suffix}` },
     });
@@ -1827,7 +1827,7 @@ describe('#1357 round 8 — the same-App install check holds a lock (@copilot, P
   });
 
   it.each(['App', 'organization'] as const)('a concurrent %s deletion waits behind an App-scoped grant', async (target) => {
-    const { requireAgentMemoryGrant } = await import('../../../core/api/graphql/schema/resolvers.helpers.js');
+    const { requireAgentMemoryGrant } = await import('../../api/graphql/schema/resolvers.mutation.agentMemory.js');
     const { app } = await createDbAppWithKey(db, `lifecycle-${target}`, attackerOrgId);
     const memory = await db.memory.create({
       data: {
@@ -1862,7 +1862,7 @@ describe('#1357 round 8 — the same-App install check holds a lock (@copilot, P
   });
 
   it('an uninstall cannot commit between the install check and the grant: it waits on the lock', async () => {
-    const { requireAgentMemoryGrant } = await import('../../../core/api/graphql/schema/resolvers.helpers.js');
+    const { requireAgentMemoryGrant } = await import('../../api/graphql/schema/resolvers.mutation.agentMemory.js');
     const { app } = await createDbAppWithKey(db, 'lock-app', attackerOrgId);
     const memRow = await db.memory.create({
       data: { id: generateId(), organizationId: attackerOrgId, appId: app.id, urn: `attacker-${suffix}:lock-know`, name: 'lk', class: 'knowledge', visibility: 'ORGANIZATION' } as never,

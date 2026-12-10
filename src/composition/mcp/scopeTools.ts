@@ -6,21 +6,21 @@
  * `scopeCtx` and `scopeErrorText` stay defined in `createMcpServerInstance`: other tools (channels, register,
  * recovery, nodes) share them, so they arrive through `deps` rather than being copied.
  */
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../api/graphql/schema/resolvers.helpers.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import { textResult } from '../../../shared/mcp/textResult.js';
-import { refusalResult } from '../../../composition/mcp/toolError.js';
-import { safeEmitEntityUrnV2 } from './urnResolution.js';
+import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { PrismaClient } from '../../generated/prisma/index.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { textResult } from '../../shared/mcp/textResult.js';
+import { refusalResult } from './toolError.js';
+import { safeEmitEntityUrnV2 } from '../../modules/core/mcp/urnResolution.js';
 import {
   SHAPE_HADRON_LIST_SCOPES,
   SHAPE_HADRON_CREATE_SCOPE,
   SHAPE_HADRON_UPDATE_SCOPE,
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
-} from '../../../composition/mcp/toolShapes.js';
+} from './toolShapes.js';
 
 export function registerScopeTools(
   server: McpServer,

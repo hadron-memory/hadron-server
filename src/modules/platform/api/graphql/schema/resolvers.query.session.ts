@@ -34,10 +34,8 @@ import {
   pageEnvelope,
   getAccessibleMemoryIds,
   recordedKeyRead,
-  mapToolDriveFile,
-  runOwnedEmailOperation,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent } from './resolvers.helpers.connection.js';
+import { listOrgExchangeConnections, orgExchangeConnectionScope, mapToolCalendarEvent, mapToolDriveFile, runOwnedEmailOperation } from './resolvers.helpers.connection.js';
 import { sessionScopeFilter, SESSION_INCLUDE } from './resolvers.helpers.session.js';
 import { resolveWorkerRef } from '../../../lib/entityRef/workerRef.js';
 

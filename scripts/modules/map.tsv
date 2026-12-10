@@ -74,10 +74,12 @@ src/composition/lib/internalFaultErrorHandler.ts	composition
 src/composition/lib/internalFaultHttp1789.test.ts	composition
 src/composition/lib/runner/tools/index.ts	composition
 src/composition/mcp/__golden__/toolSurface2260.json	composition
+src/composition/mcp/assetTools.ts	composition
 src/composition/mcp/deploymentInfo.ts	composition
 src/composition/mcp/deploymentInfo1900.test.ts	composition
 src/composition/mcp/disabledTools.ts	composition
 src/composition/mcp/mcp-log.ts	composition
+src/composition/mcp/scopeTools.ts	composition
 src/composition/mcp/server.401.test.ts	composition
 src/composition/mcp/server.handshakes5466.test.ts	composition
 src/composition/mcp/server.ts	composition
@@ -1391,7 +1393,6 @@ src/modules/core/mcp/access-control.test.ts	core
 src/modules/core/mcp/access-control.ts	core
 src/modules/core/mcp/access-control.userOwned.test.ts	core
 src/modules/core/mcp/access-control.writeRefusal1774.test.ts	core
-src/modules/core/mcp/assetTools.ts	core
 src/modules/core/mcp/commentTools.ts	core
 src/modules/core/mcp/edgeWriters.ts	core
 src/modules/core/mcp/independentItemNarrowing3326.test.ts	core
@@ -1399,7 +1400,6 @@ src/modules/core/mcp/itemCeilingPins3327.test.ts	core
 src/modules/core/mcp/moveNodeReadRecheck3052.test.ts	core
 src/modules/core/mcp/publicKnowledge3306.test.ts	core
 src/modules/core/mcp/readProjection.ts	core
-src/modules/core/mcp/scopeTools.ts	core
 src/modules/core/mcp/server.abstractContentNull3727.test.ts	core
 src/modules/core/mcp/server.actionUrn2610.test.ts	core
 src/modules/core/mcp/server.actionUrn2972.test.ts	core
@@ -1640,6 +1640,7 @@ src/modules/platform/api/graphql/schema/resolvers.adminSurface.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentAppCount4346.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentAppRefArgs.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentAppsMember103.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.agentAsset.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentBase1885.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentChat.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.agentClearAll1882.test.ts	platform
@@ -1868,6 +1869,7 @@ src/modules/platform/api/graphql/schema/resolvers.grantSigning4012.test.ts	platf
 src/modules/platform/api/graphql/schema/resolvers.grantUrn3709.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.grantWithdraw4767.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.handleRename.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.helpers.agentAsset.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.helpers.agentInstall.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.helpers.app.ts	platform
@@ -1915,6 +1917,7 @@ src/modules/platform/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts	p
 src/modules/platform/api/graphql/schema/resolvers.multiUserAgent.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.agentClone.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.appMemory.ts	platform
@@ -1963,6 +1966,7 @@ src/modules/platform/api/graphql/schema/resolvers.privatePromotion4216.test.ts	p
 src/modules/platform/api/graphql/schema/resolvers.promptOrdinaryRoles5453.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.app.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.query.appMemory.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.chat.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts	platform
