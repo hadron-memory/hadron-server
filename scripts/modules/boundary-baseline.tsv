@@ -6,8 +6,7 @@ import	src/modules/analytics/lib/usageRecorder.ts	2
 import	src/modules/billing/lib/metering/index.ts	1
 import	src/modules/core/api/graphql/schema/branchNodeFields.ts	1
 import	src/modules/core/api/graphql/schema/memoryDelete.ts	3
-import	src/modules/core/api/graphql/schema/resolvers.comments.ts	1
-import	src/modules/core/api/graphql/schema/resolvers.contentValidationReport.ts	2
+import	src/modules/core/api/graphql/schema/resolvers.contentValidationReport.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.helpers.ts	28
 import	src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	3
@@ -16,14 +15,13 @@ import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	7
 import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	10
 import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	5
-import	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	2
+import	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.query.asset.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.query.memory.ts	8
 import	src/modules/core/api/graphql/schema/resolvers.query.node.ts	22
 import	src/modules/core/api/graphql/schema/resolvers.recovery.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.scope.ts	3
-import	src/modules/core/api/graphql/schema/resolvers.signing.ts	1
 import	src/modules/core/api/graphql/schema/signingKeyUse5815.ts	2
 import	src/modules/core/controller/operations/beginAssetUpload.ts	1
 import	src/modules/core/controller/operations/cloneMemory.ts	1
@@ -59,7 +57,7 @@ import	src/modules/platform/api/graphql/schema/resolvers.agentExtendedBy.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.appKeyScope.ts	6
 import	src/modules/platform/api/graphql/schema/resolvers.appProperties.ts	3
 import	src/modules/platform/api/graphql/schema/resolvers.dashboard.ts	2
-import	src/modules/platform/api/graphql/schema/resolvers.grant.ts	3
+import	src/modules/platform/api/graphql/schema/resolvers.grant.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.grantActions.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.grantManage.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.grantSigning.ts	1
@@ -76,7 +74,7 @@ import	src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.runNode.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.session.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.query.skill.ts	1
-import	src/modules/platform/api/graphql/schema/resolvers.questions.ts	3
+import	src/modules/platform/api/graphql/schema/resolvers.questions.ts	2
 import	src/modules/platform/api/graphql/schema/resolvers.secret.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.teamChat.ts	5
 import	src/modules/platform/api/graphql/schema/resolvers.worker.ts	16

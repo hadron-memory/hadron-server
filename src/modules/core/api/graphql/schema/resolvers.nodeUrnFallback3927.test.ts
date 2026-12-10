@@ -12,7 +12,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { emitNodeUrnV2, nodeUrnRoundTrips } from '../../../../../shared/lib/urnEmit.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
-import { resolveNodeUrnField, typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField } from './resolvers.typeFields.js';
+import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const EVENT = 'node.urn.emission_fallback';

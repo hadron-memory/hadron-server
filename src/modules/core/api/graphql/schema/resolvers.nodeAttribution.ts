@@ -13,7 +13,7 @@ import type { Context } from './resolvers.helpers.js';
 import { safeCanonicalUrn } from './resolvers.helpers.js';
 import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
-import { resolveRevisionEditor } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveRevisionEditor } from './resolvers.typeFields.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
 
 export type ActorRef = { id: string; name: string; urn: string | null };

@@ -28,7 +28,8 @@ import {
   type ApprovalLine, type DocPart, type LinkResolution,
 } from '../../../lib/specDocument/render.js';
 import { SPEC_DOCUMENT_MAX_NODES, SPEC_DOCUMENT_MAX_BYTES, SPEC_DOCUMENT_MAX_LINK_TARGETS, SPEC_DOCUMENT_TOO_LARGE } from '../../../lib/specDocument/limits.js';
-import { resolveNodeUrnField, typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
+import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { nodeApprovalFieldResolvers } from '../../../../core/api/graphql/schema/resolvers.nodeApproval.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 

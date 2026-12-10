@@ -910,6 +910,7 @@ src/modules/core/api/graphql/schema/resolvers.taskDoors5485.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.taskExportsMerge1291.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.taskRoleDoors5489.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.templateMemory1835.test.ts	core
+src/modules/core/api/graphql/schema/resolvers.typeFields.ts	core
 src/modules/core/api/graphql/schema/resolvers.updateInstallParity3628.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.updateMemoryGroupVisibility2573.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.updateMemoryUnstorable5200.test.ts	core

@@ -9,7 +9,8 @@ import {
   requireMemoryWriteAccess,
 } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { resolveNodeUrnField, resolveRevisionEditor, typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
+import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { memoryAuthorityAnchors } from '../../../../platform/api/graphql/schema/installMemory.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
