@@ -4,7 +4,7 @@ import { governedSignalsFromMirror } from '../../../../modules/core/lib/governed
 import { join, relative, sep, basename, dirname } from 'path';
 import { isReservedSidecarName } from '../github/legacySidecar.js';
 import { parse } from 'yaml';
-import type { Node } from '../../../../composition/index.d.js';
+import type { Node } from '../../../../modules/core/index.d.js';
 import { NodeAbstractTooLongError } from '../../../../shared/lib/entityRef/errors.js';
 import { computeContentHash } from '../../../../modules/core/lib/contentHash.js';
 import { InvalidLocError, validateLoc } from '../../../../modules/core/lib/validateLoc.js';

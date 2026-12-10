@@ -42,7 +42,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { NodeRoleRule, Prisma } from '../../../generated/prisma/index.js';
-import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { isMemoryReadableFresh } from '../api/graphql/schema/resolvers.helpers.js';
 import { lockMemoryConfigShared, resolveNodeRoleRule } from './governedRole.js';
 import type { NodeAuthorshipStamp } from './nodeAuthorship.js';

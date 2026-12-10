@@ -1,7 +1,7 @@
 import { RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertBootPromptWriteAllowed, bootPromptCompiledWriteError, isBootPromptRole } from '../../../platform/lib/bootPrompt.js';
 import { assertIncludesWritable, syncDerivedIncludesEdges } from '../../lib/includes/writeIncludes.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import type { Node } from '../../../../composition/index.d.js';
+import type { Node } from '../../index.d.js';
 import { runAsSystem } from '../../../../shared/lib/requestActor.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { db } from '../../../../shared/integrations/db/client.js';

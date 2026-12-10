@@ -12,7 +12,7 @@
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';

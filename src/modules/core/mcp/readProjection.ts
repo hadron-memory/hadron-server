@@ -28,7 +28,7 @@ import { canReadMemory, EXPLICIT_REF, filterReadableMemoryIds } from './access-c
 import { isAbstractUnverified } from '../lib/contentHash.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { decryptNodeFieldsWithKey } from '../lib/nodeCrypto.js';
-import { type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import type { ValidationTaskSet } from '../lib/contentValidationReport.js';
 import { safeCanonicalUrn } from '../api/graphql/schema/resolvers.helpers.js';
 import { edgeDisplayOrder } from '../lib/edgeOrder.js';

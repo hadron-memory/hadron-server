@@ -10,7 +10,7 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';

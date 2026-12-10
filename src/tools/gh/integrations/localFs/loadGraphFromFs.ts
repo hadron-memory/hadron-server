@@ -1,6 +1,6 @@
 import { readdirSync, existsSync } from 'fs';
 import { join, relative, sep } from 'path';
-import type { Node } from '../../../../composition/index.d.js';
+import type { Node } from '../../../../modules/core/index.d.js';
 import { InvalidNodeLocError, InvalidRootMemoryError, loadNodeFromFs, locForNodeSource } from './loadNodeFromFs.js';
 
 interface FsGraph {

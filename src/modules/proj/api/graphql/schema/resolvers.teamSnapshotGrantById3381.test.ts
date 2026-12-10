@@ -2,7 +2,7 @@
 import { ApolloServer } from '@apollo/server';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { McpServer } from '@modelcontextprotocol/server';
-import { withPositionalTool } from '../../../../../composition/mcp/hadronMcpServer.js';
+import { withPositionalTool } from '../../../../../shared/mcp/hadronMcpServer.js';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { buildSchema } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';

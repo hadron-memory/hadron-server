@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { pathUnderGraphsRoot } from './pathUnderGraphsRoot.js';
 import { stringify } from 'yaml';
-import type { Node } from '../../../../composition/index.d.js';
+import type { Node } from '../../../../modules/core/index.d.js';
 
 /**
  * Save a node to the filesystem.
