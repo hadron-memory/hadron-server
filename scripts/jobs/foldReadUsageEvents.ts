@@ -22,15 +22,13 @@ const fail = (err: unknown) => {
   console.error(`usage_read_fold.failed error=${errorClass(err)}`);
   process.exitCode = 1;
 };
-let client: { $disconnect(): Promise<void> } | null = null;
 try {
-  client = db;
   console.log(JSON.stringify(await foldReadUsageEvents(db, { apply: process.argv.includes('--apply') })));
 } catch (err) {
   fail(err);
 }
 try {
-  await client?.$disconnect();
+  await db.$disconnect();
 } catch (err) {
   fail(err);
 }

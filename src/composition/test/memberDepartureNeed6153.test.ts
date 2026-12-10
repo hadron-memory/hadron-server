@@ -18,6 +18,7 @@ import { assertRequiredNeedsFilled, NeedsUnfilledError, unfilledRequiredNeeds } 
 import { authNeeds, type MemberDeparture } from '../../modules/auth/needs.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
+import { endDepartedMemberGrants, memberDepartureReason } from '../../modules/platform/lib/grants/departure.js';
 import { Prisma as Sql } from '../../generated/prisma/index.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld } from '../../modules/platform/lib/grants/grantFixtures3668.js';
 
@@ -97,6 +98,18 @@ describe('who fills what `auth` asks when a member leaves', () => {
 
     expect(await cause(removed)).toEqual({ departed: true, cause: 'ORG_LEFT' });
     expect(await cause(other)).toEqual({ departed: false, cause: null });
+  });
+});
+
+describe('the cause `platform` records for each way of leaving', () => {
+  it('is its own word for each of `auth`\'s two, and a way `auth` does not name is refused before anything is written', async () => {
+    expect(memberDepartureReason('left')).toBe('ORG_LEFT');
+    expect(memberDepartureReason('removed')).toBe('ORG_REMOVED');
+    // The compiler refuses a third kind (the switch is exhaustive over auth's type). A value that reaches it anyway is
+    // not recorded as a removal: it is refused, and the transaction is never touched.
+    expect(() => memberDepartureReason('expired' as MemberDeparture)).toThrow(/no cause is recorded for the departure "expired"/);
+    const untouched = new Proxy({}, { get: (_target, key) => { throw new Error(`the transaction was used: ${String(key)}`); } }) as Prisma.TransactionClient;
+    await expect(endDepartedMemberGrants(untouched, 'an-organization', 'a-user', 'expired' as MemberDeparture)).rejects.toThrow(/no cause is recorded/);
   });
 });
 

@@ -8,7 +8,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { APP_KEY_PREFIX } from '../../auth/middleware/auth.js';
 
-/** Build a deterministic test App key with the canonical `hdr_app_` prefix. */
+/** Build a test App key with the canonical `hdr_app_` prefix: the given suffix, or 32 random bytes when none is given. */
 export function buildAppKey(suffix?: string): string {
   const body = suffix ?? randomBytes(32).toString('hex');
   return `${APP_KEY_PREFIX}${body}`;

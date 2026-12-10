@@ -10,7 +10,6 @@
  */
 import '../../src/composition/hooks.js';
 import { db } from '../../src/shared/integrations/db/client.js';
-import {  } from '../../src/modules/platform/jobs/sweepGrantLapse.js';
 import { sweepLapsedAgentGrants } from '../../src/modules/platform/lib/grants/lapseSweep.js';
 
 console.log(JSON.stringify(await sweepLapsedAgentGrants(db)));

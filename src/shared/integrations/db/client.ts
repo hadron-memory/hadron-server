@@ -131,6 +131,14 @@ const eachData = (data: unknown, stamp: (d: NodeData) => void): void => {
  * schema's `@default(cuid())`, so a row's id domain depended on which insert
  * path wrote it.
  */
+/**
+ * Refuses a process that did not load the composition, at the statement it is about to run. Both slots of the client's
+ * register are required, so reading one of them is the whole check; the value is not needed here.
+ */
+function assertDbClientComposed(): void {
+  dbClientNeeds.use('authoredNodeFields');
+}
+
 export const db = basePrisma.$extends({
   query: {
     $allModels: {
@@ -200,7 +208,7 @@ export const db = basePrisma.$extends({
     // statement runs (`needs.ts`): a process that did not load the composition is refused here, at its first
     // statement, and never later, where the refusal would stand in for the database's own error.
     async $allOperations({ args, query }) {
-      dbClientNeeds.use('authoredNodeFields');
+      assertDbClientComposed();
       const refusalOf = dbClientNeeds.use('refusalOfDatabaseError');
       try { return await query(args); }
       catch (error) { throw refusalOf(error) ?? error; }

@@ -184,6 +184,9 @@ import { INDEXED_MEMORY_WHERE } from '../modules/core/lib/embedding/indexing.js'
  */
 const GITHUB_WEBHOOK_PATH = '/github/webhook';
 
+/** What Apollo takes as a resolver map for a schema given as text. */
+type GraphqlResolvers = NonNullable<ApolloServerOptionsWithTypeDefs<Context>['resolvers']>;
+
 // Report only unexpected GraphQL faults to Sentry — caller mistakes must not
 // flood the issue stream.
 //
@@ -204,9 +207,6 @@ const GITHUB_WEBHOOK_PATH = '/github/webhook';
 // `asset.bytes_missing` where it is discovered, so they are silenced here now.
 // Do not read the list as "everything formatError touches is silent here";
 // read the flag.
-/** What Apollo takes as a resolver map for a schema given as text. */
-type GraphqlResolvers = NonNullable<ApolloServerOptionsWithTypeDefs<Context>['resolvers']>;
-
 const sentryApolloPlugin: ApolloServerPlugin<BaseContext> = {
   async requestDidStart() {
     return {

@@ -29,6 +29,7 @@ import { isQuestionFamilyRole } from '../../platform/lib/questions/index.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
+import { TRACKED_NODE_FIELDS } from './nodeTrackedFields.js';
 
 /**
  * The curated subset of Node fields every snapshot captures. On encrypted
@@ -523,7 +524,6 @@ export async function revisionsExemptFromPruning(
 }
 
 // The tracked and the authored node fields live in `nodeTrackedFields.ts`, which imports nothing at run time (#6153).
-import { TRACKED_NODE_FIELDS } from './nodeTrackedFields.js';
 export { TRACKED_NODE_FIELDS, ATTRIBUTED_NODE_FIELDS } from './nodeTrackedFields.js';
 
 /**
