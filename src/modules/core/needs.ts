@@ -6,11 +6,14 @@
  * one that contains a question (a question log is a record that may not vanish with its memory). `core` cannot know
  * that rule, so it declares the MOMENT at which a memory is about to be removed, and a module above fills it. The
  * composition (`src/composition/hooks.ts`) does the filling; the functions `core`'s own code and the modules above
- * call are in `lib/memoryRemoval.ts`.
+ * call are in `lib/memoryRemoval.ts`. In the same way it declares the moment at which a memory is about to be given a
+ * Git mirror or to be encrypted (`platform` holds one that contains a question log: a mirror could forge its questions,
+ * and a question is verified by re-rendering its plaintext); `core`'s doors ask it through `lib/memoryReconfiguration.ts`.
  *
  * | Slot | What `core` asks | Filled by | When nothing fills it |
  * |---|---|---|---|
  * | `beforeMemoryRemoved` | A memory's row is about to be hard-deleted or soft-deleted, directly or by its owner's cascade: does a module above hold it? | `platform` (a memory that contains a question) | **Refused.** The slot is required: the server does not start, and every removal of a memory throws. |
+ * | `beforeMemoryReconfigured` | A memory is about to be given a Git mirror, or to be encrypted: does a module above hold it against that change? | `platform` (a memory that contains a question log) | **Refused.** The slot is required: the server does not start, and the two doors that ask throw. |
  * | `ownedNodeFamilies` | Which families of nodes do the modules above own, and what does each claim at `core`'s generic node doors? (see "Node families a module above owns" below) | `platform` (the boot-prompt family and the question family, in that order) | **Refused.** The slot is required: the server does not start, and every generic node door that asks throws. |
  *
  * **Why an empty slot refuses** (Holger, 2026-12-08, turn 137 of the discussion; the LOCAL review of hadron-server#6273):
@@ -19,7 +22,9 @@
  * So a composition that leaves this slot empty is not a server with nothing to protect; it is one that has not said
  * what protects those memories, and it cannot remove any. Whoever composes a memory-only server fills the slot on
  * purpose. If a second module ever holds memories, the slot needs a kind the register does not have yet (several
- * fillers, and at least one); the one filler then composes the rules meanwhile.
+ * fillers, and at least one); the one filler then composes the rules meanwhile. `beforeMemoryReconfigured` refuses
+ * when empty for the same reason: the doors refuse to mirror or encrypt a memory that holds a question log (#1641 §3.2
+ * and §5.4), and a server composed without `platform` can serve a database that holds one.
  *
  * **What the filler can rely on, and must keep to** (an in-transaction operation states the locks it takes;
  * addition B to decision D5):
@@ -30,6 +35,14 @@
  * - A process that reads the slot without having loaded the composition is refused as well (`NeedsNotComposedError`),
  *   so a script that forgot the composition cannot remove a held memory. `scripts/modules/check-slot-readers.mjs`
  *   names such a script before it is run.
+ *
+ * The filler of `beforeMemoryReconfigured` keeps to the same three rules, at the two doors that ask it today, each
+ * inside its own transaction and passing that transaction: `updateMemory` asks for `'git-mirror'` only when the update
+ * sets a Git source, and `encryptMemory` asks for `'encryption'` only on a first encryption (the flip of a plaintext
+ * memory). Both hold the memory row `FOR UPDATE` first, which the question log's creation waits on (its anchor takes
+ * the row `FOR SHARE`), so a concurrent log and mirror or encryption cannot both succeed. It is a different question
+ * from `beforeMemoryRemoved` (a question log, not any question), so it is a slot of its own. Other paths that make a
+ * memory mirrored or encrypted do not ask it.
  *
  * ## Node families a module above owns (decision D3 of the discussion, turns 026, 029 and 083)
  *
@@ -67,6 +80,12 @@ import { defineNeeds } from '../../shared/lib/needs.js';
 export interface MemoryRemoval {
   memoryId: string;
   op: string;
+}
+
+/** The memory about to be changed, and the change: given a Git mirror, or encrypted. The filler words its refusal by it. */
+export interface MemoryReconfiguration {
+  memoryId: string;
+  change: 'git-mirror' | 'encryption';
 }
 
 /** The client a family reads node rows with: the caller's transaction, or a plain client where the caller has none. */
@@ -155,11 +174,14 @@ export interface OwnedNodeFamily {
 
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
+  /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
+  beforeMemoryReconfigured: (tx: Prisma.TransactionClient, reconfiguration: MemoryReconfiguration) => Promise<void>;
   /** The families the modules above own, in the order they are asked. Answers at once; called on every door. */
   ownedNodeFamilies: () => readonly OwnedNodeFamily[];
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   beforeMemoryRemoved: { required: true },
+  beforeMemoryReconfigured: { required: true },
   ownedNodeFamilies: { required: true },
 });

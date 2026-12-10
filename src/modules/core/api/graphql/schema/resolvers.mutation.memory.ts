@@ -124,7 +124,7 @@ import { GraphQLError } from 'graphql';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
 import { reclaimTombstonedMemory, tombstoneReclaimableBy } from '../../../lib/memoryRemoval.js';
-import { questionError, memoryHoldsQuestionLog } from '../../../../platform/lib/questions/index.js';
+import { assertMemoryMayBeReconfigured } from '../../../lib/memoryReconfiguration.js';
 import { type InputJsonValue } from '../../../../../generated/prisma/runtime/library.js';
 import { validateMemorySchema, MemorySchemaError } from '../../../lib/memorySchema.js';
 import { validateMemorySource, GitSourceError } from '../../../../../tools/gh/lib/gitSource.js';
@@ -1193,10 +1193,9 @@ export const memoryMutations = {
         // #1641 §3.2 — no git mirror on a memory holding a question log: a
         // mirror could forge questions. Under this row's FOR UPDATE, which
         // createQuestionLog's FOR SHARE anchor waits on (and vice versa), so a
-        // concurrent attach and log creation cannot both succeed.
-        if (source != null && (await memoryHoldsQuestionLog(tx, id))) {
-          throw questionError('QUESTION_LOG_MIRRORED', 'This memory holds a question log, so it cannot be git-mirrored.', { memoryId: id });
-        }
+        // concurrent attach and log creation cannot both succeed. #6153: the
+        // module that holds such a memory answers, through `core`'s register.
+        if (source != null) await assertMemoryMayBeReconfigured(tx, id, 'git-mirror');
         if (newUrn !== undefined) {
           await recordUrnRename(tx, {
             entityType: 'MEMORY',
@@ -2663,9 +2662,8 @@ export const memoryMutations = {
           // #1641 §5.4 (Q5) — reciprocal to createQuestionLog's refusal: a
           // question is verified by re-rendering its plaintext, so a memory
           // holding a log is never encrypted. Under this row's FOR UPDATE.
-          if (await memoryHoldsQuestionLog(tx, resolvedMemoryId)) {
-            throw questionError('QUESTION_LOG_ENCRYPTED', 'This memory holds a question log, so it cannot be encrypted.', { memoryId: resolvedMemoryId });
-          }
+          // #6153: the module that holds such a memory answers, through `core`'s register.
+          await assertMemoryMayBeReconfigured(tx, resolvedMemoryId, 'encryption');
           if (current.vectorIndexEnabled && !current.vectorIndexEncryptedAckAt) {
             throw new GraphQLError(
               'Disable the vector index (or acknowledge the inversion disclosure) before encrypting.',

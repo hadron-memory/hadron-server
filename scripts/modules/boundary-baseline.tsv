@@ -12,7 +12,7 @@ import	src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	2
-import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	7
+import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	6
 import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	10
 import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	5
 import	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	1

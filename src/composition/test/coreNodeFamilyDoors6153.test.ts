@@ -230,8 +230,10 @@ describe('a merge of two memories leaves the compiled boot prompt where it is', 
     // The page read leaves compiled prompts out by the family's filter; the check under the batch's lock is for one
     // that became compiled after the read. A family that states no filter stands in for that: the row reaches the batch.
     const removal = coreNeeds.use('beforeMemoryRemoved');
+    const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
     restore = coreNeeds.clearForTests();
     coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
+    coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
     const unfiltered = { ...bootPromptNodeFamily, ownerWritten: { ...bootPromptNodeFamily.ownerWritten!, outside: {} } };
     coreNeeds.provide('ownedNodeFamilies', 'platform', () => [unfiltered, questionNodeFamily]);
 

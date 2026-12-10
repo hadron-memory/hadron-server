@@ -65,11 +65,12 @@ const departure = () => import('../../modules/platform/lib/grants/departure.js')
 
 authNeeds.provide('endDepartedMemberGrants', 'platform', async (tx, organizationId, userId, how) => (await departure()).endDepartedMemberGrants(tx, organizationId, userId, how));
 
-// `core`'s slot (`core/needs.ts`), under the composition's name. Loaded on the call, like the rest: tests mock
-// `platform/lib/questions/index.js`, which the filler's file imports.
+// `core`'s two slots of a memory's change (`core/needs.ts`), under the composition's names. Loaded on the call, like
+// the rest: tests mock `platform/lib/questions/index.js`, which the fillers' file imports.
 const containment = () => import('../../modules/platform/lib/questions/memoryContainment.js');
 
 coreNeeds.provide('beforeMemoryRemoved', 'platform', async (tx, removal) => (await containment()).questionsBeforeMemoryRemoved(tx, removal));
+coreNeeds.provide('beforeMemoryReconfigured', 'platform', async (tx, reconfiguration) => (await containment()).questionLogBeforeMemoryReconfigured(tx, reconfiguration));
 
 // `core`'s slot `ownedNodeFamilies`, under the composition's name. `core`'s doors call it inside loops and it answers
 // at once, so it cannot load its module on the call; and it must not be imported here either, because two test files
