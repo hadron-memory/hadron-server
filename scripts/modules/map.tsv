@@ -96,6 +96,9 @@ src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
 src/composition/test/coreNeeds6153.test.ts	composition
+src/composition/test/coreNodeFamilies6153.test.ts	composition
+src/composition/test/coreNodeFamiliesSetup6153.test.ts	composition
+src/composition/test/coreNodeFamilyDoors6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
@@ -1266,6 +1269,7 @@ src/modules/core/lib/nodeUrnDiagnostic.ts	core
 src/modules/core/lib/nodeUrnTokens.ts	core
 src/modules/core/lib/objectStore.test.ts	core
 src/modules/core/lib/objectStore.ts	core
+src/modules/core/lib/ownedNodeFamilies.ts	core
 src/modules/core/lib/parentRel.test.ts	core
 src/modules/core/lib/parentRel.ts	core
 src/modules/core/lib/pdfClient.ts	core
@@ -2526,6 +2530,7 @@ src/modules/platform/lib/org/propagateOrgUrnRename.ts	platform
 src/modules/platform/lib/ownWorkerSessions.test.ts	platform
 src/modules/platform/lib/ownWorkerSessions.ts	platform
 src/modules/platform/lib/ownWorkerSessionsSecret4989.test.ts	platform
+src/modules/platform/lib/ownedNodeFamilies.ts	platform
 src/modules/platform/lib/ownerRootHandlers.ts	platform
 src/modules/platform/lib/ownerUrnRename.ts	platform
 src/modules/platform/lib/personaDescription.ts	platform

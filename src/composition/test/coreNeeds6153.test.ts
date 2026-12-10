@@ -55,11 +55,11 @@ afterAll(async () => {
 
 describe('who fills what `core` asks', () => {
   it('the composition names `platform` for the removal of a memory, and fills the slot again after it was emptied', () => {
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], ownedNodeFamilies: ['platform'] });
     restore = coreNeeds.clearForTests();
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: [] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: [], ownedNodeFamilies: [] });
     provideCoreNeeds();
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], ownedNodeFamilies: ['platform'] });
   });
 });
 
@@ -132,7 +132,7 @@ describe('the filler', () => {
 
   it('is one module: a second module that provides is refused, so load order never decides who answers', () => {
     expect(() => coreNeeds.provide('beforeMemoryRemoved', 'another', async () => {})).toThrow(NeedsSlotTakenError);
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], ownedNodeFamilies: ['platform'] });
   });
 });
 

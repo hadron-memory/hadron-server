@@ -1,0 +1,294 @@
+/**
+ * #6153: the question refusal at `core`'s generic node doors, as a caller reads it.
+ *
+ * Before the slot `ownedNodeFamilies` each door passed the words of its own refusal as a literal ("Moving this
+ * node", "Deleting this node"). Now a door passes the NAME of its operation and `platform` chooses the words
+ * (`src/modules/platform/lib/ownedNodeFamilies.ts`). `coreNodeFamilies6153.test.ts` holds that each operation name
+ * maps to its old words; this file holds the other half, which nothing held before: **each door names its own
+ * operation**. A door that passed `'merge'` where it moves would still refuse with the right code and the wrong
+ * sentence, and the tests that pin `QUESTION_CONTAINED` would stay green.
+ *
+ * Every refusal is read through the real door (the GraphQL resolver), with the whole message compared, so a door
+ * that swaps two operation names, or stops asking, fails here.
+ *
+ * The other groups pin guards the doors had before the slot and no test failed without (proved by breaking the same
+ * line on `main`): the merge of two memories, `core`'s internal create, and the sweep of expired anonymous memories.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GraphQLError } from 'graphql';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { createNode as internalCreateNode } from '../../modules/core/controller/operations/createNode.js';
+import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
+import { coreNeeds } from '../../modules/core/needs.js';
+import { cleanupAnonymousMemories } from '../../modules/core/jobs/cleanupAnonymousMemories.js';
+import {
+  BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_SOURCE_ROLE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite,
+} from '../../modules/platform/lib/bootPrompt.js';
+import { bootPromptNodeFamily, questionNodeFamily } from '../../modules/platform/lib/ownedNodeFamilies.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+
+let admin: { id: string };
+let writer: { id: string };
+let decider: { id: string };
+let orgId: string;
+let memory: { id: string; urn: string };
+
+const as = (userId = admin.id): Context => ({ db, userId, roles: [] });
+const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
+
+const refusalOf = async (p: Promise<unknown>): Promise<GraphQLError> => {
+  try { await p; } catch (e) { return e as GraphQLError; }
+  throw new Error('expected a refusal');
+};
+/** The refusal for an operation that would delete, move or merge a question or a log, as the doors worded it before the slot. */
+const contained = (words: string) =>
+  `${words} is refused: it would delete, move or merge a question or a question log. ` +
+  'Questions are never deleted or moved; a question is withdrawn through its own operation.';
+/** The refusal for placing a node directly under a log, as the doors worded it before the slot. */
+const underLog = (words: string, loc: string) =>
+  `${words} is refused: "${loc}" is directly under a question log, whose child locs are its question codes. Questions are asked with askQuestion.`;
+
+const plainNode = (loc: string, memoryId = memory.id) =>
+  db.node.create({ data: { id: generateId(), memoryId, loc, name: loc } });
+/** A question log at `loc` and one question in it, both written by their own doors. */
+async function logWithQuestion(loc = 'questions'): Promise<{ log: { id: string; loc: string }; question: { id: string; loc: string } }> {
+  const log = await M.createQuestionLog(null, { memoryRef: memory.id, loc, defaultDeciders: [decider.id] }, as());
+  const question = await M.askQuestion(null, {
+    logRef: log.row.id, input: { title: 'Ship the codec?', yesno: true, recommendation: { key: 'yes', reason: 'ready' } },
+  }, as(writer.id));
+  return { log: log.row, question: question.row };
+}
+
+beforeEach(async () => {
+  await cleanDb(db);
+  const org = await db.organization.create({ data: { id: generateId(), name: 'Family Doors Org', urn: 'family-doors.example' } });
+  orgId = org.id;
+  admin = await db.user.create({ data: { githubId: 615301, githubUsername: 'fd-admin', handle: 'fd-admin', roles: [] } });
+  writer = await db.user.create({ data: { githubId: 615302, githubUsername: 'fd-writer', handle: 'fd-writer', roles: [] } });
+  decider = await db.user.create({ data: { githubId: 615303, githubUsername: 'fd-decider', handle: 'fd-decider', roles: [] } });
+  await db.orgMember.createMany({ data: [
+    { organizationId: org.id, userId: admin.id, role: 'ADMIN' },
+    { organizationId: org.id, userId: writer.id, role: 'CONTRIBUTOR' },
+    { organizationId: org.id, userId: decider.id, role: 'CONTRIBUTOR' },
+  ] });
+  memory = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'team-shared' }, as());
+});
+
+describe('each door names its own operation in the question refusal', () => {
+  it('moveNode: a question, and a subtree that holds one, are refused as a move', async () => {
+    await plainNode('team');
+    const { question } = await logWithQuestion('team:questions');
+    const one = await refusalOf(M.moveNode(null, { sourceRef: question.id, targetUrn: `${memory.urn}:elsewhere` }, as()));
+    expect(one.message).toBe(contained('Moving this node'));
+    expect(one.extensions).toEqual({ code: 'QUESTION_CONTAINED', questionLocs: [question.loc] });
+
+    const team = await db.node.findFirstOrThrow({ where: { memoryId: memory.id, loc: 'team' } });
+    const subtree = await refusalOf(M.moveNode(null, { sourceRef: team.id, targetUrn: `${memory.urn}:team2` }, as()));
+    expect(subtree.message).toBe(contained('Moving this node'));
+    expect((subtree.extensions.questionLocs as string[]).sort()).toEqual(['team:questions', question.loc].sort());
+  });
+
+  it('moveNode: a node placed directly under a log is refused as a move', async () => {
+    await logWithQuestion();
+    const loose = await plainNode('loose');
+    const e = await refusalOf(M.moveNode(null, { sourceRef: loose.id, targetUrn: `${memory.urn}:questions:ZZ` }, as()));
+    expect(e.message).toBe(underLog('Moving this node', 'questions:ZZ'));
+    expect(e.extensions).toEqual({ code: 'QUESTION_CONTAINED', loc: 'questions:ZZ' });
+    expect((await db.node.findUniqueOrThrow({ where: { id: loose.id } })).loc).toBe('loose');
+  });
+
+  it('createNode: a node placed directly under a log is refused as a create', async () => {
+    await logWithQuestion();
+    const e = await refusalOf(M.createNode(null, { input: { memoryRef: memory.id, loc: 'questions:ZZ', name: 'squat' } }, as()));
+    expect(e.message).toBe(underLog('Creating this node', 'questions:ZZ'));
+    expect(e.extensions).toEqual({ code: 'QUESTION_CONTAINED', loc: 'questions:ZZ' });
+    expect(await db.node.count({ where: { memoryId: memory.id, loc: 'questions:ZZ' } })).toBe(0);
+  });
+
+  it('deleteNode: a question, soft or hard, is refused as a delete', async () => {
+    const { question } = await logWithQuestion();
+    for (const hard of [false, true]) {
+      const e = await refusalOf(M.deleteNode(null, { nodeRef: question.id, hard }, as()));
+      expect(e.message).toBe(contained('Deleting this node'));
+      expect(e.extensions).toEqual({ code: 'QUESTION_CONTAINED', questionLocs: [question.loc] });
+    }
+    expect((await db.node.findUniqueOrThrow({ where: { id: question.id } })).deletedAt).toBeNull();
+  });
+
+  it('mergeNodes: a question as the source or as the target is refused as a merge', async () => {
+    const { question } = await logWithQuestion();
+    const plain = await plainNode('plain');
+    for (const input of [{ source: plain.id, target: question.id }, { source: question.id, target: plain.id, deleteSource: true }]) {
+      const e = await refusalOf(M.mergeNodes(null, { input }, as()));
+      expect(e.message).toBe(contained('Merging these nodes'));
+      expect(e.extensions).toEqual({ code: 'QUESTION_CONTAINED', questionLocs: [question.loc] });
+    }
+    expect((await db.node.findUniqueOrThrow({ where: { id: question.id } })).deletedAt).toBeNull();
+  });
+
+  it('extractParentNodeToMemory: a subtree that holds a question is refused, as a copy and as a move, each in its own words', async () => {
+    const team = await plainNode('team');
+    const { question } = await logWithQuestion('team:questions');
+    await plainNode('survivor'); // a move must leave a node outside the subtree
+
+    const copy = await refusalOf(M.extractParentNodeToMemory(null, { parentRef: team.id, targetUrn: 'family-doors.example::copied' }, as()));
+    expect(copy.message).toBe(contained('Extracting this subtree'));
+    expect((copy.extensions.questionLocs as string[]).sort()).toEqual(['team:questions', question.loc].sort());
+    expect(copy.extensions.code).toBe('QUESTION_CONTAINED');
+
+    const move = await refusalOf(M.extractParentNodeToMemory(null, { parentRef: team.id, targetUrn: 'family-doors.example::moved', move: true }, as()));
+    expect(move.message).toBe(contained('Extracting and moving this subtree'));
+    expect(move.extensions.code).toBe('QUESTION_CONTAINED');
+
+    // Nothing was made and nothing left.
+    expect(await db.memory.count({ where: { organizationId: orgId } })).toBe(1);
+    expect(await db.node.count({ where: { memoryId: memory.id, deletedAt: null, loc: { startsWith: 'team' } } })).toBe(3);
+  });
+});
+
+describe('a merge of two memories leaves the compiled boot prompt where it is', () => {
+  let target: { id: string; urn: string };
+  let restore: (() => void) | null = null;
+  const compiledIn = (memoryId: string, id = generateId()) => withCompileWrite(() => db.node.create({
+    data: { id, memoryId, loc: 'boot:compiled', name: 'compiled', content: 'compiled text', role: BOOT_PROMPT_COMPILED_ROLE, nodeType: 'system' },
+  }));
+  const node = (memoryId: string, id: string, loc: string, extra: Record<string, unknown> = {}) =>
+    db.node.create({ data: { id, memoryId, loc, name: loc, content: `Body ${loc}`, ...extra } });
+  // Page and batch size 1: every node is classified and committed on its own.
+  const mergeByOne = () => mergeMemoryGraph(db, {
+    ownerLimitCaller: null, sourceMemoryId: memory.id, targetMemoryId: target.id, fields: new Set(), deleteSourceMem: false,
+    editor: { userId: admin.id, info: null, workerId: null, agentId: null } as never, batchSize: 1, classifyPageSize: 1,
+  });
+  const memoryOf = async (id: string) => (await db.node.findUniqueOrThrow({ where: { id } })).memoryId;
+
+  beforeEach(async () => {
+    target = await resolvers.Mutation.createMemory(null, { orgRef: orgId, name: 'merge-target' }, as());
+  });
+  afterEach(() => { restore?.(); restore = null; });
+
+  it('a fold onto a compiled prompt of the target is refused before any batch commits', async () => {
+    const moving = await plainNode('a');
+    await plainNode('boot:compiled'); // would fold onto the target's compiled prompt
+    const compiled = await compiledIn(target.id);
+    const e = await refusalOf(M.mergeMemories(null, { input: { source: memory.id, target: target.id } }, as()));
+    expect(e.extensions).toMatchObject({ code: 'BOOT_PROMPT_COMPILED_WRITE', op: 'merge', refusal: 'edits' });
+    // Not a partial merge: the node that could have moved did not.
+    expect(e.extensions.partialMerge).toBeUndefined();
+    expect(await memoryOf(moving.id)).toBe(memory.id);
+    expect(await db.node.findUniqueOrThrow({ where: { id: compiled.id } })).toMatchObject({ content: 'compiled text', revSeq: compiled.revSeq });
+  });
+
+  it("the tombstone check before the first batch does not count the source's compiled prompt, which never moves", async () => {
+    const moving = await plainNode('a');
+    const compiled = await compiledIn(memory.id);
+    // A deleted node of the target at the compiled prompt's address: an obstacle only to a node that would move there.
+    await node(target.id, generateId(), 'boot:compiled', { deletedAt: new Date() });
+    await M.mergeMemories(null, { input: { source: memory.id, target: target.id } }, as());
+    expect(await memoryOf(moving.id)).toBe(target.id);
+    expect(await memoryOf(compiled.id)).toBe(memory.id);
+  });
+
+  it("a partial merge's report counts what a second run would carry, and not the compiled prompt", async () => {
+    // Ids sort in this order, so the scan meets `a`, then the compiled prompt (left out), then `collide`.
+    await node(memory.id, '00000000000000000000000000000001', 'a');
+    const compiled = await compiledIn(memory.id, '00000000000000000000000000000002');
+    await node(memory.id, 'ffffffffffffffffffffffffffffff09', 'collide');
+    const liveInSource = () => db.node.count({ where: { memoryId: memory.id, deletedAt: null } });
+    expect(await liveInSource()).toBe(3);
+    // A tombstone that appears in the target once `a` has moved: the batch that would move `collide` refuses.
+    const transaction = db.$transaction.bind(db);
+    let planted = false;
+    const spy = vi.spyOn(db, '$transaction').mockImplementation((async (...args: unknown[]) => {
+      if (!planted && (await liveInSource()) === 2) {
+        planted = true;
+        await node(target.id, generateId(), 'collide', { deletedAt: new Date() });
+      }
+      return (transaction as (...a: unknown[]) => unknown)(...args);
+    }) as never);
+    let e: GraphQLError;
+    try { e = await refusalOf(mergeByOne()); } finally { spy.mockRestore(); }
+    expect(planted).toBe(true);
+    expect(e.extensions).toMatchObject({
+      code: 'MERGE_TARGET_LOC_TOMBSTONED',
+      partialMerge: { applied: true, relocated: 1, folded: 0, remainingSourceNodes: 1 },
+    });
+    expect(await memoryOf(compiled.id)).toBe(memory.id);
+  });
+
+  it('a compiled prompt the page read did not leave out is refused under the batch lock, and stays', async () => {
+    // The page read leaves compiled prompts out by the family's filter; the check under the batch's lock is for one
+    // that became compiled after the read. A family that states no filter stands in for that: the row reaches the batch.
+    const removal = coreNeeds.use('beforeMemoryRemoved');
+    restore = coreNeeds.clearForTests();
+    coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
+    const unfiltered = { ...bootPromptNodeFamily, ownerWritten: { ...bootPromptNodeFamily.ownerWritten!, outside: {} } };
+    coreNeeds.provide('ownedNodeFamilies', 'platform', () => [unfiltered, questionNodeFamily]);
+
+    const compiled = await compiledIn(memory.id);
+    const e = await refusalOf(mergeByOne());
+    expect(e.extensions).toMatchObject({ code: 'BOOT_PROMPT_COMPILED_WRITE', op: 'merge', refusal: 'edits' });
+    expect(await memoryOf(compiled.id)).toBe(memory.id);
+  });
+});
+
+describe("`core`'s internal create writes no node of the boot-prompt family", () => {
+  const codeOf = async (p: Promise<unknown>) => (await refusalOf(p)).extensions?.code;
+
+  it('refuses a node that names a role of the family, compiled or source, and writes nothing', async () => {
+    for (const role of [BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_SOURCE_ROLE]) {
+      const e = await refusalOf(internalCreateNode({ memoryId: memory.id, loc: 'made', name: 'made', role } as Parameters<typeof internalCreateNode>[0]));
+      expect(e.extensions).toMatchObject({ code: 'BOOT_PROMPT_COMPILED_WRITE', op: 'create', refusal: 'produces' });
+    }
+    expect(await db.node.count({ where: { memoryId: memory.id, loc: 'made' } })).toBe(0);
+  });
+
+  it('refuses the retired compiled node type', async () => {
+    const node = { memoryId: memory.id, loc: 'made', name: 'made', nodeType: RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE };
+    expect(await codeOf(internalCreateNode(node as Parameters<typeof internalCreateNode>[0]))).toBe('BOOT_PROMPT_COMPILED_WRITE');
+    expect(await db.node.count({ where: { memoryId: memory.id, loc: 'made' } })).toBe(0);
+  });
+
+  it('refuses to write over a compiled boot prompt, and leaves it as it was', async () => {
+    const compiled = await withCompileWrite(() => db.node.create({
+      data: { id: generateId(), memoryId: memory.id, loc: 'boot:compiled', name: 'compiled', content: 'compiled text', role: BOOT_PROMPT_COMPILED_ROLE, nodeType: 'system' },
+    }));
+    const e = await refusalOf(internalCreateNode({ memoryId: memory.id, loc: 'boot:compiled', name: 'changed', content: 'changed' }));
+    expect(e.extensions).toMatchObject({ code: 'BOOT_PROMPT_COMPILED_WRITE', op: 'update', refusal: 'edits' });
+    expect(await db.node.findUniqueOrThrow({ where: { id: compiled.id } })).toMatchObject({ name: 'compiled', content: 'compiled text' });
+  });
+
+  it('still writes an ordinary node', async () => {
+    const made = await internalCreateNode({ memoryId: memory.id, loc: 'ordinary', name: 'ordinary' });
+    expect(made.loc).toBe('ordinary');
+  });
+});
+
+describe('the sweep of expired anonymous memories leaves one that holds a kept record', () => {
+  it('deletes an expired anonymous memory with ordinary nodes only, and keeps one with a question log or a question', async () => {
+    const agent = await db.agent.create({
+      data: {
+        id: generateId(), organizationId: orgId, urn: 'family-doors.example:bot', name: 'bot', description: 'sweep fixture',
+        type: 'CHATBOT', surfaces: ['api'], visibility: 'ORGANIZATION',
+      },
+    });
+    const expired = async (name: string, nodes: Array<{ loc: string; role: string | null }>) => {
+      const row = await db.memory.create({
+        data: {
+          id: generateId(), organizationId: orgId, urn: `family-doors.example:bot:anon:${name}`, name, class: 'knowledge',
+          userMemoryOfAgentId: agent.id, anonymousExpiresAt: new Date(Date.now() - 86_400_000),
+        },
+      });
+      for (const node of nodes) await db.node.create({ data: { id: generateId(), memoryId: row.id, loc: node.loc, name: node.loc, role: node.role } });
+      return row.id;
+    };
+    const ordinary = await expired('ordinary', [{ loc: 'note', role: null }]);
+    const withLog = await expired('with-log', [{ loc: 'note', role: null }, { loc: 'questions', role: 'question.log' }]);
+    const withQuestion = await expired('with-question', [{ loc: 'questions:AB', role: 'question' }]);
+
+    expect(await cleanupAnonymousMemories(db)).toBe(1);
+    const left = (await db.memory.findMany({ where: { id: { in: [ordinary, withLog, withQuestion] } }, select: { id: true } })).map((m) => m.id);
+    expect(left.sort()).toEqual([withLog, withQuestion].sort());
+  });
+});

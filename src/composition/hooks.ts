@@ -28,6 +28,7 @@
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
+ * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family: what `core`'s generic node doors refuse and leave out of a copy) |
  *
  * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
  * |---|---|
@@ -47,6 +48,7 @@ import { dbClientNeeds } from '../shared/integrations/db/needs.js';
 import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
 import { questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
+import { platformOwnedNodeFamilies } from '../modules/platform/lib/ownedNodeFamilies.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
@@ -83,9 +85,13 @@ export function provideAuthNeeds(): void {
 
 provideAuthNeeds();
 
-/** `core`'s required slot (`core/needs.ts`): the module above that can hold a memory against its removal. */
+/**
+ * `core`'s required slots (`core/needs.ts`): the module above that can hold a memory against its removal, and the node
+ * families the modules above own.
+ */
 export function provideCoreNeeds(): void {
   coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
+  coreNeeds.provide('ownedNodeFamilies', 'platform', platformOwnedNodeFamilies);
 }
 
 provideCoreNeeds();

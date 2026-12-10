@@ -18,7 +18,7 @@ import { lockRemovalRows } from '../../../lib/governedRemoval.js';
 import { assertGovernedWrite } from '../../../lib/governedRole.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite } from '../../../lib/comments/index.js';
 import { restoreThreadsOfTargets } from '../../../lib/comments/lifecycle.js';
-import { assertBootPromptWriteAllowed } from '../../../../platform/lib/bootPrompt.js';
+import { assertGenericNodeWriteAllowed } from '../../../lib/ownedNodeFamilies.js';
 import { assertRoleWritersForNodes } from '../../../lib/nodeRoleWriters.js';
 import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
 import { isDeadlockVictim } from '../../../lib/memoryLockConflict.js';
@@ -382,7 +382,7 @@ export const recoveryMutations = {
       }
       await assertLocWritable(tx, memory.id, current.loc, 'restore');
       assertNotCommentWrite(current.nodeType, current.nodeType, 'restore');
-      assertBootPromptWriteAllowed(current, current, 'restore');
+      assertGenericNodeWriteAllowed(current, current, 'restore');
       assertGovernedWrite(current, current, 'update', undefined, { context: 'node-restore' });
       // The final rulebook fence must follow every row and address lock.
       await assertRoleWritersForNodes(tx, txCtx, [current], { from: memory.id });
