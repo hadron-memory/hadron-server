@@ -980,6 +980,7 @@ src/modules/core/controller/operations/softDeleteAsset.ts	core
 src/modules/core/controller/operations/updateMemoryMemberRole.ts	core
 src/modules/core/controller/operations/updateMemoryShareRole.ts	core
 src/modules/core/controller/operations/updateNode.ts	core
+src/modules/core/index.d.ts	core
 src/modules/core/integrations/objectstore/boundaryGuard.test.ts	core
 src/modules/core/integrations/objectstore/index.ts	core
 src/modules/core/integrations/objectstore/s3/client.test.ts	core
@@ -1491,7 +1492,6 @@ src/modules/core/mcp/tagsInput.test.ts	core
 src/modules/core/mcp/tagsInput.ts	core
 src/modules/core/mcp/updateNodeAbstractPointer5354.test.ts	core
 src/modules/core/mcp/urnResolution.ts	core
-src/modules/core/index.d.ts	core
 src/modules/core/needs.ts	core
 src/modules/core/services/embedding/chunkEligibility4938.test.ts	core
 src/modules/core/services/embedding/dispatcher.ts	core

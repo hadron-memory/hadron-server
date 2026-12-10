@@ -241,7 +241,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   assertProductionSigningSecret();
   // #6153 (decision D2): a module's register may declare a slot the server cannot run without. `./hooks.js` fills the
   // registers when it is imported (above); a required slot nothing filled refuses the start here, naming the slot,
-  // before any route, loop or database write. No register declares one yet, so this refuses nothing today.
+  // before any route, loop or database write. The registers of `core`, `auth` and the database client declare required
+  // slots, and `./hooks.js` fills each of them, so this refuses only a composition that leaves one out.
   assertRequiredNeedsFilled();
   // AM Q13: absent leaves team record operations unavailable; an invalid
   // configured keyring refuses boot without echoing secret values.

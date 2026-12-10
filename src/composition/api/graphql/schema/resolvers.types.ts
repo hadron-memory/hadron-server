@@ -53,7 +53,6 @@ import { portalUrlForUrn } from '../../../../shared/lib/portalUrl.js';
 import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { composeAiConfigUrn, type AiConfigUrnOwner } from '../../../../modules/platform/lib/entityRef/aiConfigRef.js';
 import { loadAiConfigOwners, aiConfigOwnerKey, type AiConfigOwnerInfo, type AiConfigOwnerRef } from '../../../../modules/platform/lib/aiConfigOwner.js';
-import { currentHadronServerId } from '../../../../shared/lib/hadronServer.js';
 import { servedEndpointInEffect, type InheritedFrom } from '../../../../modules/platform/lib/effectiveSystemMemory.js';
 // Spec 049 Phase 3b — AppRun.scope: the mint snapshot as the caller may read it.
 import { parseRunScopeSnapshot, resolveRunScope, scopeInfoOf } from '../../../../modules/core/lib/scopes.js';
@@ -96,7 +95,6 @@ import {
   isOrgMemberOrAdmin,
   requireAppRead,
   canReadApp,
-  type AppAdmission,
   liveOrgAppWhere,
   APP_OWNER_MEMBER_ROLE,
   safeCanonicalUrn,
@@ -131,7 +129,6 @@ import { loadValidationTaskSet } from '../../../../modules/core/api/graphql/sche
 import { resolveContentValidation, resolveNodeUrnField, resolveRevisionEditor } from '../../../../modules/core/api/graphql/schema/resolvers.typeFields.js';
 import { tickBatch } from '../../../../modules/team/api/graphql/schema/tickBatch.js';
 import { getMemberOrgIds } from '../../../../modules/auth/lib/auth/memberOrgIds.js';
-import { publicReadableMemoryWhere } from '../../../../modules/auth/lib/orgDiscoverability.js';
 import { WORKLOG_LOC } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../modules/auth/lib/auth/liveOrgMembership.js';
 import { isSessionLive, loadLastEventBySession, sessionLapsesAt, sessionState, DEFAULT_SESSION_DORMANCY_DAYS } from '../../../../modules/platform/lib/sessionActivity.js';
@@ -201,23 +198,6 @@ function sessionEventMemoryIds(ctx: Context, parentSessionId: string): Promise<s
 }
 
 /**
- * #757 — a Prisma `where` fragment selecting the Agents this caller may read,
- * mirroring the `agent(ref:)` gate: PUBLIC resolves for anyone (#551), a
- * non-public agent needs membership in its owning org, a user-owned agent
- * (spec 047) is readable by its owner, and an App-key principal may read the
- * agents installed in that App.
- *
- * ALWAYS returns a filter — never `undefined` — because `deletedAt: null` is
- * unconditional. `AgentImport.parentAgent` hydrates by bare `findUnique` with
- * no soft-delete check, so an unfiltered admin branch would let a platform
- * admin resolve a DELETED parent through `importedBy` even though every other
- * Agent read surface treats soft-deleted as unreadable (`Query.agent` returns
- * null). PR #843 review, Copilot.
- *
- * Use this to scope any field that returns OTHER tenants' Agent objects, where
- * the outer gate authorized a different agent than the one being hydrated.
- */
-/**
  * #2610 / #3669 — `Node.eventCodeUrn` (and its deprecated alias `Node.actionUrn`,
  * the same value): the register entry's event code address
  * (`hrn:eventcode:<root>:<agent-slug>:<code>`), computed on read. Non-null only
@@ -258,6 +238,23 @@ export async function resolveNodeEventCodeUrnField(
   }
 }
 
+/**
+ * #757 — a Prisma `where` fragment selecting the Agents this caller may read,
+ * mirroring the `agent(ref:)` gate: PUBLIC resolves for anyone (#551), a
+ * non-public agent needs membership in its owning org, a user-owned agent
+ * (spec 047) is readable by its owner, and an App-key principal may read the
+ * agents installed in that App.
+ *
+ * ALWAYS returns a filter — never `undefined` — because `deletedAt: null` is
+ * unconditional. `AgentImport.parentAgent` hydrates by bare `findUnique` with
+ * no soft-delete check, so an unfiltered admin branch would let a platform
+ * admin resolve a DELETED parent through `importedBy` even though every other
+ * Agent read surface treats soft-deleted as unreadable (`Query.agent` returns
+ * null). PR #843 review, Copilot.
+ *
+ * Use this to scope any field that returns OTHER tenants' Agent objects, where
+ * the outer gate authorized a different agent than the one being hydrated.
+ */
 async function callerReadableAgentFilter(ctx: Context): Promise<Record<string, unknown>> {
   const live = { deletedAt: null };
   // This is the importedBy ROW-list audience, which includes the App's own

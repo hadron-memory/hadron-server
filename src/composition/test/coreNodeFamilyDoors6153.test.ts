@@ -11,6 +11,10 @@
  * Every refusal is read through the real door (the GraphQL resolver), with the whole message compared, so a door
  * that swaps two operation names, or stops asking, fails here.
  *
+ * The compiled-prompt refusal carries the operation too (`extensions.op`, and in its message): two groups hold that
+ * each door passes its own, and that where one door asks both families (a delete and a move of a subtree that holds a
+ * compiled prompt and a question), the compiled-prompt refusal comes first, as the platform filler's order says.
+ *
  * The other groups pin guards the doors had before the slot and no test failed without (proved by breaking the same
  * line on `main`): the merge of two memories, `core`'s internal create, and the sweep of expired anonymous memories.
  *
@@ -154,6 +158,113 @@ describe('each door names its own operation in the question refusal', () => {
     // Nothing was made and nothing left.
     expect(await db.memory.count({ where: { organizationId: orgId } })).toBe(1);
     expect(await db.node.count({ where: { memoryId: memory.id, deletedAt: null, loc: { startsWith: 'team' } } })).toBe(3);
+  });
+
+  it("the three history doors: a question's history is refused as an edit, a revision delete and a clear", async () => {
+    const { question } = await logWithQuestion();
+    await M.amendQuestion(null, { ref: question.id, input: { title: 'Ship the codec now?' }, expectedRevision: 1, reason: 'sharper' }, as(writer.id));
+    const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: question.id } });
+    const doors: Array<[string, () => Promise<unknown>]> = [
+      ["Editing a question's history", () => M.updateNodeRevision(null, { nodeRevRef: rev.id, revLabel: 'x' }, as())],
+      ["Deleting a question's revision", () => M.deleteNodeRevision(null, { nodeRevRef: rev.id }, as())],
+      ["Clearing a question's history", () => M.clearNodeHistory(null, { nodeRef: question.id }, as())],
+    ];
+    for (const [words, door] of doors) {
+      const e = await refusalOf(door());
+      expect([words, e.message]).toEqual([words, contained(words)]);
+      expect(e.extensions).toEqual({ code: 'QUESTION_CONTAINED', questionLocs: [question.loc] });
+    }
+    expect(await db.nodeRevision.findUniqueOrThrow({ where: { id: rev.id } })).toMatchObject({ revLabel: rev.revLabel });
+  });
+});
+
+/** The compiled-prompt refusal as `platform` words it, for the operation a door names. */
+const compiledRefusal = (op: string, refusal: 'produces' | 'removes' | 'edits') => {
+  const what = refusal === 'produces' ? 'create a compiled boot prompt'
+    : refusal === 'removes' ? 'turn a compiled boot prompt into another node' : 'change a compiled boot prompt';
+  return `BOOT_PROMPT_COMPILED_WRITE: a generic ${op} cannot ${what}. A compiled boot prompt is written only by a compile.`;
+};
+const compiledAt = (loc = 'boot:compiled') => withCompileWrite(() => db.node.create({
+  data: { id: generateId(), memoryId: memory.id, loc, name: 'compiled', content: 'compiled text', role: BOOT_PROMPT_COMPILED_ROLE, nodeType: 'system' },
+}));
+/** The refusal holds the code, the operation the door named and the kind of refusal, in the words for that operation. */
+const expectCompiledRefusal = (e: GraphQLError, op: string, refusal: 'produces' | 'removes' | 'edits') => {
+  expect(e.message).toBe(compiledRefusal(op, refusal));
+  expect(e.extensions).toEqual({ code: 'BOOT_PROMPT_COMPILED_WRITE', kind: BOOT_PROMPT_COMPILED_ROLE, op, refusal });
+};
+
+describe('where both families apply, the compiled-prompt refusal comes first', () => {
+  // `platform/lib/ownedNodeFamilies.ts`: "Where a door asks both families at one place (a move, a delete), the
+  // compiled-prompt refusal comes first". A subtree that holds a compiled prompt AND a question log with a question.
+  const subtree = async () => {
+    const team = await plainNode('team');
+    const compiled = await compiledAt('team:boot:compiled');
+    await logWithQuestion('team:questions');
+    return { team, compiled };
+  };
+
+  it('deleteNode, recursive (soft and hard): refused as a delete of a compiled prompt, not as a question', async () => {
+    const { team, compiled } = await subtree();
+    for (const hard of [false, true]) {
+      expectCompiledRefusal(await refusalOf(M.deleteNode(null, { nodeRef: team.id, recursive: true, hard }, as())), 'delete', 'edits');
+    }
+    expect((await db.node.findUniqueOrThrow({ where: { id: compiled.id } })).deletedAt).toBeNull();
+    expect(await db.node.count({ where: { memoryId: memory.id, deletedAt: null, loc: { startsWith: 'team' } } })).toBe(4);
+  });
+
+  it('moveNode: refused as a move of a compiled prompt, not as a question', async () => {
+    const { team, compiled } = await subtree();
+    expectCompiledRefusal(await refusalOf(M.moveNode(null, { sourceRef: team.id, targetUrn: `${memory.urn}:team2` }, as())), 'move', 'edits');
+    expect((await db.node.findUniqueOrThrow({ where: { id: compiled.id } })).loc).toBe('team:boot:compiled');
+  });
+});
+
+describe('each door passes its own operation to the compiled-prompt refusal', () => {
+  it('createNode and updateNode: a create that produces one, an update that changes one', async () => {
+    expectCompiledRefusal(await refusalOf(M.createNode(null, {
+      input: { memoryRef: memory.id, loc: 'made', name: 'made', role: BOOT_PROMPT_COMPILED_ROLE, nodeType: 'system' },
+    }, as())), 'create', 'produces');
+    const compiled = await compiledAt();
+    expectCompiledRefusal(await refusalOf(M.updateNode(null, { input: { ref: compiled.id, content: 'edited' } }, as())), 'update', 'edits');
+  });
+
+  it('deleteNode, moveNode and mergeNodes on the compiled prompt itself', async () => {
+    const compiled = await compiledAt();
+    const plain = await plainNode('plain');
+    expectCompiledRefusal(await refusalOf(M.deleteNode(null, { nodeRef: compiled.id }, as())), 'delete', 'edits');
+    expectCompiledRefusal(await refusalOf(M.moveNode(null, { sourceRef: compiled.id, targetUrn: `${memory.urn}:elsewhere` }, as())), 'move', 'edits');
+    for (const input of [{ source: compiled.id, target: plain.id }, { source: plain.id, target: compiled.id }]) {
+      expectCompiledRefusal(await refusalOf(M.mergeNodes(null, { input }, as())), 'merge', 'edits');
+    }
+  });
+
+  it('createEdge, updateEdge and deleteEdge on an edge whose source is the compiled prompt: each an update of it', async () => {
+    const compiled = await compiledAt();
+    const other = await plainNode('notes:target');
+    const kept = await db.edge.create({
+      data: { id: generateId(), memoryId: memory.id, loc: 'boot:compiled->notes:target', name: 'compiled-from', sourceId: compiled.id, targetId: other.id } as never,
+    });
+    const doors: Array<[string, () => Promise<unknown>]> = [
+      ['createEdge', () => M.createEdge(null, { sourceRef: compiled.id, targetRef: other.id, name: 'cites' }, as())],
+      ['updateEdge', () => M.updateEdge(null, { edgeRef: kept.id, description: 'changed' }, as())],
+      ['deleteEdge', () => M.deleteEdge(null, { edgeRef: kept.id }, as())],
+    ];
+    for (const [door, write] of doors) {
+      const e = await refusalOf(write());
+      expect([door, e.message, e.extensions]).toEqual([door, compiledRefusal('update', 'edits'),
+        { code: 'BOOT_PROMPT_COMPILED_WRITE', kind: BOOT_PROMPT_COMPILED_ROLE, op: 'update', refusal: 'edits' }]);
+    }
+    expect(await db.edge.findMany({ where: { sourceId: compiled.id }, select: { id: true, deletedAt: true } })).toEqual([{ id: kept.id, deletedAt: null }]);
+  });
+
+  it('restoreNode and restoreNodeRevision: each a restore', async () => {
+    const compiled = await compiledAt();
+    await withCompileWrite(() => M.updateNode(null, { input: { ref: compiled.id, content: 'second compile' } }, as()));
+    const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: compiled.id } });
+    expectCompiledRefusal(await refusalOf(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as())), 'restore', 'edits');
+    await db.node.update({ where: { id: compiled.id }, data: { deletedAt: new Date() } });
+    expectCompiledRefusal(await refusalOf(M.restoreNode(null, { nodeRef: compiled.id }, as())), 'restore', 'edits');
+    expect((await db.node.findUniqueOrThrow({ where: { id: compiled.id } })).deletedAt).not.toBeNull();
   });
 });
 
