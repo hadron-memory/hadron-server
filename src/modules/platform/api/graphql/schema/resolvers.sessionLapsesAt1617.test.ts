@@ -8,7 +8,7 @@ import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { DEFAULT_SESSION_IDLE_WINDOW_MS } from '../../../lib/sessionActivity.js';
+import { DEFAULT_SESSION_IDLE_WINDOW_MS } from '../../../../../shared/lib/sessionIdleWindow.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 

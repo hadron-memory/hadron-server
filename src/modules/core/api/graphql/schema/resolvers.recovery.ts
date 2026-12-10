@@ -13,7 +13,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { acquireLockSet, ancestorLocs } from '../../../lib/nodeSubtreeLock.js';
 import { assertLocWritable } from '../../../lib/protectedLoc.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { lockRemovalRows } from '../../../lib/governedRemoval.js';
 import { assertGovernedWrite } from '../../../lib/governedRole.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite } from '../../../lib/comments/index.js';
@@ -337,7 +337,7 @@ export const recoveryMutations = {
     const result = await ctx.db.$transaction(async (tx) => {
       await lockInstallAuthorityFirst(tx, ctx, memory.id);
       await lockAuthorityAnchors(tx, anchors, 'shared');
-      await lockMemoryForChannelChange(tx, memory.id);
+      await lockMemoryStructure(tx, memory.id);
       const ancestors = ancestorLocs(candidate.loc);
       await acquireLockSet(tx, [...ancestors, candidate.loc].map((loc) => ({ memoryId: memory.id, loc })));
       // Owner rows precede Memory, which precedes Node rows (promotion/update/merge order).

@@ -7,14 +7,15 @@ import { cleanDb, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNo
 import { splitGitArgv } from '../../test/gitArgv.js';
 import { GIT_TRANSPORT_GUARD } from './execGit.js';
 import { syncGraphFromGithub, updateNodeFromGitSync, GitSyncTargetMovedError, describeSyncOutcome, type MemoryWithOrg } from './syncGraphFromGithub.js';
-import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../../../modules/platform/lib/channels.js';
+import { ensureChannelWithRoot } from '../../../../modules/platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate } from '../../../../modules/core/lib/nodeSubtreeLock.js';
 import { moveNodeSubtree } from '../../../../modules/core/lib/nodeSubtreeMove.js';
 import { lockMemoryConfigExclusive } from '../../../../modules/core/lib/governedRole.js';
 import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
-import { buildNodeFrontmatter } from './nodeFrontmatter.js';
+import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { pendingEdgeStableTargetKey, reconcilePendingEdgeCount } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { writeNodeFile } from './writeNodeToGit.js';
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
@@ -1512,7 +1513,7 @@ describe('Channel-protected mirror cleanup (#1226)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, targetMemory.id);
+      await lockMemoryStructure(tx, targetMemory.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -1559,7 +1560,7 @@ describe('Channel-protected mirror cleanup (#1226)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, dbGraphId);
+      await lockMemoryStructure(tx, dbGraphId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });

@@ -5,7 +5,7 @@ Scope: the bounded memory handshake for signal writers and owning copy/move oper
 ## Entry protocol
 
 1. Preserve existing install/Agent authority acquisition as the prefix.
-2. Resolve and acquire the **complete** governance plus inline-edge memory set using `lockMemoriesForChannelChange` (the existing `channel-host:` physical key).
+2. Resolve and acquire the **complete** governance plus inline-edge memory set using `lockMemoryStructures` (the existing `channel-host:` physical key).
 3. Only then acquire loc/ancestor keys, memory-row fences and node locks, and perform authoritative checks and writes.
 
 This refines the older “before any row” wording: authority rows in the mandatory install/Agent prefix precede the memory keys. Peter confirmed that order in team chat #127043; the order is pinned. A caller-owned transaction must declare the set at entry; `writeNodeCore` cannot repair ordering after the caller already took a loc/node lock.

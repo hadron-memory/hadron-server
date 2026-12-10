@@ -40,7 +40,8 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { locateTeamAgent } from '../api/graphql/schema/resolvers.worker.js';
-import { DEFAULT_CHANNEL_NAME, ensureChannelRow, ensureChannelWithRoot, lockMemoryForChannelChange } from '../lib/channels.js';
+import { DEFAULT_CHANNEL_NAME, ensureChannelRow, ensureChannelWithRoot } from '../lib/channels.js';
+import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
 import { TEAM_CHAT_LOC } from '../lib/teamChatLoc.js';
 import { escapePrismaLikePattern, maxMessageSeqAtLiteralLocPrefix } from '../../core/lib/literalLocPrefix.js';
@@ -165,7 +166,7 @@ export async function backfillChannels(db: PrismaClient, opts: { apply: boolean 
       // Creation/reuse and backfill share this lock. All root state and the
       // transcript watermark are re-read after the grant, so an old snapshot
       // cannot tombstone or regress a newly reused Channel incarnation.
-      await lockMemoryForChannelChange(tx, root.memoryId);
+      await lockMemoryStructure(tx, root.memoryId);
       const fresh = await tx.node.findUnique({
         where: { id: root.id },
         select: {

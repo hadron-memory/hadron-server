@@ -19,7 +19,7 @@ import {
   type NodeExportSection,
 } from '../../../lib/nodeExport.js';
 import { renderMarkdownToPdf } from '../../../lib/pdfClient.js';
-import { type EdgeForGit } from '../../../../../tools/gh/integrations/github/nodeFrontmatter.js';
+import { type EdgeForGit } from '../../../lib/nodeFrontmatterBuilders.js';
 import {
   BATCH_READ_MAX_NODES,
   BATCH_READ_MAX_BYTES,

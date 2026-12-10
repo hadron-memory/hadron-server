@@ -22,7 +22,7 @@ import {
   type ProtectedLoc,
   type ProtectedSource,
 } from '../../../lib/protectedLoc.js';
-import { lockMemoriesForChannelChange, lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructures, lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { assertNoGovernedRemoval, governedRemovalError } from '../../../lib/governedRemoval.js';
 import {
   assertGovernedWrite,
@@ -2320,7 +2320,7 @@ async function mergePropertiesAndWrite(a: {
     try {
       written = await ctx.db.$transaction(async (lockTx) => {
         await lockInstallAuthorityFirst(lockTx, ctx, resolvedMemoryId);
-        await lockMemoriesForChannelChange(lockTx, coordinationMemories);
+        await lockMemoryStructures(lockTx, coordinationMemories);
         await lockTx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${nodeId}))`;
         const fresh = await lockTx.node.findUnique({ where: { id: nodeId }, select: { loc: true, memoryId: true, deletedAt: true, properties: true } });
         // Physically deleted while this waited: an id selector is gone, a loc selector re-resolves (a replacement may sit there).
@@ -2657,7 +2657,7 @@ export const nodeMoveOps = {
             // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
             if (!planOnly) await lockInstallAuthoritiesFirst(tx, ctx, [source.memoryId, destMemoryId]);
             // #1213: moving stored signals is an owning operation, even when no input signal is present.
-            if (!planOnly) await lockMemoriesForChannelChange(tx, [source.memoryId, destMemoryId]);
+            if (!planOnly) await lockMemoryStructures(tx, [source.memoryId, destMemoryId]);
             const txCtx = await nodeDoorTxContext(ctx, tx, [source.memoryId, destMemoryId], planOnly);
             for (const memoryId of new Set([source.memoryId, destMemoryId])) {
               await concealUnreadableNodeDenial(txCtx, memoryId, () => nodeNotFoundError(sourceRef), () => requireMemoryWriteAccess(txCtx, memoryId));
@@ -3517,7 +3517,7 @@ export const nodeMutations = {
         // Channel had existed at selection time; no snapshot or update for
         // them may reach the Channel-owned address (#1298).
         const channelMemoryIds = [...new Set([...nodeById.values()].map((row) => row.memoryId))].sort();
-        await lockMemoriesForChannelChange(tx, channelMemoryIds);
+        await lockMemoryStructures(tx, channelMemoryIds);
         const newlyProtected = new Set<string>();
         const currentProtected = new Map<string, ProtectedLoc[]>();
         for (const row of scannedNodes) {
@@ -3848,7 +3848,7 @@ export const nodeMutations = {
           // A dead Channel releases strict descendants for cleanup, so this
           // authoritative re-check must serialize with Channel resurrection.
           // Memory-before-loc matches ensureChannelWithRoot's global order.
-          await lockMemoryForChannelChange(tx, memoryId);
+          await lockMemoryStructure(tx, memoryId);
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR SHARE`;
           const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId]);
           await concealUnreadableNodeDenial(
@@ -4485,7 +4485,7 @@ export const nodeMutations = {
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
         await lockInstallAuthoritiesFirst(tx, ctx, [selectedSource.memoryId, destMemoryId]);
-        await lockMemoriesForChannelChange(tx, [selectedSource.memoryId, destMemoryId]);
+        await lockMemoryStructures(tx, [selectedSource.memoryId, destMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [selectedSource.memoryId, destMemoryId]);
         if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId))) {
           throw nodeNotFoundError(sourceRef);
@@ -4830,7 +4830,7 @@ export const nodeMutations = {
       await mapDeadlockToWriteConflict(target.memoryId, () => ctx.db.$transaction(async (tx) => {
         await lockInstallAuthoritiesFirst(tx, ctx, [...authedMemories]);
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
-        await lockMemoriesForChannelChange(tx, [...authedMemories]);
+        await lockMemoryStructures(tx, [...authedMemories]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of writeMemories) {
           await concealUnreadableNodeDenial(txCtx, memoryId, () => nodeNotFoundError(rawTarget), () => requireMemoryWriteAccess(txCtx, memoryId));
@@ -5313,7 +5313,7 @@ export const nodeMutations = {
       const { restored, restoredPlaintext, destinationEncrypted, previousContent } = await ctx.db.$transaction(async (tx) => {
         await lockInstallAuthoritiesFirst(tx, ctx, [node.memoryId, sourceMemoryId]);
         // #1213: restore is an owning operation even when the stored snapshot omits signals.
-        await lockMemoriesForChannelChange(tx, [node.memoryId, sourceMemoryId]);
+        await lockMemoryStructures(tx, [node.memoryId, sourceMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId, sourceMemoryId]);
         await concealUnreadableNodeDenial(txCtx, node.memoryId, notFound, () => requireMemoryWriteAccess(txCtx, node.memoryId));
         if (!(await isMemoryReadableCached(txCtx, node.memoryId)) || !(await isMemoryReadableCached(txCtx, sourceMemoryId))) throw notFound();

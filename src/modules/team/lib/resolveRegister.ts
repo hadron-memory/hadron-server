@@ -33,7 +33,7 @@ import {
   isAppParticipant,
   requireMemoryWriteAccess,
 } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { readStatesFor } from '../../platform/lib/channelReadState.js';

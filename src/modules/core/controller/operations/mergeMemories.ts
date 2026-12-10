@@ -11,7 +11,7 @@ import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { carryThreadsInTx, preflightMergeComments, refuseLiveThreadsOnFold } from '../../lib/comments/merge.js';
 import { assertBatchMutable, assertMemoryBulkMutable, assertNoProtectedReach } from '../../lib/bulkMutationGate.js';
 import { assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
-import { lockMemoriesForChannelChange, lockMemoryForChannelChange } from '../../../platform/lib/channels.js';
+import { lockMemoryStructures, lockMemoryStructure } from '../../lib/memoryStructureLock.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { computeContentHash } from '../../lib/contentHash.js';
 import { clearNodeAuthorship } from '../../lib/nodeAuthorship.js';
@@ -530,7 +530,7 @@ async function runMerge(
         const ids = relocateIds.slice(i, i + batchSize);
         const moved = await db.$transaction(async (tx) => {
           // #1213: the initial signal/role-writer snapshot is also under the complete key set.
-          await lockMemoriesForChannelChange(tx, [sourceMemoryId, targetMemoryId]);
+          await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
           let rows = await tx.node.findMany({
             where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
           });
@@ -688,7 +688,7 @@ async function runMerge(
       // the fold rows. Take the complete Channel-memory set first: holding the
       // Node/Memory rows while waiting for a Channel key would invert against
       // final source disposition, which takes that key before its Memory rows.
-      await lockMemoriesForChannelChange(tx, [sourceMemoryId, targetMemoryId]);
+      await lockMemoryStructures(tx, [sourceMemoryId, targetMemoryId]);
 
       // Read the target schema INSIDE the tx so the fold validates against the
       // schema current at fold time (a tightening committed between batches is
@@ -1022,7 +1022,7 @@ async function runMerge(
       // the check vacuous, since an empty loc list overlaps nothing. Deleting
       // the memory puts EVERY address in it out of reach, so any Channel at all
       // refuses.
-      await lockMemoryForChannelChange(tx, sourceMemoryId);
+      await lockMemoryStructure(tx, sourceMemoryId);
       // The later memory.update needs NO KEY UPDATE. Take it on BOTH rows in
       // stable ID order now; opposing merges must not each upgrade a shared
       // lock on a different source row after holding SHARE on both.

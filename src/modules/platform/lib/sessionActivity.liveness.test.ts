@@ -10,12 +10,11 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import {
   isSessionLive,
-  idleWindowMsFor,
   sessionLapsesAt,
   recentlyTouchedFilter,
   OPEN_SESSION_SCAN_CAP,
-  DEFAULT_SESSION_IDLE_WINDOW_MS,
 } from './sessionActivity.js';
+import { idleWindowMsFor, DEFAULT_SESSION_IDLE_WINDOW_MS } from '../../../shared/lib/sessionIdleWindow.js';
 
 const HOUR = 60 * 60 * 1000;
 const NOW = new Date('2026-09-01T12:00:00.000Z');

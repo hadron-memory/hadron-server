@@ -20,7 +20,8 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createMintMarker } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { ensureChannelWithRoot, lockMemoryForChannelChange } from './channels.js';
+import { ensureChannelWithRoot } from './channels.js';
+import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { assertLocWritable, LocProtectedError, partitionProtected } from '../../core/lib/protectedLoc.js';
 import { lockAncestorsForCreate, lockLocForWrite } from '../../core/lib/nodeSubtreeLock.js';
 import { backfillChannels } from '../jobs/backfillChannels.js';
@@ -544,7 +545,7 @@ describe('protection (S4)', () => {
     const lockHeld = new Promise<void>((resolve) => { signalHeld = resolve; });
     const mayRelease = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await mayRelease;
     }, { timeout: 20_000 });
@@ -588,7 +589,7 @@ describe('protection (S4)', () => {
     const lockHeld = new Promise<void>((resolve) => { signalHeld = resolve; });
     const mayRelease = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await mayRelease;
     }, { timeout: 20_000 });
@@ -646,7 +647,7 @@ describe('protection (S4)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -695,7 +696,7 @@ describe('protection (S4)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -806,7 +807,7 @@ describe('protection (S4)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, privateMem.id);
+      await lockMemoryStructure(tx, privateMem.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -1099,7 +1100,7 @@ describe('backfill', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await release;
       // This transaction stands in for the reuse that won the memory lock

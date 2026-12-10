@@ -25,7 +25,7 @@ import { addEdge } from '../../../composition/mcp/server.js';
 import { deriveEdgeLoc } from '../lib/edgeLoc.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { lockMemoryForChannelChange } from '../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../lib/memoryStructureLock.js';
 import { canReadMemory, canWriteToMemory } from './access-control.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
@@ -134,7 +134,7 @@ describe('addEdge — happy path', () => {
     const mayRelease = new Promise<void>((resolve) => { release = resolve; });
     const lockHeld = new Promise<void>((resolve) => { held = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memory.id);
+      await lockMemoryStructure(tx, memory.id);
       held();
       await mayRelease;
     }, { timeout: 20_000 });
@@ -191,7 +191,7 @@ describe('addEdge — happy path', () => {
     const mayRelease = new Promise<void>((resolve) => { release = resolve; });
     const lockHeld = new Promise<void>((resolve) => { held = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, owned.id);
+      await lockMemoryStructure(tx, owned.id);
       held();
       await mayRelease;
     }, { timeout: 20_000 });

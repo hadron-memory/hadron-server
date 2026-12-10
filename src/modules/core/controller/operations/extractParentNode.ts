@@ -1,4 +1,4 @@
-import { lockMemoriesForChannelChange } from '../../../platform/lib/channels.js';
+import { lockMemoryStructures } from '../../lib/memoryStructureLock.js';
 import { memoryOwnerInTx, sameOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { assertCopiedIncludesWritable, resyncDerivedIncludesForNodes, type ReadableMemoryIds } from '../../lib/includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from '../../lib/nodeRoleWriters.js';
@@ -119,7 +119,7 @@ export async function extractParentNodeGraph(
   return db.$transaction(
     async (tx) => {
       // #1213: owning copies/moves join before reading the signals they will carry.
-      await lockMemoriesForChannelChange(tx, [args.sourceMemoryId]);
+      await lockMemoryStructures(tx, [args.sourceMemoryId]);
       const source = await tx.memory.findUniqueOrThrow({ where: { id: args.sourceMemoryId } });
 
       // ── Subtree ──────────────────────────────────────────────────────────

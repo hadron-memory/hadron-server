@@ -122,12 +122,12 @@ function contextWithPid(pid: ReturnType<typeof latch<number>>): Context {
 }
 
 it('real PG: ordinary same-memory content update completes while a signal update waits on the held key', async () => {
-  const { lockMemoriesForChannelChange } = await import('../../../../platform/lib/channels.js');
+  const { lockMemoryStructures } = await import('../../../lib/memoryStructureLock.js');
   const held = latch<{ pid: number; key: number }>();
   const release = latch();
   const waiter = latch<number>();
   const holder = db.$transaction(async tx => {
-    await lockMemoriesForChannelChange(tx, [memoryId]);
+    await lockMemoryStructures(tx, [memoryId]);
     const [row] = await tx.$queryRaw<Array<{ pid: number; key: number }>>`SELECT pg_backend_pid() AS pid, hashtext(${'channel-host:' + memoryId}) AS key`;
     held.resolve(row);
     await release.promise;
@@ -319,11 +319,11 @@ it.each([false, true])('real PG: extract move=%s committing first keeps its copi
 
 it.each(['role promotion', 'runnable promotion', 'role clear', 'runnable false', 'runnable null', 'create', 'revive', 'kind content'])
 ('real PG: %s waits on the exact held own-memory key', async name => {
-  const { lockMemoriesForChannelChange } = await import('../../../../platform/lib/channels.js');
+  const { lockMemoryStructures } = await import('../../../lib/memoryStructureLock.js');
   if (name === 'revive') await db.node.update({ where: { id: nodeId }, data: { deletedAt: new Date() } });
   const held = latch<{ pid: number; key: number }>(); const release = latch(); const waiter = latch<number>();
   const holder = db.$transaction(async tx => {
-    await lockMemoriesForChannelChange(tx, [memoryId]);
+    await lockMemoryStructures(tx, [memoryId]);
     held.resolve((await tx.$queryRaw<Array<{ pid: number; key: number }>>`SELECT pg_backend_pid() AS pid, hashtext(${'channel-host:' + memoryId}) AS key`)[0]);
     await release.promise;
   }, { timeout: 15000 });
@@ -349,15 +349,15 @@ it.each(['role promotion', 'runnable promotion', 'role clear', 'runnable false',
 
 it('authority prefix completes before the memory handshake, which precedes loc locks', async () => {
   const install = await import('../../../../platform/api/graphql/schema/installMemory.js');
-  const channels = await import('../../../../platform/lib/channels.js');
+  const channels = await import('../../../lib/memoryStructureLock.js');
   const subtree = await import('../../../lib/nodeSubtreeLock.js');
   const authority = install.lockInstallAuthorityFirst;
-  const memories = channels.lockMemoriesForChannelChange;
+  const memories = channels.lockMemoryStructures;
   const loc = subtree.lockLocForWrite;
   const order: string[] = [];
   const spies = [
     vi.spyOn(install, 'lockInstallAuthorityFirst').mockImplementation(async (...args) => { await authority(...args); order.push('authority complete'); }),
-    vi.spyOn(channels, 'lockMemoriesForChannelChange').mockImplementation(async (...args) => { order.push('memory'); return memories(...args); }),
+    vi.spyOn(channels, 'lockMemoryStructures').mockImplementation(async (...args) => { order.push('memory'); return memories(...args); }),
     vi.spyOn(subtree, 'lockLocForWrite').mockImplementation(async (...args) => { order.push('loc'); return loc(...args); }),
   ];
   try {
@@ -369,10 +369,10 @@ it('authority prefix completes before the memory handshake, which precedes loc l
 });
 
 async function assertOperationJoins(operation: (context: Context) => Promise<unknown>, whileWaiting?: (pid: number) => Promise<void>) {
-  const { lockMemoriesForChannelChange } = await import('../../../../platform/lib/channels.js');
+  const { lockMemoryStructures } = await import('../../../lib/memoryStructureLock.js');
   const held = latch<{ pid: number; key: number }>(); const release = latch(); const waiter = latch<number>();
   const holder = db.$transaction(async tx => {
-    await lockMemoriesForChannelChange(tx, [memoryId]);
+    await lockMemoryStructures(tx, [memoryId]);
     held.resolve((await tx.$queryRaw<Array<{ pid: number; key: number }>>`SELECT pg_backend_pid() AS pid, hashtext(${'channel-host:' + memoryId}) AS key`)[0]);
     await release.promise;
   }, { timeout: 15000 });
@@ -445,13 +445,13 @@ it('real PG: GraphQL move joins the source memory before relocating its node', a
 it('signal and inline-edge reasons acquire their complete union before any loc lock', async () => {
   const targetMemory = await destination();
   const target = await db.node.create({ data: { memoryId: targetMemory.id, loc: 'endpoint', name: 'endpoint' } });
-  const channels = await import('../../../../platform/lib/channels.js');
+  const channels = await import('../../../lib/memoryStructureLock.js');
   const subtree = await import('../../../lib/nodeSubtreeLock.js');
-  const acquire = channels.lockMemoriesForChannelChange;
+  const acquire = channels.lockMemoryStructures;
   const lockLoc = subtree.lockLocForWrite;
   const events: Array<string[] | 'loc'> = [];
   const spies = [
-    vi.spyOn(channels, 'lockMemoriesForChannelChange').mockImplementation(async (tx, ids) => { events.push([...ids]); return acquire(tx, ids); }),
+    vi.spyOn(channels, 'lockMemoryStructures').mockImplementation(async (tx, ids) => { events.push([...ids]); return acquire(tx, ids); }),
     vi.spyOn(subtree, 'lockLocForWrite').mockImplementation(async (...args) => { events.push('loc'); return lockLoc(...args); }),
   ];
   try {
@@ -475,10 +475,10 @@ it('a caller-owned transaction refuses an endpoint outside its predeclared set i
 });
 
 it.each(['extract', 'merge'] as const)('%s takes its memory set before the initial stored-signal snapshot, not just the later re-read', async operation => {
-  const channels = await import('../../../../platform/lib/channels.js');
-  const acquire = channels.lockMemoriesForChannelChange;
+  const channels = await import('../../../lib/memoryStructureLock.js');
+  const acquire = channels.lockMemoryStructures;
   const events: string[] = [];
-  const spy = vi.spyOn(channels, 'lockMemoriesForChannelChange').mockImplementation(async (...args) => {
+  const spy = vi.spyOn(channels, 'lockMemoryStructures').mockImplementation(async (...args) => {
     await acquire(...args); events.push('memory acquired');
   });
   const observed = new Proxy(db, { get(target, prop, receiver) {
@@ -524,7 +524,7 @@ it('real PG: MCP move waits on its source memory key before overwriting the dest
 
 it('real PG: Agent snapshot restore waits on its memory key before tombstones or role restoration', async () => {
   const { resolvers } = await import('../../../../../composition/api/graphql/schema/resolvers.js');
-  const { lockMemoriesForChannelChange } = await import('../../../../platform/lib/channels.js');
+  const { lockMemoryStructures } = await import('../../../lib/memoryStructureLock.js');
   const orgId = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId!;
   const agent = await resolvers.Mutation.createAgent({}, { orgId, name: 'restore-s2', visibility: 'PERSONAL' }, ctx());
   memoryId = agent.systemMemoryId!;
@@ -535,7 +535,7 @@ it('real PG: Agent snapshot restore waits on its memory key before tombstones or
   } });
   const held = latch<{ pid: number; key: number }>(); const release = latch();
   const holder = db.$transaction(async tx => {
-    await lockMemoriesForChannelChange(tx, [memoryId]);
+    await lockMemoryStructures(tx, [memoryId]);
     held.resolve((await tx.$queryRaw<Array<{ pid: number; key: number }>>`SELECT pg_backend_pid() AS pid, hashtext(${'channel-host:' + memoryId}) AS key`)[0]);
     await release.promise;
   }, { timeout: 15000 });

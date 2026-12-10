@@ -16,7 +16,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { createDbWorkerAttribution } from '../../../test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
-import { lockMemoriesForChannelChange } from '../../../lib/channels.js';
+import { lockMemoryStructures } from '../../../../core/lib/memoryStructureLock.js';
 import { lockRootSiblings } from '../../../../core/lib/nodeSeq.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -131,7 +131,7 @@ describe('#2805 question doors vs a root create through the root-seq key', () =>
     const endGate = new Promise<void>((r) => { endB = r; });
     // B: an edge-carrying root create's first lock, then K(m).
     const B = outcome(db.$transaction(async (tx) => {
-      await lockMemoriesForChannelChange(tx, [memory.id]);
+      await lockMemoryStructures(tx, [memory.id]);
       bHasChannel();
       await kGate;
       await lockRootSiblings(tx, memory.id);

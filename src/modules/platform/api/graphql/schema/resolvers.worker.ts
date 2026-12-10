@@ -62,8 +62,8 @@ import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNa
 import { nextFreeWorkerSlug } from '../../../lib/workerSlug.js';
 import {
   resolveWorkerRef as resolveWorkerRefId,
-  composeWorkerUrn,
 } from '../../../lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import {
   getMemoryEncryptionInfo,
   decryptNodeFields,

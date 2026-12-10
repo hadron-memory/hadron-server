@@ -58,7 +58,7 @@ import { deriveEdgeLoc, deriveEdgeLocAlternates, compareMigratedSuffix, migrated
  * It is only a lock when `db` is the caller's open transaction client; outside a transaction it ends with the statement.
  *
  * LOCK ORDER (one fixed order across paths; the order among SEVERAL edge rows is each writer's own, which is the case above):
- *   1. the memory channel key (`lockMemoriesForChannelChange`; the seam's callers hold it),
+ *   1. the memory channel key (`lockMemoryStructures`; the seam's callers hold it),
  *   2. the subtree advisory locks (`moveNodeSubtree`: destination ancestors, `lockSourceForMove`),
  *   3. the node rows and the memory fences,
  *   4. the edge row (this lock; `moveNodeSubtree`'s edge pass writes edge rows last, in plan order, after 1-3).

@@ -10,7 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { idleWindowMsFor } from '../../../../platform/lib/sessionActivity.js';
+import { idleWindowMsFor } from '../../../../../shared/lib/sessionIdleWindow.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { ensureChannelWithRoot } from '../../../../platform/lib/channels.js';

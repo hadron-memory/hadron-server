@@ -173,7 +173,7 @@ describe('lock order against moveNodeSubtree (#4718)', () => {
     });
     const user = await db.user.create({ data: { githubId: 471800 + Math.floor(Math.random() * 90000), githubUsername: `m4718-${generateId()}`, roles: ['ADMIN'] } });
     const { moveNodeSubtree } = await import('./nodeSubtreeMove.js');
-    const { lockMemoriesForChannelChange } = await import('../../platform/lib/channels.js');
+    const { lockMemoryStructures } = await import('./memoryStructureLock.js');
     const sourceRow = await db.node.findUniqueOrThrow({ where: { id: f.source.id } });
 
     let moverHoldsNodes!: () => void;
@@ -191,7 +191,7 @@ describe('lock order against moveNodeSubtree (#4718)', () => {
 
     await nodesHeld;
     await db.$transaction(async (tx) => {
-      await lockMemoriesForChannelChange(tx, [f.graph.id]);
+      await lockMemoryStructures(tx, [f.graph.id]);
       const selected = await derivedEdgeLocForUpsert(tx, f.args);
       expect(selected).toBe(MIGRATED);
       await f.upsertAt(tx, selected);
@@ -235,7 +235,7 @@ describe('KNOWN, ACCEPTED: a writer key-sharing two edges against a mover re-key
     });
     const user = await db.user.create({ data: { githubId: 477001 + Math.floor(Math.random() * 9000), githubUsername: `m4718-${generateId()}`, roles: ['ADMIN'] } });
     const { moveNodeSubtree } = await import('./nodeSubtreeMove.js');
-    const { lockMemoriesForChannelChange } = await import('../../platform/lib/channels.js');
+    const { lockMemoryStructures } = await import('./memoryStructureLock.js');
     const source = await db.node.create({ data: { id: generateId(), memoryId: graph.id, loc: 'root', name: 'root' } });
     const t1 = await db.node.create({ data: { id: generateId(), memoryId: graph.id, loc: 'leaf1', name: 'leaf1' } });
     const t2 = await db.node.create({ data: { id: generateId(), memoryId: graph.id, loc: 'leaf2', name: 'leaf2' } });
@@ -260,7 +260,7 @@ describe('KNOWN, ACCEPTED: a writer key-sharing two edges against a mover re-key
     mover.catch(() => undefined);
     await moverHoldsNodes;
     const writer = db.$transaction(async (tx) => {
-      await lockMemoriesForChannelChange(tx, [graph.id]);
+      await lockMemoryStructures(tx, [graph.id]);
       await derivedEdgeLocForUpsert(tx, args(t2)); // the caller's order: E2 first,
       writerFirst();
       // Hold E1 back until the mover is OBSERVED blocked behind THIS writer (a backend in this database whose blocker is

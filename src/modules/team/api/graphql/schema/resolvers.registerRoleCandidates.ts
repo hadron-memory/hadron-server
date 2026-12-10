@@ -10,7 +10,7 @@ import { findEffectiveNodeIdByLoc, findEffectiveNodeIdsByLoc, type InheritedFrom
 import { agentBaseChains } from '../../../../platform/lib/agentBase.js';
 import { registerReadableAgents } from './registerReadableAgents2732.js';
 import { OPEN_SESSION_PLACEMENT_JOIN } from '../../../../platform/lib/sessionPlacement.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 
 export type Candidate = {
   worker: { kind: 'WORKER'; id: string; name: string; urn: string };
