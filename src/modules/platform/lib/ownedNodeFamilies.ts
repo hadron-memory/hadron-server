@@ -12,6 +12,7 @@
  * | `prompt.boot` (`lib/bootPrompt.ts`) | The COMPILED prompt is a node only its owner writes (guard A: only a compile writes one). | No generic write produces, changes or strips one; a clone and a merge leave it out; a bulk replace skips it. |
  * | | A source and a rule store the node type `system` whatever a write supplies. | A write that compares before it writes compares that type. |
  * | | `core`'s internal create writes no node of the family. | It refuses one. |
+ * | | Every node of the family (source, rule or compiled; #2043, cor:dmo:150:08) is read with its variables as written. | A direct read resolves its includes and skips the render over data; the bind fills the variables. |
  * | `question` (`lib/questions/index.ts`) | A question and a question log are kept records. | No generic door deletes, moves or merges one, nor edits or prunes its history; a clone leaves it out; nothing else is placed directly under a log, whose child addresses are its question codes. |
  *
  * **The order is part of the behaviour.** Where a door asks both families at one place (a move, a delete), the
@@ -48,6 +49,7 @@ export const bootPromptNodeFamily: OwnedNodeFamily = {
       throw bootPromptCompiledWriteError('create', 'produces');
     }
   },
+  readsWithVariablesAsWritten: isBootPromptRole,
 };
 
 /** How the question refusal names each operation `core` asks about. The texts are the ones the doors passed before. */

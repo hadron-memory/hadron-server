@@ -13,21 +13,30 @@
  *
  * The other groups pin guards the doors had before the slot and no test failed without (proved by breaking the same
  * line on `main`): the merge of two memories, `core`'s internal create, and the sweep of expired anonymous memories.
+ *
+ * The last group reads a node's content through the real read (`node(ref:)` and the content resolver) and holds that
+ * every role of the boot-prompt family reads with its variables as written, as before the read asked the register
+ * (`bootPromptRead2043.test.ts` holds the legacy role, a dotted role and the compiled prompt; this adds the rest), that
+ * the read does ask it, and that it asks only where it did: after the early returns and never for an `includes` read.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { ApolloServer } from '@apollo/server';
 import { createNode as internalCreateNode } from '../../modules/core/controller/operations/createNode.js';
 import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
 import { coreNeeds } from '../../modules/core/needs.js';
+import { resolveNodeContent } from '../../modules/core/lib/includes/resolveNodeContent.js';
 import { cleanupAnonymousMemories } from '../../modules/core/jobs/cleanupAnonymousMemories.js';
 import {
-  BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_SOURCE_ROLE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite,
+  BOOT_PROMPT_COMPILED_ROLE, BOOT_PROMPT_ROLE, BOOT_PROMPT_RULE_ROLE, BOOT_PROMPT_SOURCE_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE,
+  RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite,
 } from '../../modules/platform/lib/bootPrompt.js';
 import { bootPromptNodeFamily, questionNodeFamily } from '../../modules/platform/lib/ownedNodeFamilies.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 
 let admin: { id: string };
 let writer: { id: string };
@@ -290,5 +299,66 @@ describe('the sweep of expired anonymous memories leaves one that holds a kept r
     expect(await cleanupAnonymousMemories(db)).toBe(1);
     const left = (await db.memory.findMany({ where: { id: { in: [ordinary, withLog, withQuestion] } }, select: { id: true } })).map((m) => m.id);
     expect(left.sort()).toEqual([withLog, withQuestion].sort());
+  });
+});
+
+describe('a direct read serves a boot-prompt node with its variables as written, as before', () => {
+  const server = new ApolloServer<Context>({ typeDefs, resolvers });
+  const TEMPLATE = 'Hi {{greeting}} [{{> inc}}]';
+  let restore: (() => void) | null = null;
+  afterEach(() => { restore?.(); restore = null; });
+
+  const mk = (loc: string, role: string | null, content: string | null = TEMPLATE, nodeType = 'system') =>
+    db.node.create({ data: { id: generateId(), memoryId: memory.id, loc, name: loc, content, role, nodeType, data: { greeting: 'OWN' } } });
+  const read = async (loc: string) => {
+    const res = await server.executeOperation(
+      { query: 'query($ref: ID!) { node(ref: $ref) { content } }', variables: { ref: `hrn:node:${memory.urn}:${loc}` } },
+      { contextValue: as() },
+    );
+    if (res.body.kind !== 'single') throw new Error('unexpected incremental result');
+    return { content: (res.body.singleResult.data as { node: { content: string } } | null)?.node?.content, errors: res.body.singleResult.errors };
+  };
+
+  beforeEach(async () => {
+    await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'inc', name: 'inc', content: 'INCLUDED {{greeting}}' } });
+  });
+
+  it('every role of the family: includes resolve, variables stay as written; a role outside it renders over data', async () => {
+    const family = [BOOT_PROMPT_ROLE, BOOT_PROMPT_SOURCE_ROLE, BOOT_PROMPT_RULE_ROLE, LEGACY_BOOT_PROMPT_RULE_ROLE];
+    for (const [i, role] of family.entries()) await mk(`fam${i}`, role);
+    await withCompileWrite(() => mk('compiled', BOOT_PROMPT_COMPILED_ROLE));
+    for (const loc of [...family.map((_, i) => `fam${i}`), 'compiled']) {
+      expect([loc, (await read(loc)).content]).toEqual([loc, 'Hi {{greeting}} [INCLUDED {{greeting}}]']);
+    }
+    for (const [i, role] of [null, 'prompt.other', 'boot-prompt-rules', 'note'].entries()) {
+      await mk(`other${i}`, role, TEMPLATE, 'info');
+      expect([role, (await read(`other${i}`)).content]).toEqual([role, 'Hi OWN [INCLUDED OWN]']);
+    }
+  });
+
+  it('the read asks the register: a composition with no family renders a boot-prompt node over its data', async () => {
+    await mk('src', BOOT_PROMPT_SOURCE_ROLE);
+    restore = coreNeeds.clearForTests();
+    coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
+    expect((await read('src')).content).toBe('Hi OWN [INCLUDED OWN]');
+  });
+
+  it('with the slot empty a resolved read refuses, and it asks only where it did: not raw, not without a template, not for an `includes` read', async () => {
+    const src = await mk('src', BOOT_PROMPT_SOURCE_ROLE);
+    const plain = await mk('plain', null, 'Hi {{greeting}} [{{> inc}}]', 'info');
+    const noTemplate = await mk('flat', BOOT_PROMPT_SOURCE_ROLE, 'no template here');
+    const empty = await mk('empty', BOOT_PROMPT_SOURCE_ROLE, null);
+    const literal = await mk('literal', null, TEMPLATE, 'record');
+    restore = coreNeeds.clearForTests();
+    await expect(resolveNodeContent(as(), src)).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
+    await expect(resolveNodeContent(as(), plain)).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
+    // The early returns come before the read asks.
+    expect(await resolveNodeContent(as(), src, { raw: true })).toBe(TEMPLATE);
+    expect(await resolveNodeContent(as(), noTemplate)).toBe('no template here');
+    expect(await resolveNodeContent(as(), empty)).toBeNull();
+    expect(await resolveNodeContent(as(), literal)).toBe(TEMPLATE);
+    // An `includes` read is answered before the register is asked, for any node.
+    expect(await resolveNodeContent(as(), src, { mode: 'includes' })).toBe('Hi {{greeting}} [INCLUDED {{greeting}}]');
+    expect(await resolveNodeContent(as(), plain, { mode: 'includes' })).toBe('Hi {{greeting}} [INCLUDED {{greeting}}]');
   });
 });

@@ -1,5 +1,5 @@
 import { memoryAccessFilter, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
-import { isBootPromptRole } from '../../../platform/lib/bootPrompt.js';
+import { isReadWithVariablesAsWritten } from '../ownedNodeFamilies.js';
 import { compileTemplate } from './template.js';
 import { IncludeReadMemo, INCLUDE_LITERAL_NODE_TYPES, spliceIncludes } from './spliceIncludes.js';
 import {
@@ -115,7 +115,9 @@ async function resolveForRead(
   // #2043 (cor:dmo:150:08) — a direct read of a boot-prompt node, source or
   // compiled, shows the platform variables as written: includes resolve, the
   // Mustache render over data is skipped. The bind fills them, never a read.
-  const text = opts.mode === 'includes' || isBootPromptRole(node.role)
+  // `core` asks its register which roles are read so (#6153, a family's
+  // `readsWithVariablesAsWritten`).
+  const text = opts.mode === 'includes' || isReadWithVariablesAsWritten(node.role)
     ? await spliceIncludes(ctx.db, filter, stored, node, options)
     : await compileTemplate(
       stored, (node.data ?? null) as Record<string, unknown> | null, node.memoryId, ctx.db, filter, undefined,

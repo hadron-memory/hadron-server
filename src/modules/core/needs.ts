@@ -44,8 +44,9 @@
  * | {@link OwnerWrittenNodes} | Only the owner's own operation writes such a node. A generic door never produces one, changes one, or turns one into another node; a copy leaves it out. | The compiled boot prompt, written only by a compile. |
  * | {@link KeptRecords} | Such a node is a record that stays where it is, with its history. A generic door never deletes, moves or merges one, nor edits or prunes its history; a copy leaves it out; and the family may reserve the addresses directly under one. | A question and a question log (a log's child addresses are its question codes). |
  *
- * A family may also say how its rows are stored ({@link OwnedNodeFamily.asStored}) and that `core`'s internal create
- * writes none of its nodes ({@link OwnedNodeFamily.refuseInternalCreate}).
+ * A family may also say how its rows are stored ({@link OwnedNodeFamily.asStored}), that `core`'s internal create
+ * writes none of its nodes ({@link OwnedNodeFamily.refuseInternalCreate}), and that a direct read of its nodes resolves
+ * their includes and leaves their variables as written ({@link OwnedNodeFamily.readsWithVariablesAsWritten}).
  *
  * **Why an empty slot refuses.** The reason is the one above: an absent module must not mean an absent check. Every
  * one of these is a refusal a door makes, or a filter that keeps rows out of a copy. A composition that fills
@@ -143,6 +144,13 @@ export interface OwnedNodeFamily {
    * module above. Throws the family's refusal when the node it is asked to write belongs to the family.
    */
   refuseInternalCreate?(node: { role?: string | null; nodeType?: string | null }): void;
+  /**
+   * Whether a node of the family, by its `role`, is read with its includes resolved and its variables left as
+   * written: a direct read of it skips the render over data, as an `includes` read does, because the family's own
+   * operation fills the variables and a read never does. Covers every node of the family, not only those
+   * {@link OwnerWrittenNodes} claims. Answers at once; a read asks it for every node whose text has a template.
+   */
+  readsWithVariablesAsWritten?(role: string | null | undefined): boolean;
 }
 
 export interface CoreNeeds {
