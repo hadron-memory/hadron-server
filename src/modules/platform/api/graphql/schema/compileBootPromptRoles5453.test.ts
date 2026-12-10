@@ -19,6 +19,7 @@ import { inheritable } from '../../../../team/lib/actionRegister/lookup.js';
 import { lintSourceWarnings } from '../../../lib/bootPromptLint.js';
 import { sourceForCompile } from '../../../lib/bootCompile/sourceForCompile.js';
 import { approveNodeInTransaction } from '../../../../core/lib/nodeApproval.js';
+import { nodeApprovalJudges } from '../../../lib/nodeApprovalJudges.js';
 import { compileBootPrompt, type CompileTargetInput } from './compileBootPrompt.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -168,7 +169,7 @@ describe('#5453 Ask 4: a rule is a first-class member of the family', () => {
     // file or an old client may write it after the migration), which is in the family as a rule (#5464 Gustav P2).
     const asWriter = (nodeId: string) => db.$transaction((tx) => approveNodeInTransaction(tx, nodeId, {
       memoryId: f.agentMem.id, approver: { userId: f.writer.id }, key: null,
-      bootPromptGate: { placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' },
+      judges: nodeApprovalJudges({ bootPromptGate: { placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' } }),
     }));
     expect(await codeOf(asWriter(rule.id))).toBe('BOOT_PROMPT_APPROVAL_FORBIDDEN');
     expect(await codeOf(asWriter(legacy.id))).toBe('BOOT_PROMPT_APPROVAL_FORBIDDEN');

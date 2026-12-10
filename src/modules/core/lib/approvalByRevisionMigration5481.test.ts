@@ -16,7 +16,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../auth/test/softPasskey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { computeApprovalHash } from './approvalHash.js';
-import { approveNodeInTransaction, newestApprovedRevisionOf, revisionApprovalOf } from './nodeApproval.js';
+import { approveNodeInTransaction, newestApprovedRevisionOf, revisionApprovalOf, type NodeApprovalJudges } from './nodeApproval.js';
 import { buildNodeRevisionSnapshot, createNodeRevision, revisionStateHashRefreshMarker } from './nodeRevisionSnapshot.js';
 import { BOOT_PROMPT_COMPILED_ROLE, withCompileWrite } from '../../platform/lib/bootPrompt.js';
 import { sha256Hex } from '../../platform/lib/bootCompile/provenance.js';
@@ -137,8 +137,10 @@ async function recompile(nodeId: string, content: string): Promise<number> {
   await compileRow(nodeId, revNo, content);
   return revNo;
 }
+/** #6153: judges that add no rule (the caller's rules are platform's; this pins core's writer alone). */
+const noJudges: NodeApprovalJudges = { beforeReconcile: async () => undefined, onLockedRow: async () => undefined };
 const approve = (nodeId: string) => db.$transaction((tx) => approveNodeInTransaction(tx, nodeId, {
-  memoryId: placed, approver: { userId: approver }, key: null, bootPromptGate: { placed: false },
+  memoryId: placed, approver: { userId: approver }, key: null, judges: noJudges,
 }));
 async function sign(nodeId: string) {
   const key = softPasskey();
