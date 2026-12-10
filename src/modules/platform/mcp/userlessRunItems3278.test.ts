@@ -1,7 +1,8 @@
 /** #3278 / cor:dmo:050:09: an item limits reach; it never grants a userless run access. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import { hadronReadNode, hadronCreateNode } from '../lib/runner/tools/nodeTools.js';

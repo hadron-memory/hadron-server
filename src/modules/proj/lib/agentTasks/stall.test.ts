@@ -26,7 +26,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { evaluateStalls, isSerializationFailure, raiseStallAlarm, stallCandidates, STALL_EVENT_TYPE, STALL_RULES, STALL_WINDOW_DEFAULTS, wakeDueOwners } from './stall.js';
 import { ALARM_EVENT_TYPES } from './events.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { loadAvailableForWork } from './availability.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 

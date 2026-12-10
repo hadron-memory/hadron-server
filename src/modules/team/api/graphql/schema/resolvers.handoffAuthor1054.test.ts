@@ -12,7 +12,7 @@ import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 

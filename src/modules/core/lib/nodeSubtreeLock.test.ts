@@ -35,7 +35,8 @@ function makeTxSpy() {
     return Promise.resolve(1);
   });
   const $queryRaw = vi.fn(async (_strings: TemplateStringsArray, input: string) =>
-    (JSON.parse(input) as Array<{ memoryId: string; loc: string }>).map((k) => ({ h1: hash(k.memoryId), h2: hash(k.loc) })));
+    // The payload is the general lock set's (`shared/lib/lockSet.ts`): the memory id travels as `domain`, the loc as `key`.
+    (JSON.parse(input) as Array<{ domain: string; key: string }>).map((k) => ({ h1: hash(k.domain), h2: hash(k.key) })));
   // Spec 049 S4: every helper consults the protected-loc gate after locking.
   // Its ONE source is the Channel table, so a memory with no Channels is the
   // unprotected world these tests describe.

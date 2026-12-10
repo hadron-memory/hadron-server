@@ -23,7 +23,7 @@ describe('#1642 dual account consent', () => {
 import { beginUserMergeConsent, approveUserMergeConsent } from '../../../lib/userMergeConsent.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import { createHash } from 'node:crypto';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 
 async function fixture() {
   const admin = await db.user.create({ data: { handle: 'admin', roles: ['ADMIN'] } });
@@ -32,7 +32,7 @@ async function fixture() {
   const { proof } = await beginUserMergeConsent(db, source.id, target.id, admin.id, transportRateIdentity({ userId: admin.id }));
   const key = { proofHash: createHash('sha256').update(proof).digest('hex') };
   const c = await db.userMergeConsent.findUniqueOrThrow({ where: key });
-  const context = (userId: string): Context => ({ db, userId, roles: ['READER'], login: { at: c.createdAt.getTime(), method: 'email' } });
+  const context = (userId: string): AuthRequest => ({ db, userId, roles: ['READER'], login: { at: c.createdAt.getTime(), method: 'email' } });
   const execute = () => mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id, actorUserId: admin.id, consentProof: proof });
   return { admin, source, target, proof, key, c, context, execute };
 }
@@ -62,7 +62,7 @@ it('rejects old sessions, outsiders, API keys, Apps and impersonation as approva
     { ...base, appId: 'app' },
     { ...base, sessionId: 'session' },
     { ...base, impersonation: { adminUserId: f.admin.id, reason: 'test' } },
-  ]) await expect(approveUserMergeConsent(ctx as Context, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
+  ]) await expect(approveUserMergeConsent(ctx as AuthRequest, f.proof, f.source.id, f.target.id)).rejects.toMatchObject({ extensions: { code: 'MERGE_CONSENT_REQUIRED' } });
   expect((await db.userMergeConsent.findUniqueOrThrow({ where: f.key })).sourceLoginAt).toBeNull();
 });
 

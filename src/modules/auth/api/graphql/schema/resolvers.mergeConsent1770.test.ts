@@ -8,7 +8,7 @@ import {
   approveUserMergeConsent, beginUserMergeConsent, MERGE_CONSENT_LIVE_CAP, mergeConsentAlreadyApplied, sweepRetiredMergeConsents,
 } from '../../../lib/userMergeConsent.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 
 // #1770, per cor:api:010:02: the live-proof cap, the 30-day retention sweep,
 // the typed concurrent-loser refusal and the executor sessionId pins.
@@ -31,7 +31,7 @@ async function parties(prefix = 'p') {
 async function approvedProof(p: Awaited<ReturnType<typeof parties>>) {
   const { proof } = await beginUserMergeConsent(db, p.source.id, p.target.id, p.admin.id, transportRateIdentity({ userId: p.admin.id }));
   const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(proof) } });
-  const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'], login: { at: c.createdAt.getTime(), method: 'email' } });
+  const ctx = (userId: string): AuthRequest => ({ db, userId, roles: ['READER'], login: { at: c.createdAt.getTime(), method: 'email' } });
   await approveUserMergeConsent(ctx(p.source.id), proof, p.source.id, p.target.id);
   await approveUserMergeConsent(ctx(p.target.id), proof, p.source.id, p.target.id);
   return proof;

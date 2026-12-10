@@ -1,6 +1,6 @@
 /**
  * #2458 / hrn:node:hadronmemory.com:specs:cor:dmo:050:11 — the ONE casting check, shared by `castWorker` (and its
- * preview) and `changeWorkerAgent` so the two gates cannot drift (CLAUDE.md, Authorization invariants).
+ * preview) and `changeWorkerAgent` so the two gates cannot drift (AGENTS.md, Authorization invariants).
  *
  * "The same checks as a cast": the App is installed, the agent is installed in it and not deleted, and the App's
  * holder is licensed for the agent AND for every Agent the boot prompt the worker would be served includes from

@@ -202,10 +202,8 @@ describe('#1232 — the real typeDefs.ts', () => {
     // The gate itself, run in-process, so a PR that reintroduces one fails in
     // the suite and not only in CI.
     const { readFileSync } = await import('node:fs');
-    const source = readFileSync(
-      new URL('../src/composition/api/graphql/schema/typeDefs.ts', import.meta.url),
-      'utf8',
-    );
+    // #6153: every part of the schema text, not composition's alone.
+    const { SDL_PART_FILES } = await import('./sdl-part-files.mjs');
     const allowed = new Set(
       readFileSync(new URL('./sdl-hash-descriptions-allowed.txt', import.meta.url), 'utf8')
         .split('\n')
@@ -213,9 +211,10 @@ describe('#1232 — the real typeDefs.ts', () => {
         .filter((l) => l && !l.startsWith('#'))
         .map((l) => l.split(/\s+—\s+/)[0].trim()),
     );
-    const offenders = findHashBlocks(source)
+    expect(SDL_PART_FILES.length).toBeGreaterThan(1);
+    const offenders = SDL_PART_FILES.flatMap((file: string) => findHashBlocks(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))
       .filter((b) => !b.documented && b.symbol && !allowed.has(b.symbol))
-      .map((b) => `${b.symbol} (typeDefs.ts:${b.line})`);
+      .map((b) => `${b.symbol} (${file}:${b.line})`));
     expect(offenders).toEqual([]);
   });
 });

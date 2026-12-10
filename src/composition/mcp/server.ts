@@ -309,10 +309,10 @@ import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef
 import {
   AgentNotFoundError,
   AppNotFoundError,
-  MemoryNotFoundError,
   OrganizationNotFoundError,
   WorkerNotFoundError,
 } from '../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import {
   renderWorkerContinuity,
   type RenderableContinuity,
@@ -1310,7 +1310,7 @@ export function createMcpServerInstance(
    * allMemories / parentRel) is a per-call choice and outranks the AMBIENT
    * rungs — a caller who named a memory must not have an ambient default
    * silently shrink it to nothing (`cor:acl:020:03` rule 5's surprise, and the
-   * `hadron_find_nodes(memoryUrn: …)` call every project's CLAUDE.md makes) —
+   * `hadron_find_nodes(memoryUrn: …)` call every project's AGENTS.md makes) —
    * but a scope NAMED in the same call still applies and intersects.
    */
   const mcpSearchScope = async (

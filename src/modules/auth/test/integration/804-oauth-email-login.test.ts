@@ -35,7 +35,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { signJwt } from '../../auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 // Mock ONLY sendMagicLink (it calls Resend). verifyMagicLink and the
 // rest of the module stay real — the verify tests below exercise the

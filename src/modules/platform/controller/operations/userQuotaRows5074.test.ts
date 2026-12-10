@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { approvedMergeProof } from '../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../../auth/test/mergeConsent.js';
 import { setQuotaLimit } from '../../jobs/appRuns.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
 import { mergeUsers } from '../../../auth/controller/operations/mergeUsers.js';

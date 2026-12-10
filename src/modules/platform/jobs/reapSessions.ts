@@ -45,13 +45,13 @@
  * `endSession` is untouched.
  *
  * Run one sweep by hand:
- *   tsx src/jobs/reapSessions.ts
+ *   tsx scripts/jobs/reapSessions.ts
  */
 
 import type { PrismaClient, SessionType } from '../../../generated/prisma/index.js';
 import { db as defaultDb } from '../../../shared/integrations/db/client.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 /** Per-sweep cap. The next sweep continues where this one left off (oldest
  * first), so a first run against a long backlog drains over several sweeps
@@ -237,17 +237,4 @@ export function startSessionReaperLoop(
   };
 }
 
-// Allow `tsx src/jobs/reapSessions.ts` to run one sweep directly.
-if (isProcessEntry(import.meta.url)) {
-  runSessionReaper()
-    .then((o) => {
-      // eslint-disable-next-line no-console
-      console.log(JSON.stringify({ ...o, ranAt: new Date().toISOString() }));
-      process.exit(0);
-    })
-    .catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error(err);
-      process.exit(1);
-    });
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/reapSessions.ts');

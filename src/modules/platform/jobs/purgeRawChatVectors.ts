@@ -2,8 +2,8 @@
  * #5643 (S1 of #2344) — the OPERATOR tool that counts and removes vectors stored for raw chat turns before the #1282 guard landed
  * (D-2026-08-07-006: raw chat is not vector-indexed). Plan: hrn:node:hadronmemory.com:hadron-dev-team-shared:plans:server-2344-raw-chat-vector-cleanup.
  *
- *   pnpm tsx src/jobs/purgeRawChatVectors.ts census [--timeout-ms N]
- *   pnpm tsx src/jobs/purgeRawChatVectors.ts purge [--apply] [--batch N] [--limit N] [--after <node id>] [--timeout-ms N]
+ *   pnpm tsx scripts/jobs/purgeRawChatVectors.ts census [--timeout-ms N]
+ *   pnpm tsx scripts/jobs/purgeRawChatVectors.ts purge [--apply] [--batch N] [--limit N] [--after <node id>] [--timeout-ms N]
  *
  * Hand-run: never scheduled, never part of a migration, no GraphQL / MCP / CLI / portal surface. Running it against production
  * needs its own recorded grant per run (S2 the measure, S3 the cleanup); this file's merge permits neither.
@@ -26,7 +26,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 import { withSweepLock } from '../../../shared/lib/sweepLock.js';
 import { NODE_TYPES } from '../../core/lib/nodeTypes.js';
 import { embeddingEligibleSql, RAW_CHAT_TURN_LOC_PATTERN } from '../../core/services/embedding/rawChat.js';
@@ -318,39 +318,4 @@ export async function purgeRawChatVectors(db: PrismaClient, opts: PurgeOptions =
   return result.value;
 }
 
-// Hand-run entry point (run through tsx; `isProcessEntry` is the shared guard the sibling jobs use, #4348).
-if (isProcessEntry(import.meta.url)) {
-  const { db: prisma } = await import('../../../shared/integrations/db/client.js');
-  const shutdown = async (code: number): Promise<never> => {
-    await prisma.$disconnect();
-    process.exit(code);
-  };
-  let args: PurgeArgs;
-  try {
-    args = parsePurgeArgs(process.argv.slice(2));
-  } catch (e) {
-    console.error(`${(e as Error).message}\nusage: purgeRawChatVectors.ts census [--timeout-ms N]\n       purgeRawChatVectors.ts purge [--apply] [--batch N] [--limit N] [--after <node id>] [--timeout-ms N]\n--limit counts nodes LISTED as candidates per run, not nodes purged.`);
-    await shutdown(exitCodeFor(e));
-  }
-  try {
-    if (args!.command === 'census') {
-      console.log(JSON.stringify(await censusRawChatVectors(prisma, { timeoutMs: args!.timeoutMs }), null, 2));
-    } else {
-      const report = await purgeRawChatVectors(prisma, {
-        ...args!,
-        onBatch: (cursor, locked, rows, n) => {
-          console.log(`batch ${n}: locked ${locked}, vectorRows ${args!.apply ? 'deleted' : 'to delete'} ${rows}`);
-          console.error(resumeNotice(args!.apply === true, cursor));
-        },
-      });
-      const { cursor, ...totals } = report; // the cursor is a node id: terminal only, never in the printed totals
-      console.log(JSON.stringify(totals, null, 2));
-      if (args!.apply !== true) console.error('Dry run, nothing written. Re-run with --apply (production needs the recorded grant).');
-      if (!report.complete) console.error(`Partial: continue with --after ${cursor}`);
-    }
-  } catch (e) {
-    console.error(e instanceof PurgeLockHeldError || e instanceof PurgeUsageError ? e.message : e);
-    await shutdown(exitCodeFor(e));
-  }
-  await shutdown(0);
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/purgeRawChatVectors.ts');

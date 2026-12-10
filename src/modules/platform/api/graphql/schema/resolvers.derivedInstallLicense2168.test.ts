@@ -2,7 +2,8 @@
  * review reproduction; committed assertions and controls are the author's. */
 import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAgentOrgGrant, createDbAgentSubscription, createDbAgentImport } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAgentOrgGrant, createDbAgentSubscription, createDbAgentImport } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';

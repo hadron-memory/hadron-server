@@ -1,7 +1,8 @@
 /** #3354: credentialOnly override contract, authority-vs-candidate fence, userless startChat query skip. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';

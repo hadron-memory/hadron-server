@@ -9,7 +9,7 @@ import * as nodeMutations from '../../../controller/operations/createNode.js';
 // display name (createMemory, createAppMemory, createMemoryInApp) no longer do; the memory row, a group's
 // owner row and a knowledge memory's agent grant are still written in the same transaction. A memory that
 // already has a root keeps it (no migration, no data change).
-// Isolation: every vitest worker runs against its own database clone (CLAUDE.md, "Common commands"), so a trigger
+// Isolation: every vitest worker runs against its own database clone (AGENTS.md, "Common commands"), so a trigger
 // here cannot fail another file's inserts. A run that died between CREATE and DROP leaves the trigger in that clone
 // only, and the clones are dropped at teardown; beforeAll still drops any leftover so a rerun starts clean.
 let failingTable: string | null = null;

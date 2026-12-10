@@ -17,7 +17,8 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { chatLocFilter, pickChatNode } from './chatLoc.js';
 import { TEAM_CHAT_LOC, TEAM_CHAT_MESSAGES_LOC, isTeamChatLoc } from './teamChatLoc.js';

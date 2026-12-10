@@ -38,9 +38,9 @@ import { renameOwnerNamespacedUrns } from '../../platform/lib/ownerUrnRename.js'
 import {
   AmbiguousLegacyUrnError,
   AppNotFoundError,
-  MemoryNotFoundError,
   OrganizationNotFoundError,
 } from '../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from './asset/gate.js';
 
 let org: { id: string; urn: string };
 let user: { id: string };

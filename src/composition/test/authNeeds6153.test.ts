@@ -52,17 +52,19 @@ describe('who fills what `auth` asks', () => {
   // file would fail to load. What the test setup alone provides is pinned where no composition is loaded
   // (`auth/lib/userHandle.test.ts`, `auth/lib/entityRef/orgRef.test.ts`).
   it('the composition names one module for each slot, and fills them again after they were emptied', () => {
+    // The slots for deleting an owner are pinned in `ownerDeletionNeeds6153.test.ts`.
     const filled = { refuseReservedHandle: ['platform'], organizationsOnceNamed: ['core'] };
-    expect(authNeeds.providers()).toEqual(filled);
+    expect(authNeeds.providers()).toMatchObject(filled);
     restore = authNeeds.clearForTests();
-    expect(authNeeds.providers()).toEqual({ refuseReservedHandle: [], organizationsOnceNamed: [] });
+    expect(authNeeds.providers()).toMatchObject({ refuseReservedHandle: [], organizationsOnceNamed: [] });
     provideAuthNeeds();
-    expect(authNeeds.providers()).toEqual(filled);
+    expect(authNeeds.providers()).toMatchObject(filled);
   });
 
-  it('declares no required slot: a server without those modules starts', () => {
+  it('these two slots are optional: neither is among the slots a server cannot start without', () => {
     restore = authNeeds.clearForTests();
-    expect(authNeeds.unfilled()).toEqual([]);
+    expect(authNeeds.unfilled()).not.toContain('refuseReservedHandle');
+    expect(authNeeds.unfilled()).not.toContain('organizationsOnceNamed');
   });
 
   it('refuses a second module for a slot that has one', () => {
@@ -160,9 +162,15 @@ describe('a process that did not load the composition', () => {
     try { handles.normalizeHandle('fine'); } catch (e) { refusal = e; }
     expect(refusal).toBeInstanceOf(fresh.NeedsNotComposedError);
     expect((refusal as { slot: string }).slot).toBe('auth.refuseReservedHandle');
-    // An old name is asked for only after the live name missed, so that is the lookup that is refused.
+    // The lookup of an old name is `auth`'s own slot, refused under its own name.
+    const freshAuth = (await import('../../modules/auth/needs.js')).authNeeds;
+    refusal = undefined;
+    try { freshAuth.use('organizationsOnceNamed'); } catch (e) { refusal = e; }
+    expect(refusal).toMatchObject({ name: 'NeedsNotComposedError', slot: 'auth.organizationsOnceNamed' });
+    // A door that reaches the database is refused sooner, at its first statement: the client reads its own slots
+    // before it runs one (`shared/integrations/db/needs.ts`), so the live lookup never runs here.
     await expect(orgs.resolveOrgRef(freshDb, `hrn:org:${tag}-nobody.example`)).rejects.toMatchObject({
-      name: 'NeedsNotComposedError', slot: 'auth.organizationsOnceNamed',
+      name: 'NeedsNotComposedError', slot: 'shared/db.authoredNodeFields',
     });
 
     // The handle helpers that answer "no legal handle" for a refused candidate do not take this refusal for one:

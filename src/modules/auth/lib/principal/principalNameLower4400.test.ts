@@ -44,7 +44,7 @@ describe('#4400 principals.name is lower case in the database', () => {
 
   it('refuses a name with an upper-case letter outside ASCII, where the database folds it', async () => {
     // lower() folds beyond ASCII only under a locale that knows Unicode case (libc UTF-8, ICU, builtin C.UTF-8;
-    // not libc C/POSIX or builtin C). The test database is en_US.UTF-8 (the collation prerequisite in CLAUDE.md);
+    // not libc C/POSIX or builtin C). The test database is en_US.UTF-8 (the collation prerequisite in AGENTS.md);
     // production's is read by the #4400 preflight. #4411: judge the folding itself, not `datctype` alone, which is
     // not the governing setting under the ICU or builtin provider; the provider and its locale name the cause.
     // The provider and locale are read through to_jsonb so the query runs on every supported version: the
@@ -57,7 +57,7 @@ describe('#4400 principals.name is lower case in the database', () => {
       FROM (SELECT to_jsonb(d) AS j FROM pg_database d WHERE d.datname = current_database()) s`;
     expect(
       folds,
-      `lower() does not fold non-ASCII under provider ${provider}, locale ${locale}: the test database needs a UTF-8 locale (collation prerequisite, CLAUDE.md, #3872)`,
+      `lower() does not fold non-ASCII under provider ${provider}, locale ${locale}: the test database needs a UTF-8 locale (collation prerequisite, AGENTS.md, #3872)`,
     ).toBe(true);
     expect(await refusal(rawInsert('École.example'))).toContain('chk_principals_name_lower');
   });

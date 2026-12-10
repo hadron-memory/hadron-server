@@ -15,9 +15,14 @@ function edgeModelComment(): string {
 }
 
 function userUrnDescription(): string {
-  const def = parse(typeDefs).definitions.find(n => 'name' in n && n.name?.value === 'User');
-  if (!def || !('fields' in def)) throw new Error('Missing User');
-  return def.fields!.find(f => f.name.value === 'urn')?.description?.value ?? '';
+  // Every block of the type: its fields are spread over `type User` (auth's part of the schema text) and
+  // `extend type User` (the fields that point to a module above auth), in no promised order (#6153).
+  const fields = parse(typeDefs).definitions.flatMap(n =>
+    'name' in n && n.name?.value === 'User' && 'fields' in n ? [...(n.fields ?? [])] : []);
+  if (fields.length === 0) throw new Error('Missing User');
+  const urn = fields.filter(f => f.name.value === 'urn');
+  if (urn.length !== 1) throw new Error(`User.urn is declared ${urn.length} times`);
+  return urn[0].description?.value ?? '';
 }
 
 describe('#389 residual doc comments', () => {

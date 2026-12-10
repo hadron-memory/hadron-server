@@ -7,7 +7,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { __matcherTesting, matchQueuedTasks, matchTaskNow } from './matcher.js';
 import { lockWorkersForAssignment } from '../../../platform/lib/agentTasks/workerLock.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../../team/test/stopLanes.js';
 import { combinationsOf, decisionClock, latestMatchOutcomes, purgeMatchOutcomes, recordMatchOutcome } from './matchOutcomes.js';
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;

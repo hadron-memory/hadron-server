@@ -15,7 +15,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import { declareAllStopLanes } from '../../../../shared/test/stopLanes.js';
+import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { pendingStopNotices } from './delivery.js';
 import { appendStopNotice, appendStopNoticeWithdrawn } from './notices.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';

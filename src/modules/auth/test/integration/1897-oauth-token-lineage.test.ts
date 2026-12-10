@@ -13,7 +13,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { createSignIn, endSignInsCompletedBy } from '../../auth/signIn.js';
 import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;

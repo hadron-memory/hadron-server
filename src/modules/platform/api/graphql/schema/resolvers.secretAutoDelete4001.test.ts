@@ -8,7 +8,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { createPendingGrant } from '../../../lib/grants/create.js';
 import { endHeldGrants } from '../../../lib/grants/departure.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { insertSoftPasskey, softPasskey } from '../../../../auth/test/softPasskey.js';

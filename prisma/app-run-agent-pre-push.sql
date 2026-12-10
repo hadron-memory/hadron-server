@@ -9,7 +9,7 @@
 -- The DO block below is DUPLICATED VERBATIM in prisma/migrations/20261117500000_app_run_agent_required/migration.sql
 -- (pinned by src/test/integration/3689-apprun-agent-required.test.ts). Change one, change the other. It guards on the
 -- column still being nullable, so it is a no-op on a fresh database, on a migrated one, and on a second run. A child
--- table that refuses the delete stops the transition with SQLSTATE HDPRF (CLAUDE.md, #3770) instead of guessing.
+-- table that refuses the delete stops the transition with SQLSTATE HDPRF (AGENTS.md, #3770) instead of guessing.
 DO $$
 DECLARE
   filled  INTEGER := 0;

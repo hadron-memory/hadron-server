@@ -49,7 +49,7 @@ export function judgeCollation(observed: ObservedCollation | null): CollationVer
 /** The setup remedy, shared by every refusal. */
 const REMEDY =
   `Run the tests against a private PostgreSQL cluster initialised with \`initdb -E UTF8 --locale=${REQUIRED_GOLDEN_COLLATION}\` ` +
-  '(never change the locale of a shared or canonical database); see "Local Postgres setup" in CLAUDE.md.';
+  '(never change the locale of a shared or canonical database); see "Local Postgres setup" in AGENTS.md.';
 
 /** Human text for a non-match verdict (a match has none). */
 export function collationDiagnostic(verdict: CollationVerdict): string {

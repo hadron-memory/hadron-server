@@ -6,7 +6,7 @@
 #     to touch `hadron` / `hadron_test`
 #   • --no-owner --no-privileges  → restores as the local `holger` role
 #   • excludes `_prisma_migrations` → keeps prod's migration ledger out of the
-#     local DB (local dev is `db push`-managed — see CLAUDE.md "Local Postgres
+#     local DB (local dev is `db push`-managed — see AGENTS.md "Local Postgres
 #     setup")
 #   • excludes `secret_app_keys` (#3996, R18) → the wrapped per-App data keys never
 #     reach a developer machine; the table comes back empty from the schema sync.

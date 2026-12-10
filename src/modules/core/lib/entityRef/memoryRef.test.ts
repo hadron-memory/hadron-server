@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { resolveMemoryRef } from './memoryRef.js';
-import { MemoryNotFoundError, UrnNotQualifiedError } from '../../../../shared/lib/entityRef/errors.js';
+import { UrnNotQualifiedError } from '../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../asset/gate.js';
 
 const db = new PrismaClient();
 

@@ -9,10 +9,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import {
   cleanDb,
-  createDbAppWithKey,
   createDbAppAgent,
   createDbAppMember,
 } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { getOrgReadableMemoryIds } from '../../../../core/lib/auth/orgReadableMemory.js';

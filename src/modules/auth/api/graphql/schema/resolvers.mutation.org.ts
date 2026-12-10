@@ -21,7 +21,6 @@ import {
 } from '../../../controller/operations/deleteUser.js';
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
-import { dispatchChatToolTeardown } from '../../../../platform/lib/chatToolTeardown.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import {
@@ -39,7 +38,7 @@ import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
-import { ORG_INCLUDE } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { isUniqueViolationOn, HANDLE_TARGETS } from '../../../auth/userProvision.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { AuthoritySnapshotStale } from '../../../lib/auth/authorityAnchors.js';
@@ -49,7 +48,7 @@ import { logUserRolesChanged } from '../../../lib/auth/userRolesChanged.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
-import { endHeldGrants } from '../../../../platform/lib/grants/departure.js';
+import { authNeeds } from '../../../needs.js';
 
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
@@ -338,7 +337,7 @@ export const orgMutations = {
           return created;
         })
         .catch(rethrowRootNameErrors);
-      return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_INCLUDE });
+      return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_OWN_INCLUDE });
     },
 
     updateOrganization: async (
@@ -391,7 +390,7 @@ export const orgMutations = {
           .update({
             where: { id: resolvedId },
             data,
-            include: ORG_INCLUDE,
+            include: ORG_OWN_INCLUDE,
           });
       }
 
@@ -421,7 +420,7 @@ export const orgMutations = {
           const updated = await tx.organization.update({
             where: { id: resolvedId },
             data: updateData,
-            include: ORG_INCLUDE,
+            include: ORG_OWN_INCLUDE,
           });
           if (renaming) {
             // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
@@ -446,19 +445,19 @@ export const orgMutations = {
       // (#677) — the ONE org soft-delete cascade, shared with deleteUser's
       // sole-member-org branch (see softDeleteOrganizationCore for the
       // idempotency + secret-sweep rationale).
-      const { teardowns, limitChanges } = await withAuthorizedTx(
+      const { afterCommit, limitChanges } = await withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedId }],
         async (txCtx) => { requireRole(txCtx, 'ADMIN'); },
         async (tx) => {
           const limitChanges: OwnerLimitChange[] = [];
-          const teardowns = await softDeleteOrganizationCore(tx, resolvedId, undefined, ctx.userId ?? ctx.clientId ?? null, limitChanges);
-          return { teardowns, limitChanges };
+          const afterCommit = await softDeleteOrganizationCore(tx, resolvedId, undefined, ctx.userId ?? ctx.clientId ?? null, limitChanges);
+          return { afterCommit, limitChanges };
         },
         { lockMode: 'exclusive', allowDeletedOrg: true },
       );
       // #4828: after the commit, once authorization has been judged, ask the Telegram and Slack tools to drop their side.
-      dispatchChatToolTeardown(teardowns);
+      afterCommit();
       logOwnerLimitChanges(ctx.userId ?? ctx.clientId ?? null, limitChanges);
       return true;
     },
@@ -474,7 +473,7 @@ export const orgMutations = {
       return ctx.db.organization.update({
         where: { id: resolvedOrgId },
         data: { githubInstallationId: installationId },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
@@ -490,7 +489,7 @@ export const orgMutations = {
       return ctx.db.organization.update({
         where: { id: resolvedOrgId },
         data: { githubAppId: appId, githubAppPrivateKeyEncrypted: encrypted },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
@@ -509,7 +508,7 @@ export const orgMutations = {
           githubAppId: null,
           githubAppPrivateKeyEncrypted: null,
         },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
@@ -910,10 +909,11 @@ export const orgMutations = {
         // this transaction, AFTER the membership soft delete (the SQL guard admits the stamp only on proof the person is no longer
         // a live member). Not in the already-removed early return above; a rejoin revives nothing.
         // #4180: the cause tells leaving (the person removed themselves) from being removed by an administrator. This door is
-        // ADMIN-gated, so ORG_LEFT here means an administrator removing their own membership (a non-admin has no leave door
-        // yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a holder removing
-        // themselves through their worker is ORG_LEFT; an App-key caller has no userId and is always ORG_REMOVED.
-        await endHeldGrants(tx, 'user', resolvedUserId, ctx.userId === resolvedUserId ? 'ORG_LEFT' : 'ORG_REMOVED', { organizationId: resolvedOrgId });
+        // ADMIN-gated, so `left` (recorded ORG_LEFT) here means an administrator removing their own membership (a non-admin has
+        // no leave door yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a
+        // holder removing themselves through their worker is `left`; an App-key caller has no userId and is always `removed`
+        // (recorded ORG_REMOVED). #6153: the grants are `platform`'s, so the door asks through `auth`'s register (`needs.ts`).
+        await authNeeds.use('endDepartedMemberGrants')(tx, resolvedOrgId, resolvedUserId, ctx.userId === resolvedUserId ? 'left' : 'removed');
         },
         {
           lockMode: 'exclusive',

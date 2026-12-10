@@ -156,7 +156,7 @@ describe('#4335 prisma/partial-index-invariants.sql', () => {
   }, 60_000);
 
   // Needs a superuser: it writes pg_index directly (a failed concurrent build cannot be forced on a plain btree over text).
-  // Skipped with that reason for a role that cannot (#4714 F11); the test databases run as one (CLAUDE.md, Local Postgres).
+  // Skipped with that reason for a role that cannot (#4714 F11); the test databases run as one (AGENTS.md, Local Postgres).
   it('repairs an unusable memories index that has the migration definition (#4672 QA delta F1)', async (ctx) => {
     await withLegacyFullIndexes(async (pg) => {
       const { rolsuper } = (await pg.query('SELECT rolsuper FROM pg_roles WHERE rolname = current_user')).rows[0];

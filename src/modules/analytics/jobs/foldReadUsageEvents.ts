@@ -28,11 +28,11 @@
  * a register grant for the first apply and a dump taken before it.
  *
  * Hand-run (dry run unless --apply):
- *   pnpm tsx src/jobs/foldReadUsageEvents.ts [--apply]
+ *   pnpm tsx scripts/jobs/foldReadUsageEvents.ts [--apply]
  */
 import { Prisma } from '../../../generated/prisma/index.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 import { ROLLUP_MIN_MS } from '../lib/usageActivity.js';
 
 /** Reads older than this many days are folded (the ruling's number). */
@@ -158,7 +158,7 @@ export async function foldReadUsageEvents(
 }
 
 /** The class name only: a database error's message can carry connection or query text. */
-const errorClass = (err: unknown): string => (err instanceof Error ? err.constructor.name : typeof err);
+export const errorClass = (err: unknown): string => (err instanceof Error ? err.constructor.name : typeof err);
 
 /**
  * Start the daily fold (first run after 10 minutes). Returns the initial timer, or null when it does not start
@@ -190,24 +190,4 @@ export function startUsageReadFoldLoop(
   }, options.initialDelayMs ?? 10 * 60 * 1000).unref();
 }
 
-if (isProcessEntry(import.meta.url)) {
-  // The loop's policy for a hand run too: the class only, never a message that can carry connection or query text.
-  // Loading the client, the fold and the disconnect all sit under it, so no failure reaches Node's default output.
-  const fail = (err: unknown) => {
-    console.error(`usage_read_fold.failed error=${errorClass(err)}`);
-    process.exitCode = 1;
-  };
-  let client: { $disconnect(): Promise<void> } | null = null;
-  try {
-    const { db } = await import('../../../shared/integrations/db/client.js');
-    client = db;
-    console.log(JSON.stringify(await foldReadUsageEvents(db, { apply: process.argv.includes('--apply') })));
-  } catch (err) {
-    fail(err);
-  }
-  try {
-    await client?.$disconnect();
-  } catch (err) {
-    fail(err);
-  }
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/foldReadUsageEvents.ts');

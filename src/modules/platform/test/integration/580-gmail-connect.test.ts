@@ -23,7 +23,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
 import { issueExchangeStartNonce } from '../../../auth/auth/authHandoff.js';
 import { signJwt } from '../../../auth/auth/index.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;

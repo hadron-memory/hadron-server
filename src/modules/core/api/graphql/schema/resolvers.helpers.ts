@@ -1,3 +1,4 @@
+import { ORG_OWN_INCLUDE } from '../../../../auth/api/graphql/schema/orgInclude.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
 import { personalAppKeyReadIds } from '../../../../platform/lib/auth/personalAppKeyRead.js';
@@ -16,7 +17,7 @@ import { lockAppInstallation } from '../../../../platform/lib/appInstallations.j
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
 import { isAppTenantRow } from '../../../../platform/lib/auth/teamSpace.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
-import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageTake } from '../../../../../shared/api/graphql/pageBounds.js';
+import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { LINK_CAP_MEMORY_SELECT, linkWriteTargetAdmits } from '../../../../platform/lib/auth/agentMemoryLinkCap.js';
 import { createSystemMemoryGrantBatch, systemMemoryReadGrants, type SystemMemoryGrantBatch } from '../../../../platform/lib/auth/systemMemoryRead.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -1875,64 +1876,12 @@ export function nonNegativeTake(limit?: number | null): number {
  * real total); a negative limit is 0; a limit over 200 is served as 200, never a
  * refusal. A negative or omitted offset is 0. Same default as `clampListTake` since #2211.
  */
-export { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX };
+// #6153: pageArgs and pageEnvelope live in shared (auth's own type resolvers page with them); re-exported here so
+// their callers keep this import path.
+export { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope };
 
-export function pageArgs(args: { limit?: number | null; offset?: number | null }): { take: number; skip: number } {
-  return { take: pageTake(args.limit), skip: Math.max(0, args.offset ?? 0) };
-}
-
-/** `{ items, total, hasMore }`: hasMore is whether rows remain past this page. */
-export function pageEnvelope<T>(items: T[], total: number, skip: number) {
-  return { items, total, hasMore: skip + items.length < total };
-}
-
-/**
- * cor:api:100:01 — resolve the caller's organization scope for a uniform
- * find-many query.
- *
- * Returns `{ memberOrgIds, scopedOrgId }` where `memberOrgIds` is the org set
- * the query should range over (the caller's memberships, or `[orgId]` when a
- * valid scope was requested), or `null` when the `orgId` gate fails —
- * unresolvable ref OR non-member — in which case the caller must return an
- * EMPTY page (no org-existence disclosure, no platform-admin bypass).
- *
- * App-key callers' "member org" is their own App's org (their access is
- * already confined to it).
- */
-export async function resolveOrgScope(
-  ctx: Context,
-  orgId?: string | null,
-): Promise<{ memberOrgIds: string[]; scopedOrgId: string | null } | null> {
-  let memberOrgIds: string[] = [];
-  if (ctx.userId) {
-    const memberships = await ctx.db.orgMember.findMany({
-      where: {
-        userId: ctx.userId,
-        ...LIVE_ORG_MEMBERSHIP,
-        // Impersonation: only the session's shared org counts as "member".
-        ...(ctx.impersonation ? { organizationId: ctx.impersonation.orgId } : {}),
-      },
-      select: { organizationId: true },
-    });
-    memberOrgIds = memberships.map((m) => m.organizationId);
-  } else if (ctx.appId) {
-    const app = await ctx.db.app.findUnique({
-      where: { id: ctx.appId },
-      select: { organizationId: true },
-    });
-    // spec 047: a user-owned App has no org → contributes no org membership.
-    memberOrgIds = app?.organizationId ? [app.organizationId] : [];
-  }
-  if (orgId == null) return { memberOrgIds, scopedOrgId: null };
-  let resolvedOrgId: string;
-  try {
-    ({ id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgId));
-  } catch {
-    return null;
-  }
-  if (!memberOrgIds.includes(resolvedOrgId)) return null;
-  return { memberOrgIds: [resolvedOrgId], scopedOrgId: resolvedOrgId };
-}
+// `resolveOrgScope` is `auth`'s (`auth/lib/auth/orgScope.ts`, #6153); exported from here for the callers above `auth`.
+export { resolveOrgScope } from '../../../../auth/lib/auth/orgScope.js';
 
 // ── Memory access control ──────────────────────────────────────────────
 
@@ -2640,7 +2589,8 @@ export const AGENT_INCLUDE = {
 };
 
 export const ORG_INCLUDE = {
-  members: { where: { deletedAt: null }, include: { user: true }, orderBy: { createdAt: 'asc' as const } },
+  // `auth`'s own part: what its doors preload with an organization (#6153, `auth/api/graphql/schema/orgInclude.ts`).
+  ...ORG_OWN_INCLUDE,
   // User memories (per-user, per-agent) and agent system memories are
   // excluded from the org memories listing. User memories live in a
   // separate "Users" view; system memories are surfaced through the
@@ -2988,7 +2938,7 @@ export async function requireEmailConnection(
   // revoked-membership pattern (PR #475). The `select` is load-bearing: it
   // keeps the legacy encrypted-token column out of the returned object, so
   // the declared type IS the runtime shape and no caller can accidentally
-  // serialize a secret (CLAUDE.md authorization invariants: sanitized
+  // serialize a secret (AGENTS.md authorization invariants: sanitized
   // projection, never the raw row).
   const connection = await ctx.db.exchangeConnection.findFirst({
     where: { id: connectionRef, deletedAt: null },

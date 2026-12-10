@@ -5,7 +5,8 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { impersonationReadOnlyPlugin } from '../../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph, createDbNode, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbOrgAndGraph, createDbNode, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;

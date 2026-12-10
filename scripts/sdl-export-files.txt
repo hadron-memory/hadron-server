@@ -4,4 +4,6 @@
 # One repo-relative path per line, sorted; a line starting with # is a comment.
 scripts/export-graphql-sdl.mjs
 src/composition/api/graphql/schema/typeDefs.ts
+src/modules/auth/api/graphql/schema/typeDefs.ts
 src/modules/team/lib/agentTasks/teamMetricsCaps.ts
+src/shared/api/graphql/schema/typeDefs.ts

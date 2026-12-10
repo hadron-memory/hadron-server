@@ -2,7 +2,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { seedRootNode, cleanDb, createDbWorkerAttribution } from '../../../../../shared/test/helpers.js';
+import { seedRootNode, cleanDb } from '../../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../../platform/test/workerAttribution.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { computeApprovalHash } from '../../../lib/approvalHash.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';

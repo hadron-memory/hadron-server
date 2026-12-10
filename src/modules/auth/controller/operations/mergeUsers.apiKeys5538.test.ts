@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Request } from 'express';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { approvedMergeProof, mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof, mergeUsers } from '../../test/mergeConsent.js';
 import { mintUserApiKey, mintUserApiKeyInTx, resolveCredentialContextWithStatus } from '../../middleware/auth.js';
 import { createSignIn } from '../../auth/signIn.js';
 import { lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';

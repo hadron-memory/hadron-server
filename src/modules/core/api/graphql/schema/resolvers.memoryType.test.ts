@@ -733,7 +733,8 @@ describe('memory list filtering', () => {
       { ref: orgA.id },
       adminCtx(),
     );
-    const urns = org?.memories.map((m: { id: string }) => m.id) ?? [];
+    // #6153: the door preloads only the members; the memories come from the field's own resolver, as for a client.
+    const urns = (await resolvers.Organization.memories(org!, {}, adminCtx())).map((m: { id: string }) => m.id);
     expect(urns).toContain(knowledge.id);
     expect(urns).not.toContain(sys.id);
   });

@@ -11,7 +11,7 @@
 # a "possible data loss" prompt for the nullable `users` composite-unique even
 # when no data is actually at risk. This script does push + post-push.sql so
 # the HNSW index is rebuilt in the same breath. See the "Local Postgres setup"
-# section in CLAUDE.md.
+# section in AGENTS.md.
 #
 # For a from-scratch wipe + reseed, use scripts/reset-db.sh instead.
 #

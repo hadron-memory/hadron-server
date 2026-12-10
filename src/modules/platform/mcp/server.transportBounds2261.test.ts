@@ -14,7 +14,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../auth/middleware/auth.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import {
   handleMcpRequest,
   reserveMcpSession,

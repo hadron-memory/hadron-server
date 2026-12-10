@@ -33,7 +33,7 @@ import { listAppInstallations } from '../lib/appInstallations.js';
  * watermark, never lowered — atomically (`lastSeq < computed`), so a post
  * landing mid-run cannot be regressed. Dry run by default; `--apply` writes.
  *
- *   pnpm tsx src/jobs/backfillChannels.ts [--apply]
+ *   pnpm tsx scripts/jobs/backfillChannels.ts [--apply]
  */
 
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
@@ -44,6 +44,7 @@ import { DEFAULT_CHANNEL_NAME, ensureChannelRow, ensureChannelWithRoot, lockMemo
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
 import { TEAM_CHAT_LOC } from '../lib/teamChatLoc.js';
 import { escapePrismaLikePattern, maxMessageSeqAtLiteralLocPrefix } from '../../core/lib/literalLocPrefix.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 /** The message nodeTypes the allocator counts — mirrors chatRoot.ts. */
 const MESSAGE_NODE_TYPES = ['chat-message', 'record'];
@@ -290,12 +291,4 @@ export async function backfillChannels(db: PrismaClient, opts: { apply: boolean 
   return report;
 }
 
-// Hand-run entry point.
-if (process.argv[1] && process.argv[1].endsWith('backfillChannels.ts')) {
-  const { db: prisma } = await import('../../../shared/integrations/db/client.js');
-  const apply = process.argv.includes('--apply');
-  const report = await backfillChannels(prisma, { apply });
-  console.log(JSON.stringify(report, null, 2));
-  if (!apply) console.log('\nDry run — re-run with --apply to write.');
-  await prisma.$disconnect();
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/backfillChannels.ts');

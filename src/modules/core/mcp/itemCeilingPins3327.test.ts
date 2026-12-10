@@ -17,7 +17,8 @@
  */
 import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { getAppMemoryAccess, getMemoryAccess, getPrincipalAppMemoryAccess } from './access-control.js';
 import { independentUserItemAccess } from '../lib/auth/independentUserItemAccess.js';

@@ -14,13 +14,24 @@
  */
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
 import { authNeeds } from '../../modules/auth/needs.js';
+import { coreNeeds } from '../../modules/core/needs.js';
 import { markNeedsComposed } from '../../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
+import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
+import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
+import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
+import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
 registerOwnerRootRenamedHandler('platform', async (tx, fact) => (await handlers()).platformOwnerRootRenamed(tx, fact));
 registerUsersMergedHandler('platform', async (tx, fact) => (await handlers()).platformUsersMerged(tx, fact));
+
+// What `cleanDb` asks of the modules above `shared` (`shared/test/cleanupSteps.ts`), a register only this file fills.
+// Each filler is a loader that `shared/test/helpers.ts` calls when it is loaded, so a step acts on the module instance
+// a static import in that file would have bound, and a test's `vi.mock` of either module still applies.
+testCleanupNeeds.provide('writesToFinish', 'analytics', async () => (await import('../../modules/analytics/lib/usageRecorder.js')).drainNodeUsage);
+testCleanupNeeds.provide('stateToForget', 'billing', async () => (await import('../../modules/billing/lib/metering/priceCache.js')).clearPriceCache);
 
 // `auth`'s two slots (`auth/needs.ts`), under the composition's names. The alias lookup loads `core` when it is first
 // called, like the handlers above: tests mock `core/lib/urnAlias.js`. The handle check is synchronous, so it cannot
@@ -30,6 +41,41 @@ const aliases = () => import('../../modules/core/lib/urnAlias.js');
 
 authNeeds.provide('refuseReservedHandle', 'platform', refuseReservedTeamHandle);
 authNeeds.provide('organizationsOnceNamed', 'core', async (db, lookupUrn, findLive) => (await aliases()).organizationsOnceNamed(db, lookupUrn, findLive));
+
+// `auth`'s slots for deleting an owner, under the composition's names. Loaded on the call: tests mock what these
+// files import (the tool client, the chat tool teardown, the asset purge).
+const ledger = () => import('../../modules/billing/lib/metering/ledgerOwner.js');
+const coreErasure = () => import('../../modules/core/controller/operations/erasePersonMemories.js');
+const erasure = () => import('../../modules/platform/controller/operations/erasePersonData.js');
+
+authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', async (tx, db, owner) => (await ledger()).assertLedgerSnapshotFresh(tx, db, owner));
+authNeeds.provide('beforePersonMemoriesErased', 'core', async (tx, userId) => (await coreErasure()).assertPersonMemoriesMayBeErased(tx, userId));
+authNeeds.provide('erasePersonOwnedData', 'platform', async (tx, userId) => (await erasure()).erasePersonOwnedData(tx, userId));
+authNeeds.provide('releasePersonHoldsAndSessions', 'platform', async (tx, userId) => (await erasure()).releasePersonHoldsAndSessions(tx, userId));
+authNeeds.provide('erasePersonConnections', 'platform', async (tx, userId) => (await erasure()).erasePersonConnections(tx, userId));
+authNeeds.provide('erasePersonMemberships', 'platform', async (tx, userId) => (await erasure()).erasePersonMemberships(tx, userId));
+authNeeds.provide('deleteOwnerSecrets', 'platform', async (tx, ownerType, ownerId) => (await erasure()).deleteOwnerSecrets(tx, ownerType, ownerId));
+authNeeds.provide('detachOwnerFromLedger', 'billing', async (tx, owner) => (await ledger()).detachOwnerFromLedger(tx, owner));
+authNeeds.provide('endPersonGrants', 'platform', async (tx, userId) => (await erasure()).endPersonGrants(tx, userId));
+authNeeds.provide('removeOrganizationChatTools', 'platform', async (tx, organizationId, deletedBy) => (await erasure()).removeOrganizationChatTools(tx, organizationId, deletedBy));
+
+// `auth`'s slot for a member who leaves an organization. Loaded on the call, like the rest.
+const departure = () => import('../../modules/platform/lib/grants/departure.js');
+
+authNeeds.provide('endDepartedMemberGrants', 'platform', async (tx, organizationId, userId, how) => (await departure()).endDepartedMemberGrants(tx, organizationId, userId, how));
+
+// `core`'s slot (`core/needs.ts`), under the composition's name. Loaded on the call, like the rest: tests mock
+// `platform/lib/questions/index.js`, which the filler's file imports.
+const containment = () => import('../../modules/platform/lib/questions/memoryContainment.js');
+
+coreNeeds.provide('beforeMemoryRemoved', 'platform', async (tx, removal) => (await containment()).questionsBeforeMemoryRemoved(tx, removal));
+
+// The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
+// inside a statement and answer at once, so neither can load its module on the call. Neither needs to:
+// `core/lib/nodeTrackedFields.ts` imports nothing at run time, `platform/lib/workerReferenceError.ts` imports only
+// `graphql` and the generated client, and no test mocks any of the three.
+dbClientNeeds.provide('authoredNodeFields', 'core', authoredNodeFields);
+dbClientNeeds.provide('refusalOfDatabaseError', 'platform', workerReferenceError);
 
 // The setup stands in for the composition, so it also says the registers are filled (`shared/lib/needs.ts`).
 markNeedsComposed();

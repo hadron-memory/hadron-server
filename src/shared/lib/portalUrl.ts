@@ -17,7 +17,7 @@
  * canonical PK page. Deliberately the URN form:
  *
  *   - it is the link shape this project already tells contributors to hand a
- *     human (`CLAUDE.md`: "link `https://hadronmemory.com/app/u/<URN>`"), and
+ *     human (`AGENTS.md`: "link `https://hadronmemory.com/app/u/<URN>`"), and
  *     the one the portal's own "Copy URL" button emits — one shape platform-wide;
  *   - it is the same URN the read projection prints one line above, so the link
  *     and the printed identifier cannot disagree about what they address;
