@@ -19,7 +19,7 @@ import	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.query.asset.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.query.memory.ts	8
-import	src/modules/core/api/graphql/schema/resolvers.query.node.ts	22
+import	src/modules/core/api/graphql/schema/resolvers.query.node.ts	20
 import	src/modules/core/api/graphql/schema/resolvers.recovery.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.scope.ts	3
 import	src/modules/core/api/graphql/schema/signingKeyUse5815.ts	2
@@ -170,7 +170,6 @@ test-import	src/modules/core/api/graphql/schema/resolvers.authoringAttestation13
 test-import	src/modules/core/api/graphql/schema/resolvers.bootPromptSystemType5647.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.bulkMutationGate.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.checkNodeSchema5736.test.ts	2
-test-import	src/modules/core/api/graphql/schema/resolvers.compiledPromptProvenance2046.test.ts	2
 test-import	src/modules/core/api/graphql/schema/resolvers.contentValidationReport1332.test.ts	2
 test-import	src/modules/core/api/graphql/schema/resolvers.definitionNodeRoles5453.test.ts	2
 test-import	src/modules/core/api/graphql/schema/resolvers.definitionNodeRolesRecheck5453.test.ts	1
