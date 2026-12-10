@@ -13,6 +13,10 @@
  * | {@link isOwnerWrittenNode}, {@link ownerIsWritingNode} | {@link isKeptRecordRole} |
  * | {@link notOwnerWrittenWhere} | {@link notKeptRecordWhere}, {@link keptRecordWhere} |
  *
+ * Beside the two claims: {@link asStoredByFamily} (how a family's rows are stored),
+ * {@link assertNotOwnedFamilyAtInternalCreate} (`core`'s internal create writes none of a family's nodes) and
+ * {@link isReadWithVariablesAsWritten} (a read resolves a family's includes and leaves its variables as written).
+ *
  * Every function reads `core`'s required slot `ownedNodeFamilies`. **With the slot empty each of them throws**
  * (`NeedsUnfilledError`; `NeedsNotComposedError` in a process that never loaded the composition): no answer is never
  * "no family claims this node". The families are asked in the order the filler lists them, and the first refusal is
@@ -128,4 +132,12 @@ export function asStoredByFamily<T extends Record<string, unknown>>(supplied: T,
 /** Refuse `core`'s internal create when the node it is asked to write belongs to a family a module above owns. */
 export function assertNotOwnedFamilyAtInternalCreate(node: { role?: string | null; nodeType?: string | null }): void {
   for (const family of families()) family.refuseInternalCreate?.(node);
+}
+
+/**
+ * Whether a node with `role` is read with its includes resolved and its variables left as written: true when any
+ * family says so of it. A direct read of such a node skips the render over data (the content resolver).
+ */
+export function isReadWithVariablesAsWritten(role: string | null | undefined): boolean {
+  return families().some((family) => family.readsWithVariablesAsWritten?.(role) === true);
 }

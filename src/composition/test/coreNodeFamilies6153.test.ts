@@ -22,8 +22,8 @@ import { coreNeeds, type KeptRecordOp, type OwnedNodeFamily } from '../../module
 import {
   asStoredByFamily, assertGenericNodeWriteAllowed, assertNoKeptRecords, assertNoKeptRecordsAmong,
   assertNoMergeOntoOwnerWrittenNodes, assertNoOwnerWrittenNodes, assertNotOwnedFamilyAtInternalCreate,
-  assertNotPlacedAtReservedLoc, isKeptRecordRole, isOwnerWrittenNode, keptRecordWhere, notKeptRecordWhere,
-  notOwnerWrittenWhere, ownerIsWritingNode,
+  assertNotPlacedAtReservedLoc, isKeptRecordRole, isOwnerWrittenNode, isReadWithVariablesAsWritten, keptRecordWhere,
+  notKeptRecordWhere, notOwnerWrittenWhere, ownerIsWritingNode,
 } from '../../modules/core/lib/ownedNodeFamilies.js';
 import * as bootPrompt from '../../modules/platform/lib/bootPrompt.js';
 import * as questions from '../../modules/platform/lib/questions/index.js';
@@ -69,6 +69,7 @@ const everyAsk = (memoryId = 'none'): Array<[string, () => unknown]> => [
   ['keptRecordWhere', () => keptRecordWhere()],
   ['asStoredByFamily', () => asStoredByFamily({ nodeType: 'info' }, null)],
   ['assertNotOwnedFamilyAtInternalCreate', () => assertNotOwnedFamilyAtInternalCreate({ role: null })],
+  ['isReadWithVariablesAsWritten', () => isReadWithVariablesAsWritten(null)],
 ];
 /** How an ask ended: the class of what it threw or rejected with, or `answered`. */
 const outcomeOf = async (ask: () => unknown): Promise<string> => {
@@ -97,7 +98,7 @@ describe('who fills what `core` asks', () => {
   });
 
   it('each family makes the claims it made at the doors before, and no other', () => {
-    expect(Object.keys(bootPromptNodeFamily).sort()).toEqual(['asStored', 'name', 'ownerWritten', 'refuseInternalCreate']);
+    expect(Object.keys(bootPromptNodeFamily).sort()).toEqual(['asStored', 'name', 'ownerWritten', 'readsWithVariablesAsWritten', 'refuseInternalCreate']);
     expect(Object.keys(questionNodeFamily).sort()).toEqual(['keptRecords', 'name']);
   });
 
@@ -111,6 +112,8 @@ describe('who fills what `core` asks', () => {
       ownerIsWriting: bootPrompt.inCompileScope,
     });
     expect(bootPromptNodeFamily.asStored).toBe(bootPrompt.withBootPromptPartType);
+    // The read claim covers the whole family (sources and rules too), so it is the family test, not `ownerWritten.is`.
+    expect(bootPromptNodeFamily.readsWithVariablesAsWritten).toBe(bootPrompt.isBootPromptRole);
     expect(questionNodeFamily.keptRecords?.is).toBe(questions.isQuestionFamilyRole);
     expect(questionNodeFamily.keptRecords?.where).toBe(questions.QUESTION_FAMILY_WHERE);
     expect(questionNodeFamily.keptRecords?.outside).toBe(questions.NOT_QUESTION_FAMILY_WHERE);
@@ -230,6 +233,21 @@ describe('with the composition: what the doors ask, answered as before', () => {
     expect(asStoredByFamily(plain, 'question')).toBe(plain);
   });
 
+  it('a read with the variables as written: every role of the boot-prompt family, as `isBootPromptRole` answers, and no other', () => {
+    const family = [
+      bootPrompt.BOOT_PROMPT_ROLE, bootPrompt.BOOT_PROMPT_SOURCE_ROLE, bootPrompt.BOOT_PROMPT_RULE_ROLE, bootPrompt.BOOT_PROMPT_COMPILED_ROLE,
+      `${bootPrompt.BOOT_PROMPT_ROLE}.coordinator`, bootPrompt.LEGACY_BOOT_PROMPT_ROLE, `${bootPrompt.LEGACY_BOOT_PROMPT_ROLE}.coordinator`,
+      bootPrompt.LEGACY_BOOT_PROMPT_RULE_ROLE, `${bootPrompt.LEGACY_BOOT_PROMPT_RULE_ROLE}.x`,
+    ];
+    const others = [null, undefined, '', 'task', 'question', 'question.log', 'prompt', 'prompt.other', 'prompt.bootx', 'boot-promptly', 'boot-prompt-rules', 'Prompt.Boot'];
+    for (const role of [...family, ...others]) {
+      expect([role, isReadWithVariablesAsWritten(role)]).toEqual([role, bootPrompt.isBootPromptRole(role)]);
+    }
+    for (const role of family) expect([role, isReadWithVariablesAsWritten(role)]).toEqual([role, true]);
+    for (const role of others) expect([role, isReadWithVariablesAsWritten(role)]).toEqual([role, false]);
+    expect(questionNodeFamily.readsWithVariablesAsWritten).toBeUndefined();
+  });
+
   it("core's internal create writes no node of the boot-prompt family, and any other node", () => {
     const refusal = seen(bootPrompt.bootPromptCompiledWriteError('create', 'produces'));
     for (const node of [
@@ -280,6 +298,7 @@ describe('a composition with no module above `core`', () => {
     await expect(assertNoKeptRecordsAmong(db, [m.question], 'delete')).resolves.toBeUndefined();
     await expect(assertNotPlacedAtReservedLoc(db, m.id, 'questions:ZZ', 'create')).resolves.toBeUndefined();
     expect([isOwnerWrittenNode({ role: bootPrompt.BOOT_PROMPT_COMPILED_ROLE }), isKeptRecordRole('question'), ownerIsWritingNode()]).toEqual([false, false, false]);
+    expect([isReadWithVariablesAsWritten(bootPrompt.BOOT_PROMPT_SOURCE_ROLE), isReadWithVariablesAsWritten(bootPrompt.BOOT_PROMPT_COMPILED_ROLE)]).toEqual([false, false]);
     expect([notOwnerWrittenWhere(), notKeptRecordWhere(), keptRecordWhere()]).toEqual([[], [], []]);
     const supplied = { nodeType: 'info' };
     expect(asStoredByFamily(supplied, bootPrompt.BOOT_PROMPT_SOURCE_ROLE)).toBe(supplied);
@@ -309,6 +328,7 @@ describe('the filler', () => {
     },
     asStored: (supplied) => ({ ...supplied, [name]: true }),
     refuseInternalCreate: () => { throw new Error(`${name} internal`); },
+    readsWithVariablesAsWritten: (role) => role === name,
   });
 
   it('lists the families in the order they are asked: the first refusal is the one the caller sees', async () => {
@@ -331,6 +351,8 @@ describe('the filler', () => {
     expect(keptRecordWhere()).toEqual([{ role: 'first' }, { role: 'second' }]);
     expect(Object.keys(asStoredByFamily({ nodeType: 'info' }, null))).toEqual(['nodeType', 'first', 'second']);
     expect([isOwnerWrittenNode({ role: null }), isKeptRecordRole('second'), isKeptRecordRole('third')]).toEqual([true, true, false]);
+    // Any family that says so of a role is enough; one that makes no such claim says nothing.
+    expect(['first', 'second', 'third', 'claims-nothing'].map(isReadWithVariablesAsWritten)).toEqual([true, true, false, false]);
   });
 
   it('is one module: a second module that provides is refused, so load order never decides who answers', () => {
