@@ -125,13 +125,6 @@ const eachData = (data: unknown, stamp: (d: NodeData) => void): void => {
 };
 
 /**
- * Extended Prisma client that auto-generates UUIDv7 IDs (no dashes) for every
- * create, createMany, createManyAndReturn and upsert where `id` is not
- * explicitly provided. #455: the batch writes used to fall through to the
- * schema's `@default(cuid())`, so a row's id domain depended on which insert
- * path wrote it.
- */
-/**
  * Refuses a process that did not load the composition, at the statement it is about to run. Both slots of the client's
  * register are required, so reading one of them is the whole check; the value is not needed here.
  */
@@ -139,6 +132,13 @@ function assertDbClientComposed(): void {
   dbClientNeeds.use('authoredNodeFields');
 }
 
+/**
+ * Extended Prisma client that auto-generates UUIDv7 IDs (no dashes) for every
+ * create, createMany, createManyAndReturn and upsert where `id` is not
+ * explicitly provided. #455: the batch writes used to fall through to the
+ * schema's `@default(cuid())`, so a row's id domain depended on which insert
+ * path wrote it.
+ */
 export const db = basePrisma.$extends({
   query: {
     $allModels: {
