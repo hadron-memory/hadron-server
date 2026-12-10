@@ -95,6 +95,7 @@ src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	comp
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
+src/composition/test/coreMemoryReconfigured6153.test.ts	composition
 src/composition/test/coreNeeds6153.test.ts	composition
 src/composition/test/coreNodeFamilies6153.test.ts	composition
 src/composition/test/coreNodeFamiliesSetup6153.test.ts	composition
@@ -1218,6 +1219,7 @@ src/modules/core/lib/memoryLocSegments3596.test.ts	core
 src/modules/core/lib/memoryLocSegments6026.test.ts	core
 src/modules/core/lib/memoryLockConflict.ts	core
 src/modules/core/lib/memoryLockConflict5855.test.ts	core
+src/modules/core/lib/memoryReconfiguration.ts	core
 src/modules/core/lib/memoryRemoval.ts	core
 src/modules/core/lib/memorySchema.test.ts	core
 src/modules/core/lib/memorySchema.ts	core

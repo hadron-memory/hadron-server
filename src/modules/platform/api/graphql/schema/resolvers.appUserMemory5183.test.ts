@@ -26,14 +26,16 @@ import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';
  * `beforeMemoryRemoved` before it removes the tombstone (`core/lib/memoryRemoval.ts`), so the fault is raised there:
  * the slot's filler is replaced by one that throws on the reclaim's ask and answers every other removal as
  * `platform` does. No module is mocked. Returns how often the fault was raised, so a test can prove it got there.
- * Emptying the register empties `core`'s other slot too (the node families the doors ask about), so that one is put
- * back as it was: the create under test writes nodes.
+ * Emptying the register empties `core`'s other slots too (the node families the doors ask about, and the ask before a
+ * memory is mirrored or encrypted), so those are put back as they were: the create under test writes nodes.
  */
 async function withReclaimFault(code: string, fn: () => Promise<void>): Promise<number> {
   let raised = 0;
   const families = coreNeeds.use('ownedNodeFamilies');
+  const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
   const restore = coreNeeds.clearForTests();
   coreNeeds.provide('ownedNodeFamilies', 'platform', families);
+  coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
   coreNeeds.provide('beforeMemoryRemoved', 'test-reclaim-fault', async (tx, removal) => {
     if (removal.op.startsWith('reclaim the address')) { raised++; throw new GraphQLError('fault', { extensions: { code } }); }
     await questionsBeforeMemoryRemoved(tx, removal);
@@ -313,7 +315,7 @@ describe('collisions: numeric tail, aliases, tombstones', () => {
     expect(raised).toBe(1);
     expect(await db.memory.count({ where: { userId: alice.id, class: 'private', deletedAt: null } })).toBe(0);
     // And it ends with its test: the same create now reclaims the tombstone and succeeds.
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], ownedNodeFamilies: ['platform'] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], beforeMemoryReconfigured: ['platform'], ownedNodeFamilies: ['platform'] });
     expect((await mk(alice, 'private')).urn).toBe('alice:tutor-alice-private');
   });
 
