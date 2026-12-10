@@ -44,7 +44,7 @@ import {
 } from '../../modules/core/lib/governedRole.js';
 import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { McpServer } from '@modelcontextprotocol/server';
-import { registerLegacyTool, type HadronMcpServer } from './hadronMcpServer.js';
+import { registerLegacyTool, type HadronMcpServer } from '../../shared/mcp/hadronMcpServer.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart } from '../../modules/team/lib/hostOperations/hostKey.js';
 import {
@@ -919,7 +919,7 @@ export function createMcpServerInstance(
     'memory you had selected — selections live only for the current connection, ' +
     'and clients re-connect without mentioning it. This is not a client ' +
     'limitation and nothing you did is wrong: re-select and continue.';
-  // `tool` is Hadron's own positional registration method, installed by the gate below (see ./hadronMcpServer.ts).
+  // `tool` is Hadron's own positional registration method, installed by the gate below (see src/shared/mcp/hadronMcpServer.ts).
   const server = new McpServer(
     { name: 'hadron', version: HADRON_SERVER_VERSION },
     { capabilities: { tools: {} } },

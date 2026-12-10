@@ -8,7 +8,7 @@
  * - every registration already passes through one gate in `createMcpServerInstance` (the error boundary, the
  *   `session` argument, the actor scope), and that gate is what calls the SDK;
  * - `server.tool(` is a cross-repo text contract: hadron-cli's `scripts/gen-tools-manifest.sh` scrapes it (see
- *   ./disabledTools.ts).
+ *   `src/composition/mcp/disabledTools.ts`).
  *
  * So `tool` here is Hadron's own method, installed by that gate, and the only place that names the SDK's
  * registration call is {@link registerLegacyTool}.

@@ -20,7 +20,7 @@ import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { reasonEnum, tickerFieldResolvers } from '../api/graphql/schema/resolvers.ticker.js';

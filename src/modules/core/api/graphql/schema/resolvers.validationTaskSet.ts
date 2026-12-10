@@ -14,7 +14,7 @@
  */
 import { GraphQLError } from 'graphql';
 import { judgeValidationTaskSet, validationRules, VALIDATION_TASK_SELECT, type ValidationTaskRow, type ValidationTaskSet } from '../../../lib/contentValidationReport.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from './resolvers.helpers.js';
 import { isMemoryReadableCached, requireMemoryWriteAccess } from './resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 

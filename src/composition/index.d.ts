@@ -1,39 +1,4 @@
-export interface Node {
-  id: string;
-  memoryId: string;
-  loc: string;
-  isLink: boolean;
-  nodeType: string;
-  data: import('../generated/prisma/index.js').Prisma.JsonValue;
-  name: string;
-  alias: string | null;
-  description: string | null;
-  /** Paragraph-length summary. Spec 031. */
-  abstract: string | null;
-  /** Spec 032 — fingerprint of `content` at the time `abstract` was authored.
-   *  Read-tools compare against `computeContentHash(content)` to detect stale
-   *  abstracts. System-managed; never accepted from caller input. */
-  abstractOriginHash: string | null;
-  content: string | null;
-  contentHash: string | null;
-  tokens: number | null;
-  tags: string[];
-  ownerRepo: string | null;
-  isRunnable: boolean | null;
-  isPlaceholder: boolean;
-  objectType: string | null;
-  createdAt: string;
-  updatedAt: string;
-  outgoingEdges: Edge[];
-  incomingEdges: Edge[];
-}
-
-export interface Edge {
-  id: string;
-  source: Node;
-  target: Node;
-  label: string;
-}
+export type { Node, Edge } from '../modules/core/index.d.js';
 
 export interface Session {
   id: string;

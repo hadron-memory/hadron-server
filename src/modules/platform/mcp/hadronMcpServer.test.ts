@@ -1,13 +1,13 @@
 /**
  * #5474 (F6 of the #4630 blind review, and Arianna's local P3-1): the contract of the positional-`tool` shim in
- * ./hadronMcpServer.ts. Since SDK 2.x the only form Hadron accepts is (name, description, shape, handler); any other
+ * src/shared/mcp/hadronMcpServer.ts. Since SDK 2.x the only form Hadron accepts is (name, description, shape, handler); any other
  * form must fail at registration (boot), never register a tool with a guessed shape.
  */
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/server';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
-import { objectSchemaFor, registerLegacyTool, withPositionalTool } from '../../../composition/mcp/hadronMcpServer.js';
+import { objectSchemaFor, registerLegacyTool, withPositionalTool } from '../../../shared/mcp/hadronMcpServer.js';
 
 const handler = async () => ({ content: [{ type: 'text' as const, text: 'ok' }] });
 const freshServer = () => new McpServer({ name: 'shim-5474', version: '1' });

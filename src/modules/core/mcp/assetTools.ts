@@ -6,7 +6,7 @@
  * locks and the audit row are decided once, so the two surfaces cannot drift.
  */
 import { z } from 'zod';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { setAssetPublicLink } from '../lib/asset/publicLink.js';
 import { AssetUploadError } from '../controller/operations/beginAssetUpload.js';

@@ -1,7 +1,7 @@
 /** Thin MCP parity for #1719's generic preview/re-adopt operation. */
 import { z } from 'zod';
 import { toolErrorResult } from '../../../composition/mcp/toolError.js';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { automationPinQueries, automationPinMutations } from '../api/graphql/schema/resolvers.automationPin.js';

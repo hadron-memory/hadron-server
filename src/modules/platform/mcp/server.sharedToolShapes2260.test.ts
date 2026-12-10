@@ -34,7 +34,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createMcpServerInstance } from '../../../composition/mcp/server.js';
-import type { HadronMcpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -157,7 +157,7 @@ describe('#5474: an argument a tool does not declare never reaches its handler',
   // shape (the added `session` field) and the handler, so this is the path every Hadron tool takes. The tool and its
   // handler are this test's own, so the handler can record exactly what it was given.
   it('strips an unknown argument key before the handler runs', async () => {
-    // createMcpServerInstance is typed as the SDK server; the gate installs `tool` on it (see ./hadronMcpServer.ts).
+    // createMcpServerInstance is typed as the SDK server; the gate installs `tool` on it (see src/shared/mcp/hadronMcpServer.ts).
     const server = build(VARIANTS.user.auth) as HadronMcpServer;
     const seen: unknown[] = [];
     server.tool('qa_record_input_5474', 'Records its input (test only).', { a: z.string() }, async (args) => {
@@ -230,7 +230,7 @@ describe('#2260 per-session state stays per-session', () => {
       }
     }
     expect(unshared, 'fields rebuilt per instance (keep any that depend on session state inline, and list them in the PR)').toEqual([]);
-    // #2605 (SDK 2.x): the `z.object` wrapping each shape is shared too (objectSchemaFor's cache, ./hadronMcpServer.ts),
+    // #2605 (SDK 2.x): the `z.object` wrapping each shape is shared too (objectSchemaFor's cache, src/shared/mcp/hadronMcpServer.ts),
     // not rebuilt per tool per instance.
     const unsharedObjects = names.filter((n) => regB[n].inputSchema !== regA[n].inputSchema);
     expect(unsharedObjects, 'object schemas rebuilt per instance').toEqual([]);
