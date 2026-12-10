@@ -5,9 +5,9 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { buildNodeRevisionSnapshot, createNodeRevision } from '../../../lib/nodeRevisionSnapshot.js';
-import { withCompileWrite } from '../../../../platform/lib/bootPrompt.js';
-import { sha256Hex } from '../../../../platform/lib/bootCompile/provenance.js';
+import { buildNodeRevisionSnapshot, createNodeRevision } from '../../../../core/lib/nodeRevisionSnapshot.js';
+import { withCompileWrite } from '../../../lib/bootPrompt.js';
+import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const query = (args: Record<string, unknown>, ctx: Context) =>

@@ -651,7 +651,6 @@ src/modules/core/api/graphql/schema/resolvers.comments.ts	core
 src/modules/core/api/graphql/schema/resolvers.comments1721.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.comments1765.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.comments1869.test.ts	core
-src/modules/core/api/graphql/schema/resolvers.compiledPromptProvenance2046.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.completeAssetUpload5850.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.contentValidationReport.ts	core
 src/modules/core/api/graphql/schema/resolvers.contentValidationReport1332.test.ts	core
@@ -1795,6 +1794,7 @@ src/modules/platform/api/graphql/schema/resolvers.chatWindow.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.closeSessionDefault2249.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.compiledLint2048.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.compiledPromptProvenance2046.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.connectionGrant.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.connectionGrant.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.connectionNotFound2782.test.ts	platform
@@ -1957,6 +1957,7 @@ src/modules/platform/api/graphql/schema/resolvers.promptOrdinaryRoles5453.test.t
 src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.app.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.chat.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.globalSearch.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.query.homeAssistant.ts	platform

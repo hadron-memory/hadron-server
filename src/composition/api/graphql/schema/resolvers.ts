@@ -112,6 +112,7 @@ import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../..
 import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.accountUsage.js';
 import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
 import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
+import { compiledPromptQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.js';
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
 import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
@@ -224,6 +225,7 @@ export const resolvers = {
     ...recoveryQueries,
     ...nodeQueries,
     ...runNodeQueries,
+    ...compiledPromptQueries,
     ...nodeAuthoringCheckQueries,
     ...specCorpusQueries,
     ...specDocumentQueries,
