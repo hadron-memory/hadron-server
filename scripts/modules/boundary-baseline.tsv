@@ -14,7 +14,7 @@ import	src/modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	6
 import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	10
-import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	5
+import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeAttribution.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.query.asset.ts	1
@@ -36,7 +36,6 @@ import	src/modules/core/lib/bulkMutationGate.ts	1
 import	src/modules/core/lib/edgeEndpointLock.ts	1
 import	src/modules/core/lib/memoryDataView.ts	2
 import	src/modules/core/lib/mintMemoryUrnV2.ts	1
-import	src/modules/core/lib/nodeApproval.ts	4
 import	src/modules/core/lib/nodeExport.ts	1
 import	src/modules/core/lib/nodeRevisionSnapshot.ts	2
 import	src/modules/core/lib/retrieval/defaultNodeTypes.ts	1

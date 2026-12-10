@@ -302,6 +302,9 @@ describe('the worker session\'s gate before and inside the transaction (Riana F2
     const g = await grant(c.id);
     await asWorker(() => M.approveNode(null, { nodeRef: c.id }, ctx()));
     expect((await db.node.findUniqueOrThrow({ where: { id: c.id } })).approvedByInfo).toContain(g);
+    // #6153: the whole record, exactly, and no user (pinned before the approval doors moved to platform).
+    expect(await db.node.findUniqueOrThrow({ where: { id: c.id }, select: { approvedBy: true, approvedByInfo: true } }))
+      .toEqual({ approvedBy: null, approvedByInfo: `worker:${workerId} (batch grant ${g})` });
   });
 });
 

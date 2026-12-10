@@ -1736,6 +1736,7 @@ src/modules/platform/api/graphql/schema/resolvers.appUserMemoryClasses5218.test.
 src/modules/platform/api/graphql/schema/resolvers.appUserMemoryClassesCost5267.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appViewerManages.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appViewerManages2109.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.approvalDoors6153.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appsAgentFilter2343.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.assetPublicLinkInstruction3322.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.attachUserOwner5584.test.ts	platform
@@ -1931,6 +1932,7 @@ src/modules/platform/api/graphql/schema/resolvers.myChatsSelect3229.test.ts	plat
 src/modules/platform/api/graphql/schema/resolvers.myGrants3800.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.myGrantsSignatureStatus3800.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.noSystemMemory5142.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.nodeApproval.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.nodeMemoryGate2193.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.nodeUpdatedByUser2176.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.oneMark2018.test.ts	platform
@@ -2530,6 +2532,8 @@ src/modules/platform/lib/mentionToken.ts	platform
 src/modules/platform/lib/mentionsReadResolution.ts	platform
 src/modules/platform/lib/mergeOwnerNamespacedUrns.ts	platform
 src/modules/platform/lib/nodeAgentAttribution.test.ts	platform
+src/modules/platform/lib/nodeApprovalJudges.ts	platform
+src/modules/platform/lib/nodeApprovalJudges6153.test.ts	platform
 src/modules/platform/lib/org/propagateOrgUrnRename.ts	platform
 src/modules/platform/lib/ownWorkerSessions.test.ts	platform
 src/modules/platform/lib/ownWorkerSessions.ts	platform

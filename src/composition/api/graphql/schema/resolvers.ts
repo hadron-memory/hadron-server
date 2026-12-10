@@ -118,7 +118,8 @@ import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/reso
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
-import { nodeApprovalFieldResolvers, nodeApprovalMutations, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
+import { nodeApprovalFieldResolvers, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
+import { nodeApprovalMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.nodeApproval.js';
 import { contentValidationReportMutations } from '../../../../modules/core/api/graphql/schema/resolvers.contentValidationReport.js';
 import { nodeAttributionFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAttribution.js';
 import { agentExtendedByFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentExtendedBy.js';
