@@ -709,9 +709,8 @@ const syncGraphFromGithubAsSystem = async (
       // NodeRevision or Node write. Holding FOR SHARE while waiting for a
       // move's path would deadlock against its FOR NO KEY UPDATE Memory lock.
       await assertGitSyncMemoryPlaintext(tx, graph.id);
-      // Read draft state only after the Memory FOR SHARE fence. Minting cannot
-      // flip the corpus out of draft between this check and the node writes.
-      // #1348 uses the same fenced read for the property schema.
+      // Re-read the Memory configuration under the FOR SHARE fence; #1348
+      // uses the same fenced read for the property schema.
       const memoryState = await tx.memory.findUniqueOrThrow({
         where: { id: graph.id }, select: { urn: true, schema: true, readBranch: true, readBranchCorrected: true },
       });
@@ -894,10 +893,10 @@ const syncGraphFromGithubAsSystem = async (
 
       // #1468 — decide, BEFORE anything is parked, which id-first moves are
       // refused because the loc they target will not be vacated: it holds a
-      // minted spec (never parked), a row whose file is unusable (#1224), or
-      // a row whose own move is refused — a fixed point, so a chain
-      // (A onto B, B onto a minted spec) refuses A too instead of parking B
-      // at an invalid address it can then never leave. Judged on the rows as
+      // protected or skipped row (#1224), or a row whose own move is refused.
+      // A fixed point makes a chain (A onto B, B onto a protected row) refuse
+      // A too instead of parking B at an invalid address it can never leave.
+      // Judged on the rows as
       // they stand now; a move this refuses lands on a later sync once its
       // target is free. Only the first claimant of a file id is a move.
       const refusedMoverIds = await (async () => {
@@ -1334,7 +1333,7 @@ const syncGraphFromGithubAsSystem = async (
           if (byId.loc !== loc && refusedMoverIds.has(byId.id)) {
             reportEntries.push({ kind: 'held_move', loc, fromLoc: byId.loc, code: 'DESTINATION_PROTECTED' });
             console.warn(
-              `[syncGraphFromGithub] "${graphName}": refusing move of ${byId.id} "${byId.loc}" → "${loc}" — the loc is held by a row that will not move this run (a minted spec keeps its citation, #1468)`,
+              `[syncGraphFromGithub] "${graphName}": refusing move of ${byId.id} "${byId.loc}" → "${loc}" — the destination is held by a protected or skipped row, or by a row whose own move was refused`,
             );
             protectedRowIds.add(byId.id);
             refusedMoveLocs.add(loc);
@@ -1511,12 +1510,9 @@ const syncGraphFromGithubAsSystem = async (
           `[syncGraphFromGithub] "${graphName}": destructive cleanup SUPPRESSED — ${unprotectableSkips.length} file(s) have a path that is not a valid loc and carry no id naming a row in this memory: ${unprotectableSkips.join(', ')}`,
         );
       } else {
-        // #1468 (Holger: skip and warn, not refuse) — a spec whose file is
-        // gone from the repo is NOT pruned from a mint-stamped corpus: minted
-        // specs are permanent. It is kept, like a Channel-protected row, and
-        // reported; the rest of the cleanup proceeds. Found and locked BEFORE
-        // the edge gate below, so a kept spec's cross-memory edges don't refuse
-        // a delete that will not happen.
+        // Protected and skipped rows are excluded from cleanup. Find and lock
+        // the remaining deletion candidates before the edge gate below, so a
+        // retained row's cross-memory edges do not refuse a deletion of it.
         // #1568 (Codex P1 / Copilot on #1575): never delete at an unreadable
         // file's loc. The refusal above covers rows that existed when it ran;
         // this covers one a concurrent writer put there afterwards, including

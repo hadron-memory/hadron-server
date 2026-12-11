@@ -2939,6 +2939,35 @@ describe('#6252 — git sync with historical mint records', () => {
     expect(await db.node.count({ where: { memoryId: dbGraphId, loc: { contains: '~' } } })).toBe(0);
   });
 
+  it('#6269: a held id-first move logs its protected destination and retains both rows', async () => {
+    const moverId = generateId();
+    const occupantId = generateId();
+    await db.node.create({ data: { id: moverId, memoryId: dbGraphId, loc: 'source', name: 'mover', ownerRepo: 'test/repo' } });
+    await db.node.create({ data: { id: occupantId, memoryId: dbGraphId, loc: 'destination', name: 'occupant', ownerRepo: 'test/repo' } });
+    const { channel, rootId } = await ensureChannelWithRoot(db, { memoryId: dbGraphId, loc: 'chats:held', name: 'held', createdBy: null });
+    const deletedAt = new Date();
+    await db.$transaction([
+      db.channel.update({ where: { id: channel.id }, data: { deletedAt } }),
+      db.node.update({ where: { id: rootId }, data: { deletedAt } }),
+    ]);
+    mkdirSync(join(repoRoot(), 'chats', 'held', 'messages'), { recursive: true });
+    writeFrontmatterNode(join(repoRoot(), 'chats', 'held', 'messages', 'occupant.md'), { id: occupantId, name: 'occupant' }, 'Kept.');
+    writeFrontmatterNode(join(repoRoot(), 'destination.md'), { id: moverId, name: 'mover' }, 'Moved.');
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
+      await expectDurableEntry(dbGraphId, { kind: 'held_move', loc: 'destination', fromLoc: 'source', code: 'DESTINATION_PROTECTED' }, moverId);
+      expect(await db.node.findUniqueOrThrow({ where: { id: moverId } })).toMatchObject({ loc: 'source', deletedAt: null });
+      expect(await db.node.findUniqueOrThrow({ where: { id: occupantId } })).toMatchObject({ loc: 'destination', deletedAt: null });
+      const line = warn.mock.calls.map((call) => call.join(' ')).find((call) => call.includes(`refusing move of ${moverId}`));
+      expect(line).toBe(`[syncGraphFromGithub] "test-org:test/repo": refusing move of ${moverId} "source" → "destination" — the destination is held by a protected or skipped row, or by a row whose own move was refused`);
+      expect(line).not.toMatch(/mint/i);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
 
 
   it('control: an unstamped memory still lets that move displace the occupant', async () => {
