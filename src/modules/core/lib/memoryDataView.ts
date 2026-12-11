@@ -54,17 +54,16 @@
  * authored, never extracted into, so its `data` node is read whole.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { USERS_SUBKEY, parseExtractionField } from '../../platform/lib/chatExtraction.js';
-import { isAgentInstalledAndLicensed } from '../../platform/lib/appAgent.js';
+import { coreNeeds } from '../needs.js';
 
 /** Per-person buckets on a multi-human host's `data` node, keyed by user id. */
-export const USERS_KEY = USERS_SUBKEY;
+export const USERS_KEY = 'users';
 
 /** Owner-maintained list of flat fields classified as memory-wide. */
 export const MEMORY_WIDE_KEYS_KEY = 'memoryWideKeys';
 
 /** Storage keys on the `data` node that are never prompt or routing variables. */
-const RESERVED_KEYS: ReadonlySet<string> = new Set([USERS_KEY, MEMORY_WIDE_KEYS_KEY]);
+export const RESERVED_KEYS: ReadonlySet<string> = new Set([USERS_KEY, MEMORY_WIDE_KEYS_KEY]);
 
 /** The memory fields `isMultiHumanChatHost` and `hostAgentSystemMemoryId` need. */
 export interface DataHostMemory {
@@ -96,69 +95,17 @@ export function isMultiHumanChatHost(memory: Pick<DataHostMemory, 'class'> | nul
 }
 
 /**
- * Field names the host Agent's extraction specs declare memory-wide.
- *
- * A name counts only when EVERY declaration of it says `memory.`: if one stage
- * declares `memory.industry` and another plain `industry`, the field is
- * ambiguous and stays personal. Both the write path and the read path use this
- * one function, so a value is never filed under one rule and read under
- * another.
- *
- * The declarations live in the Agent's definition, so they are read only while
- * the memory's HOME App has that Agent installed and licensed (#4038 C1). A
- * null App, an uninstall or a lapsed licence yields the empty set, for every
- * caller alike (no manager arm). Stored flat values stay; only fields listed in
- * `memoryWideKeys` keep reading for everyone.
+ * Field names the definition behind the memory declares memory-wide: shared by everyone, so read flat for every
+ * reader and filed flat on a write. `core` does not own that definition; it asks the module above that does
+ * (`sharedDataFields` in `../needs.ts`). With no such module the answer is the empty set, the narrower view: only the
+ * fields listed in `memoryWideKeys` are shared. Both the write path and the read path use this one function, so a
+ * value is never filed under one rule and read under another.
  */
 export async function declaredMemoryWideFields(
   db: PrismaClient,
   memory: DataHostMemory,
-): Promise<Set<string>> {
-  const agentId = memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId;
-  if (!agentId || !memory.appId) return new Set();
-  if (!(await isAgentInstalledAndLicensed(db, memory.appId, agentId))) return new Set();
-  const systemMemoryId = await hostAgentSystemMemoryId(db, memory);
-  if (!systemMemoryId) return new Set();
-  const nodes = await db.node.findMany({
-    where: {
-      memoryId: systemMemoryId,
-      deletedAt: null,
-      OR: [{ loc: 'config' }, { loc: { startsWith: 'conversations:' } }],
-    },
-    select: { data: true },
-  });
-  const memoryWide = new Set<string>();
-  const personal = new Set<string>();
-  for (const node of nodes) {
-    const data = node.data as Record<string, unknown> | null;
-    if (!data || typeof data !== 'object') continue;
-    for (const key of ['agentExtractionSpec', 'extractionSpec']) {
-      const specs = data[key];
-      if (!Array.isArray(specs)) continue;
-      for (const spec of specs) {
-        const field = (spec as { field?: unknown } | null)?.field;
-        if (typeof field !== 'string') continue;
-        const parsed = parseExtractionField(field);
-        (parsed.destination === 'memory' ? memoryWide : personal).add(parsed.name);
-      }
-    }
-  }
-  for (const name of personal) memoryWide.delete(name);
-  for (const name of RESERVED_KEYS) memoryWide.delete(name);
-  return memoryWide;
-}
-
-async function hostAgentSystemMemoryId(
-  db: PrismaClient,
-  memory: DataHostMemory,
-): Promise<string | null> {
-  const agentId = memory.sharedMemoryOfAgentId ?? memory.userMemoryOfAgentId;
-  if (!agentId) return null;
-  const agent = await db.agent.findUnique({
-    where: { id: agentId },
-    select: { systemMemoryId: true },
-  });
-  return agent?.systemMemoryId ?? null;
+): Promise<ReadonlySet<string>> {
+  return coreNeeds.use('sharedDataFields')(db, memory);
 }
 
 /**

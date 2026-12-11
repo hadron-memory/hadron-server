@@ -9,7 +9,8 @@
  * (`holdsContentReadIndependently`, #1349, registered by the GraphQL helpers; with none registered every link is inactive, failing
  * closed). For `personal` and `private` a link is active only when the memory's owner is the App's owner and made the link.
  * Since #5345 a link to any other USER-OWNED memory (`ownerUserId` set) is inactive too; with #5321 that changes only what
- * `active` shows, since no link reads. `isPureAppKeyShape` and `readsInOwnRight` are shared with the grant judge.
+ * `active` shows, since no link reads. `readsInOwnRight` is shared with the grant judge
+ * (`isPureAppKeyShape`, which it shared too, is `auth`'s since #6153: `auth/lib/auth/pureAppKeyShape.ts`).
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 
@@ -34,13 +35,6 @@ export async function readsInOwnRight(db: PrismaClient, userId: string, roles: u
   const holds = ownRightReader;
   if (holds === null) return false;
   return holds({ db, userId, roles: roles as never }, memoryId).catch(() => false);
-}
-
-/** The principal shape a grant read applies to: an App key or a userless run, nothing else. */
-export function isPureAppKeyShape(auth: {
-  appId?: string | null; userId?: string | null; sessionId?: string | null; impersonation?: unknown; sessionBindingRefused?: boolean;
-}): boolean {
-  return Boolean(auth.appId) && !auth.userId && !auth.sessionId && !auth.sessionBindingRefused && !auth.impersonation;
 }
 
 /** One link row and whether it counts right now (the judgement above), for a key that is not a run. */

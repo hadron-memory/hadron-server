@@ -1,5 +1,5 @@
 import { personalAppKeyReadIds } from '../../platform/lib/auth/personalAppKeyRead.js';
-import { isPureAppKeyShape } from '../../platform/lib/appMemoryLinks.js';
+import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
 import { mayBeOwnAppMemory, ownAppMemoryIds } from '../../platform/lib/appOwnMemory.js';
 import { grantReadReachFor } from '../../platform/lib/grants/readGrant.js';
 import { personalOrgAgentTextBatch } from '../../platform/lib/auth/personalOrgAgentInstall.js';

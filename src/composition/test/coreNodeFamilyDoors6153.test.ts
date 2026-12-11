@@ -26,6 +26,16 @@
  * The group after it restores node revisions captured in an older spelling of the boot-prompt family's kind through
  * the real `restoreNodeRevision`, and holds that the restored node has the type and role it had before the restore
  * asked the register, that the restore does ask it, and that it refuses with the slot empty.
+ *
+ * The last group writes the `seq` of a chat message through the real `createNode`, `updateNode` and
+ * `restoreNodeRevision`, and holds that each door's refusal is the message family's, with the door's own operation in
+ * its text and extensions, that the doors ask the register (a composition with no family admits the write), and that
+ * they refuse with the slot empty. `resolvers.legacyChatSeq2987.test.ts` holds the shapes of a seq write.
+ *
+ * The group after it merges two memories whose chat roots collide through the real `mergeMemories`, and holds that the
+ * merge asks the register which data keys a fold leaves out: with a composition that has no family the source's engine
+ * keys are folded like any other, and with the slot empty the merge refuses and folds nothing.
+ * `resolvers.mergeChatRootEngineKeys6153.test.ts` holds what a full server leaves out.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
@@ -43,6 +53,7 @@ import {
   RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, withCompileWrite,
 } from '../../modules/platform/lib/bootPrompt.js';
 import { bootPromptNodeFamily, questionNodeFamily } from '../../modules/platform/lib/ownedNodeFamilies.js';
+import { LegacyMessageSeqError } from '../../modules/platform/lib/legacyMessageSeq.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 
@@ -530,5 +541,104 @@ describe('a restore of a revision captured in an older spelling writes today\'s 
     await expect(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as())).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
     restore(); restore = null;
     expect(await kindOf(node.id)).toEqual(before);
+  });
+});
+
+describe('a generic seq write on a chat message: each door names its own operation, and the doors ask the register', () => {
+  let restore: (() => void) | null = null;
+  afterEach(() => { restore?.(); restore = null; });
+
+  const message = (loc: string, seq: number | null) =>
+    db.node.create({ data: { id: generateId(), memoryId: memory.id, loc, name: loc, nodeType: 'chat-message', seq, content: `c ${loc}` } });
+  const seqRefusal = (op: 'create' | 'update' | 'restore') => {
+    const e = new LegacyMessageSeqError(op);
+    return { message: e.message, extensions: e.extensions };
+  };
+  const seenOf = async (p: Promise<unknown>) => {
+    const e = await refusalOf(p);
+    return { message: e.message, extensions: e.extensions };
+  };
+  /** A message at seq 2 whose one revision holds seq 2, then moved to seq 40 behind the doors' back. */
+  async function messageWithOlderSeq(loc: string) {
+    const node = await message(loc, 2);
+    await M.updateNode(null, { input: { ref: node.id, content: 'second text' } }, as());
+    await db.node.update({ where: { id: node.id }, data: { seq: 40 } });
+    const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: node.id } });
+    expect(rev.seq).toBe(2);
+    return { node, rev };
+  }
+
+  it('createNode, updateNode and restoreNodeRevision refuse with the message family\'s refusal and their own operation', async () => {
+    await message('chats:old:messages', null);
+    expect(await seenOf(M.createNode(null, { input: { memoryRef: memory.id, loc: 'chats:old:messages:new', name: 'x', nodeType: 'chat-message', seq: 7 } }, as())))
+      .toEqual(seqRefusal('create'));
+    expect(await db.node.count({ where: { memoryId: memory.id, loc: 'chats:old:messages:new' } })).toBe(0);
+
+    const one = await message('chats:old:messages:001', 1);
+    expect(await seenOf(M.updateNode(null, { input: { ref: one.id, seq: 99 } }, as()))).toEqual(seqRefusal('update'));
+    expect((await db.node.findUniqueOrThrow({ where: { id: one.id } })).seq).toBe(1);
+
+    const { node, rev } = await messageWithOlderSeq('chats:old:messages:002');
+    expect(await seenOf(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as()))).toEqual(seqRefusal('restore'));
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).seq).toBe(40);
+  });
+
+  it('the doors ask the register: a composition with no family writes the seq', async () => {
+    const one = await message('chats:old:messages:001', 1);
+    const { node, rev } = await messageWithOlderSeq('chats:old:messages:002');
+    restore = coreNeeds.clearForTests();
+    coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
+    const made = await M.createNode(null, { input: { memoryRef: memory.id, loc: 'chats:old:messages:new', name: 'x', nodeType: 'chat-message', seq: 7 } }, as());
+    expect([made.nodeType, made.seq]).toEqual(['chat-message', 7]);
+    await M.updateNode(null, { input: { ref: one.id, seq: 99 } }, as());
+    expect((await db.node.findUniqueOrThrow({ where: { id: one.id } })).seq).toBe(99);
+    await M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as());
+    expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).seq).toBe(2);
+  });
+
+  it('with the slot empty the doors refuse, and write nothing', async () => {
+    const one = await message('chats:old:messages:001', 1);
+    restore = coreNeeds.clearForTests();
+    await expect(M.createNode(null, { input: { memoryRef: memory.id, loc: 'chats:old:messages:new', name: 'x', nodeType: 'chat-message', seq: 7 } }, as()))
+      .rejects.toMatchObject({ name: 'NeedsUnfilledError' });
+    await expect(M.updateNode(null, { input: { ref: one.id, seq: 99 } }, as())).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
+    restore(); restore = null;
+    expect(await db.node.count({ where: { memoryId: memory.id, loc: 'chats:old:messages:new' } })).toBe(0);
+    expect((await db.node.findUniqueOrThrow({ where: { id: one.id } })).seq).toBe(1);
+  });
+});
+
+describe('a merge asks the register which data keys a fold onto a chat root leaves out', () => {
+  let restore: (() => void) | null = null;
+  afterEach(() => { restore?.(); restore = null; });
+
+  async function collidingChatRoots() {
+    const other = await resolvers.Mutation.createMemory(null, { orgRef: orgId, name: 'merge-source' }, as());
+    await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'chats:alpha', name: 'a', nodeType: 'record', data: { stageName: 'src-stage', note: 'from-source' } } });
+    const survivor = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'chats:alpha', name: 'a', nodeType: 'record', data: { title: 'Target' } } });
+    return { other, survivor };
+  }
+  const merge = (sourceId: string) => M.mergeMemories(null, { input: { source: sourceId, target: memory.id, include: ['DATA'] } }, as());
+
+  it('with the composition the engine key stays behind', async () => {
+    const { other, survivor } = await collidingChatRoots();
+    await merge(other.id);
+    expect((await db.node.findUniqueOrThrow({ where: { id: survivor.id } })).data).toEqual({ title: 'Target', note: 'from-source' });
+  });
+
+  it('a composition with no family folds the engine key like any other', async () => {
+    const { other, survivor } = await collidingChatRoots();
+    restore = coreNeeds.clearForTests();
+    coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
+    await merge(other.id);
+    expect((await db.node.findUniqueOrThrow({ where: { id: survivor.id } })).data).toEqual({ title: 'Target', note: 'from-source', stageName: 'src-stage' });
+  });
+
+  it('with the slot empty the merge refuses, and folds nothing', async () => {
+    const { other, survivor } = await collidingChatRoots();
+    restore = coreNeeds.clearForTests();
+    await expect(merge(other.id)).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
+    restore(); restore = null;
+    expect((await db.node.findUniqueOrThrow({ where: { id: survivor.id } })).data).toEqual({ title: 'Target' });
   });
 });

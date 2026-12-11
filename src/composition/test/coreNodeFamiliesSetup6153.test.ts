@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { coreNeeds } from '../../modules/core/needs.js';
-import { assertGenericNodeWriteAllowed, assertNoKeptRecords } from '../../modules/core/lib/ownedNodeFamilies.js';
+import { assertGenericNodeWriteAllowed, assertGenericSeqWriteAllowed, assertNoKeptRecords } from '../../modules/core/lib/ownedNodeFamilies.js';
 
 /** What a read of the slot does while this file is collected, before the setup has loaded the families. */
 const atCollection = ((): unknown => {
@@ -24,12 +24,13 @@ describe("the test setup fills core's slot for the node families", () => {
     const { platformNodeFamilies } = await import('../../modules/platform/lib/ownedNodeFamilies.js');
     expect(coreNeeds.providers().ownedNodeFamilies).toEqual(['platform']);
     expect(coreNeeds.use('ownedNodeFamilies')()).toBe(platformNodeFamilies);
-    expect(platformNodeFamilies.map((family) => family.name)).toEqual(['prompt.boot', 'question']);
+    expect(platformNodeFamilies.map((family) => family.name)).toEqual(['prompt.boot', 'question', 'message', 'chat.root']);
   });
 
-  it('so a door in a test that never loads the composition refuses a compiled boot prompt and a question', () => {
+  it('so a door in a test that never loads the composition refuses a compiled boot prompt, a question and a message\'s seq', () => {
     expect(() => assertGenericNodeWriteAllowed({ role: 'prompt.boot.compiled' }, {}, 'update')).toThrow(/BOOT_PROMPT_COMPILED_WRITE/);
     expect(() => assertNoKeptRecords([{ role: 'question', loc: 'questions:AB' }], 'delete')).toThrow(/Deleting this node is refused/);
+    expect(() => assertGenericSeqWriteAllowed({ nodeType: 'chat-message', seq: 1 }, undefined, 2, 'update')).toThrow(/SEQ_PROTECTED/);
   });
 
   it('a read while the file is collected is refused, never answered with no family', () => {

@@ -106,6 +106,7 @@ src/composition/test/coreNodeFamiliesSetup6153.test.ts	composition
 src/composition/test/coreNodesMoved6153.test.ts	composition
 src/composition/test/coreNodesUsed6153.test.ts	composition
 src/composition/test/coreRecordedCall6153.test.ts	composition
+src/composition/test/coreSharedDataFields6153.test.ts	composition
 src/composition/test/coreNodeFamilyDoors6153.test.ts	composition
 src/composition/test/coreUrnKinds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
@@ -407,6 +408,7 @@ src/modules/auth/lib/auth/personAsThemselves.ts	auth
 src/modules/auth/lib/auth/platformRole.ts	auth
 src/modules/auth/lib/auth/principalProjection.test.ts	auth
 src/modules/auth/lib/auth/principalProjection.ts	auth
+src/modules/auth/lib/auth/pureAppKeyShape.ts	auth
 src/modules/auth/lib/auth/requestPrincipal.ts	auth
 src/modules/auth/lib/auth/requireOrgRole.ts	auth
 src/modules/auth/lib/auth/revokeOrgInvitations.ts	auth
@@ -1930,6 +1932,7 @@ src/modules/platform/api/graphql/schema/resolvers.memoryAppGate.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.memoryGrantGate5404.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.memorySubscriptionGrants329.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.memoryWriteGrant5404.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.mergeChatRootEngineKeys6153.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.multiUserAgent.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.agent.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.mutation.agentClone.ts	platform
@@ -2420,6 +2423,7 @@ src/modules/platform/lib/chatToolTeardown4847.test.ts	platform
 src/modules/platform/lib/chatTurnResults.ts	platform
 src/modules/platform/lib/compiledBootPromptLint.ts	platform
 src/modules/platform/lib/createdAtUtc3196.test.ts	platform
+src/modules/platform/lib/declaredMemoryWideFields.ts	platform
 src/modules/platform/lib/derivedInstallPointer2168.test.ts	platform
 src/modules/platform/lib/derivedSlug5203.test.ts	platform
 src/modules/platform/lib/derivedSlugProbes.ts	platform

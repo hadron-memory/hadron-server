@@ -23,7 +23,8 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import { isPureAppKeyShape, readsInOwnRight } from '../appMemoryLinks.js';
+import { readsInOwnRight } from '../appMemoryLinks.js';
+import { isPureAppKeyShape } from '../../../auth/lib/auth/pureAppKeyShape.js';
 import { isAgentInstalled } from '../appAgent.js';
 import { grantLiveSql } from './live.js';
 import { keyHoldsScope } from '../appKeyScopes/scopes.js';

@@ -14,7 +14,7 @@ import { rig, seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../..
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { isBranchOnlyMemory } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { isPureAppKeyShape } from '../../../lib/appMemoryLinks.js';
+import { isPureAppKeyShape } from '../../../../auth/lib/auth/pureAppKeyShape.js';
 import { BRANCH_GUARDED_FIELDS, withBranchNodeGuard } from '../../../../core/api/graphql/schema/branchNodeFields.js';
 import { branchSqlClause } from '../../../../core/lib/auth/branchRead.js';
 
