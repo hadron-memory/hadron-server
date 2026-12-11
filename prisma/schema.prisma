@@ -7801,6 +7801,15 @@ model AgentTask {
   handBackReasonCode   String?   @map("hand_back_reason_code")
   handBackReasonText   String?   @map("hand_back_reason_text")
   handedBackAt         DateTime? @map("handed_back_at")
+  /// #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"): the waiting mark. Set while
+  /// waitingReason is not null, only on a started task, always with its end time (chk_agent_tasks_waiting_mark). The reason
+  /// (<= 2,000 characters; never put into an event) and the end are set, renewed and cleared by the assignee or whoever may
+  /// assign the task. waitingEndedAt is when the latest wait ended: a clear, or the task leaving `started` or losing its
+  /// assignee (trg_agent_tasks_waiting_mark_end), never later than the end time. While set and not past its end,
+  /// stall.no-progress skips the task; afterwards its window counts from waitingEndedAt or the passed end time.
+  waitingReason        String?   @map("waiting_reason")
+  waitingUntil         DateTime? @map("waiting_until")
+  waitingEndedAt       DateTime? @map("waiting_ended_at")
   tags                 String[]  @default([])
   /// #2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01 References, :09): the task's ordered typed references, a JSON array of
   /// {kind, target, label} (at most 20, chk_agent_tasks_references). Targets are stored as given and never resolved.
@@ -8763,6 +8772,10 @@ model AgentTaskStallSchedule {
   /// that it cannot bring a worker back before the platform raises `alarm.relaunch-stuck`; also that alarm's climb step:
   /// 1 to 10080 (chk_agent_task_stall_schedule_range); null is the default, 60.
   relaunchAlarmMinutes     Int?     @map("relaunch_alarm_minutes")
+  /// #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, "What Can Change") — the latest a task's waiting mark may end,
+  /// in minutes from when it is set; also the end of a mark set with none: 1 to 10080 (chk_agent_task_stall_schedule_range);
+  /// null is the default, 1440 (24 hours).
+  waitingMaxMinutes        Int?     @map("waiting_max_minutes")
   /// #4777 (hrn:node:hadronmemory.com:specs:cor:agt:060:16) — the roles a saturation alarm wakes: whoever manages the App
   /// sets it (setSaturationAlarmWakeRoles). Empty by default, and the platform names no role of its own. Stored trimmed,
   /// lower-cased, de-duplicated and sorted (at most 32 names of 1 to 64 characters, no ':' or whitespace); a worker's role
