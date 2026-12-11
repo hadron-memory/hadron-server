@@ -12,7 +12,7 @@
 import { useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { readFileSync } from 'fs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -21,10 +21,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { STALL_EVENT_TYPE } from './stall.js';
 useTeamEventHorizonTimeout();
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
