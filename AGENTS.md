@@ -16,6 +16,28 @@ Refer to the [README.md](./README.md) for setup and how to run it locally.
 - `prisma/` holds the schema, the migrations and the raw SQL Prisma can't express; `scripts/` holds dev, CI and E2E
   stack scripts. The full table is in `README.md`.
 
+## Modules
+
+The source is split into modules (#6153). The rules, the tools and what to do when a check fails are in
+`scripts/modules/README.md`: read it before a change that adds, moves or connects files across modules.
+
+- **Order.** A module imports only modules below it (`shared` ← `auth` ← `core` ← `platform` ← `proj` ← `team`; the
+  full table is `ALLOWED` in `scripts/modules/report-boundaries.mjs`). No module's source imports `src/composition/`.
+- **Place code by its idea**, in the module the idea belongs to, not in the file that was convenient.
+- **Asking a module above** goes through a slot, hook or event the lower module declares (`needs.ts`,
+  `src/composition/hooks.ts`). A new one is a design decision: raise it before you build it.
+- **Counts may only fall.** `pnpm modules:check` holds before every push. Never raise a number in
+  `scripts/modules/boundary-baseline.tsv`; when one fell, lower it in the same pull request
+  (`node scripts/modules/check-boundaries.mjs --lower`).
+- **Rows travel with files.** A new or moved file has its row in `scripts/modules/map.tsv`, a new Prisma model its
+  owner in `scripts/modules/table-owners.tsv`. No check enforces these: `pnpm modules:report` lists what is missing.
+- **Tests** sit in the folder of the highest module they need and do not `vi.mock` another module's file.
+- **A stand-alone entry point** (a script, a seed, a hand-run job) that uses the shared database client starts with a
+  static `import '<path>/src/composition/hooks.js';`. `pnpm modules:slots` names one that does not.
+
+The `Module Boundaries` workflow runs `modules:check` and `modules:slots` on every pull request. It is not a required
+check, so a red run does not block the merge queue: it is still yours to fix before the merge.
+
 ## Use of Hadron
 
 Hadron is this project's institutional memory — assume it covers things that aren't
@@ -114,7 +136,9 @@ Details (DB table, schema fingerprints, run scoping and cleanup, collation oracl
 pnpm test                     # whole suite in parallel; LEAVES OUT the slow tests (src/shared/test/slowTestList.ts)
 pnpm test src/modules/auth/lib/rateLimit  # naming files/dirs runs their slow tests too; run the files you touch by name
 pnpm test:all                 # everything (what CI and the merge train run); pnpm test:slow = slow tests only
-pnpm tsc --noEmit
+NODE_OPTIONS=--max-old-space-size=12288 pnpm tsc --noEmit -p .   # as CI runs it; a smaller heap runs out
+NODE_OPTIONS=--max-old-space-size=4096 pnpm tsc --noEmit -p tsconfig.scripts.json   # scripts/
+pnpm modules:check            # module boundaries; also pnpm modules:slots and pnpm modules:report
 pnpm db:dev-setup             # sync the dev DB schema without wiping (push + post-push.sql)
 DATABASE_URL='postgresql://holger@localhost:5432/hadron' pnpm tsx prisma/seed.ts   # re-seed without reset
 psql postgresql://holger@localhost:5432/hadron
@@ -174,11 +198,7 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
 - **A run copies its App's owner** (#5077): `app_runs` has `organization_id` XOR `owner_user_id`. The run path takes one
   `OwnerRef` (`requireOwnerRefOf(run)`), never a nullable organization id;
   `src/modules/platform/test/runPathOwnerGuard5077.test.ts` fails on a new `run.organizationId` read.
-- **Module boundaries: a count may only fall** (#6153). `pnpm modules:check` holds, per file, the imports that break
-  the module order (`shared` ← `auth` ← `core` ← `platform` ← `proj` ← `team`), a test's imports of a module above its
-  own, and a test's `vi.mock` of another module's file, against `scripts/modules/boundary-baseline.tsv`. A new tie
-  fails it; what to do instead and how to move a row with a moved file: `scripts/modules/README.md`, "The boundary
-  check". When a number fell, run it with `--lower`.
+- **Module boundaries**: see "Modules" above.
 - **Composite-PK models** (`AgentSubscription`, `AppMember`, `AgentImport`, `AgentOrgGrant`) have no `id`; add new ones
   to `MODELS_WITHOUT_ID` in `src/shared/integrations/db/client.ts`.
 
