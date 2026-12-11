@@ -34,6 +34,7 @@
  * | `nodesMoved` (an effect, several) | `tools/gh` (a committed move is mirrored into the memories' repositories) |
  * | `embeddingSpent` (an effect, optional) | `billing` (the usage unit of the platform's own embedding of a node) |
  * | `recordedCall` (an effect around a call, optional) | `team` (the use record of a host key's call) |
+ * | `urnKinds` (an answer, several) | `platform`, then `proj` (the kinds of thing a URN can name that each owns; a type word is claimed once, checked here at the start) |
  *
  * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
  * |---|---|
@@ -58,6 +59,9 @@ import { recordNodeUsage } from '../modules/analytics/lib/usageRecorder.js';
 import { mirrorMovedNodes } from '../tools/gh/integrations/github/nodesMovedFiller.js';
 import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
 import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
+import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
+import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
+import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
@@ -97,7 +101,8 @@ provideAuthNeeds();
 /**
  * `core`'s slots (`core/needs.ts`). Required: the module above that can hold a memory against its removal, the one that
  * can hold it against a Git mirror or encryption, and the node families the modules above own. Effects: what follows a
- * node read or write, a committed move, an embedding's spend, and the use an App key's call makes of the key.
+ * node read or write, a committed move, an embedding's spend, and the use an App key's call makes of the key. An answer:
+ * the kinds of thing a URN can name that the modules above own.
  */
 export function provideCoreNeeds(): void {
   coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
@@ -107,6 +112,8 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('nodesMoved', 'tools/gh', mirrorMovedNodes);
   coreNeeds.provide('embeddingSpent', 'billing', recordEmbeddingSpend);
   coreNeeds.provide('recordedCall', 'team', recordedKeyCall);
+  coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
+  coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
 }
 
 provideCoreNeeds();
@@ -122,3 +129,7 @@ provideDbClientNeeds();
 // Every register is filled: from here on a slot may be read (`shared/lib/needs.ts`). A process that never gets here
 // and reads a slot is refused, so an optional slot's default is never the answer of a script that forgot this file.
 markNeedsComposed();
+
+// A URN's type word names one kind of thing: the server does not start when two kinds claim one word (`core/needs.ts`,
+// "What a URN can name"). `resolveUrn` refuses the same at every read.
+urnKindsByWord();

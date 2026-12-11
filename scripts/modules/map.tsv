@@ -107,6 +107,7 @@ src/composition/test/coreNodesMoved6153.test.ts	composition
 src/composition/test/coreNodesUsed6153.test.ts	composition
 src/composition/test/coreRecordedCall6153.test.ts	composition
 src/composition/test/coreNodeFamilyDoors6153.test.ts	composition
+src/composition/test/coreUrnKinds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
 src/composition/test/memberDepartureNeed6153.test.ts	composition
@@ -137,6 +138,7 @@ src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
 src/composition/test/registerHooks.ts	composition
+src/composition/test/resolveUrnKinds6153.test.ts	composition
 src/composition/test/resolverKeysOnce6153.test.ts	composition
 src/composition/test/schemaCoordinates6253.ts	composition
 src/composition/test/startServerFixture.guard3066.test.ts	composition
@@ -1386,6 +1388,7 @@ src/modules/core/lib/urnMigration/backfill.test.ts	core
 src/modules/core/lib/urnMigration/backfill.ts	core
 src/modules/core/lib/urnMigration/planV2Urn.test.ts	core
 src/modules/core/lib/urnMigration/planV2Urn.ts	core
+src/modules/core/lib/urnKinds.ts	core
 src/modules/core/lib/userRootedMemories.ts	core
 src/modules/core/lib/userRootedMemoriesLock5890.test.ts	core
 src/modules/core/lib/validateLoc.test.ts	core
@@ -2019,6 +2022,7 @@ src/modules/platform/api/graphql/schema/resolvers.restoreCompileRace4313.test.ts
 src/modules/platform/api/graphql/schema/resolvers.restoreCompiled4244.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.restoreConcurrent2477.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.restoreUnretire3587.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.urnKinds.ts	platform
 src/modules/platform/api/graphql/schema/restoreApprovalLock6263.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.resumeClaim1956.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.resumeExpectedWorker3822.test.ts	platform
@@ -2760,6 +2764,7 @@ src/modules/platform/lib/toolRegistrationKey.ts	platform
 src/modules/platform/lib/unicode/LICENSE.txt	platform
 src/modules/platform/lib/unicode/workerNameData.ts	platform
 src/modules/platform/lib/untrustedContent.ts	platform
+src/modules/platform/lib/urnKinds.ts	platform
 src/modules/platform/lib/webFetch.test.ts	platform
 src/modules/platform/lib/webFetch.ts	platform
 src/modules/platform/lib/webPolls.ts	platform
@@ -3062,6 +3067,7 @@ src/modules/proj/api/graphql/schema/resolvers.teamEventHorizon4316.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.teamReadBudget4455.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.teamReadStatementTimeout4476.test.ts	proj
 src/modules/proj/api/graphql/schema/resolvers.teamSnapshotGrantById3381.test.ts	proj
+src/modules/proj/api/graphql/schema/resolvers.urnKinds.ts	proj
 src/modules/proj/api/graphql/schema/rosterNoFamilyText4401.test.ts	proj
 src/modules/proj/api/graphql/schema/taskIntakeRetired4085.test.ts	proj
 src/modules/proj/api/graphql/schema/taskInvariantsKept4085.test.ts	proj
@@ -3151,6 +3157,7 @@ src/modules/proj/lib/automationTeamSnapshotGrantRow3350.test.ts	proj
 src/modules/proj/lib/runner/tools/taskTools.test.ts	proj
 src/modules/proj/lib/runner/tools/taskTools.ts	proj
 src/modules/proj/lib/runner/tools/teamSnapshotTools.ts	proj
+src/modules/proj/lib/urnKinds.ts	proj
 src/modules/proj/mcp/agentTaskEndConditions6027.test.ts	proj
 src/modules/proj/mcp/agentTaskTools.ts	proj
 src/modules/proj/mcp/agentTaskToolsRefArgs4148.test.ts	proj

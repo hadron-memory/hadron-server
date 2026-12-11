@@ -25,8 +25,6 @@ import { resolveNodeContent } from '../../../../core/lib/includes/resolveNodeCon
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import {
   type Context,
-  type AiServiceConfigRow,
-  aiConfigOwnerOf,
   requireOrgRole,
   requireAgentAccess,
   resolveReadableAgentRef,
@@ -34,14 +32,15 @@ import {
   requireOwnerOrOrgRole,
   resolveOrgScope,
   isPlatformAdmin,
-  readAiServiceConfigByUrn,
-  requireAiConfigOwnerAdmin,
   AGENT_INCLUDE,
   pageArgs,
   pageEnvelope,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
-import { toGqlAiServiceConfig, toGqlAiServiceConfigForPicker, requireAiConfigPickerAccess, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
+import {
+  toGqlAiServiceConfig, toGqlAiServiceConfigForPicker, requireAiConfigPickerAccess, rethrowAiConfigTyped,
+  type AiServiceConfigRow, aiConfigOwnerOf, readAiServiceConfigByUrn, requireAiConfigOwnerAdmin,
+} from './resolvers.helpers.aiConfig.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { pinnedConfigFor } from '../../../../chatbot/lib/chatbotAiConfig.js';
 import { storedChatAiConfigChoice } from '../../../../chatbot/api/graphql/schema/resolvers.chatbotAiConfig.js';

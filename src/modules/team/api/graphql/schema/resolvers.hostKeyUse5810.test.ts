@@ -98,7 +98,7 @@ describe('#5803 a host key calling a door on its own App leaves exactly one Host
     });
   }
 
-  it('resolveUrn hrn:appevent (resolvers.query.node.ts:1241)', async () => {
+  it('resolveUrn hrn:appevent (the appevent kind, proj/api/graphql/schema/resolvers.urnKinds.ts)', async () => {
     const outcome = await outcomeOf(Q.resolveUrn({}, { urn: composeAppEventUrn(app.urn, generateId()) }, keyCtx(hostKey)));
     OUTCOME.set('resolveUrn appevent', outcome);
     expect((await uses(hostKey.id)).map((r) => [r.action, r.refusedCode]), `outcome ${outcome}`).toEqual([['read', null]]);
@@ -114,7 +114,7 @@ describe('#5803 refused reads by a host key leave a HostKeyUse carrying the code
     });
   }
 
-  it('resolveUrn hrn:appevent answers null for another App; the use is still a use (resolvers.query.node.ts:1241)', async () => {
+  it('resolveUrn hrn:appevent answers null for another App; the use is still a use (the appevent kind, proj/api/graphql/schema/resolvers.urnKinds.ts)', async () => {
     await Q.resolveUrn({}, { urn: composeAppEventUrn(otherApp.urn, generateId()) }, keyCtx(hostKey));
     expect((await uses(hostKey.id)).length).toBe(1);
   });

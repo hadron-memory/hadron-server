@@ -7,7 +7,7 @@ import	src/modules/billing/lib/metering/index.ts	1
 import	src/modules/core/api/graphql/schema/branchNodeFields.ts	1
 import	src/modules/core/api/graphql/schema/memoryDelete.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.contentValidationReport.ts	1
-import	src/modules/core/api/graphql/schema/resolvers.helpers.ts	21
+import	src/modules/core/api/graphql/schema/resolvers.helpers.ts	18
 import	src/modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.ts	2
@@ -17,7 +17,7 @@ import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	6
 import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.query.memory.ts	7
-import	src/modules/core/api/graphql/schema/resolvers.query.node.ts	18
+import	src/modules/core/api/graphql/schema/resolvers.query.node.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.recovery.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.scope.ts	3
 import	src/modules/core/controller/operations/beginAssetUpload.ts	1

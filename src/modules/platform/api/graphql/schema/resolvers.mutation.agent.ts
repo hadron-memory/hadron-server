@@ -81,18 +81,18 @@ import {
   resolveReadableAgentRef,
   requireReadableAgent,
   requireOwnerOrOrgRole,
-  aiConfigOwnerOf,
-  requireAiConfigOwnerAdmin,
   resolveRequiredUserRef,
   getAccessibleMemoryIds,
   requireMemoryWriteAccess,
   AGENT_INCLUDE,
   suppliedSlug,
   assertNameNotBlank,
-  readAiServiceConfigByUrn,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRefArg } from './resolvers.helpers.agentInstall.js';
-import { toGqlAiServiceConfig, rethrowAiConfigTyped, assertAiConfigAppOwnerInstalled, lockAiConfigAppOwnerInstalled } from './resolvers.helpers.aiConfig.js';
+import {
+  toGqlAiServiceConfig, rethrowAiConfigTyped, assertAiConfigAppOwnerInstalled, lockAiConfigAppOwnerInstalled,
+  aiConfigOwnerOf, requireAiConfigOwnerAdmin, readAiServiceConfigByUrn,
+} from './resolvers.helpers.aiConfig.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
