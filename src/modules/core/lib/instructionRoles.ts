@@ -4,7 +4,7 @@
  *
  * The platform holds two classes of content: knowledge, which is inert, and instructions for an LLM, which act.
  * Node type `system` is the instruction class and the ROLE names the kind. The kinds are these families, listed
- * once here; the boot-prompt predicates of #5453 live beside them in `bootPrompt.ts`.
+ * once here, in `core`; the boot-prompt predicates of #5453 live in `platform`'s `lib/bootPrompt.ts`.
  *
  * A task is still the runnable capability: `isRunnable` is what makes a node a task for role rules, running and
  * governance. The `task` role is added BESIDE it and removes or weakens no `isRunnable` check. The database holds

@@ -274,6 +274,76 @@ describe('#1061 — writes are recorded on every node-write surface', () => {
   });
 });
 
+// #6153: the sites of `core`'s node doors that record a use and had no pin of their own. Each records against the node
+// and memory it names, after the work, from the request's outer client.
+describe('#6153 — the remaining sites that record a use', () => {
+  const nodeAt = (loc: string) => db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc, memoryId: mem.id } } });
+
+  it('a clone records a read of its source and a write of the copy', async () => {
+    await seedNodes(1, 'cl');
+    const source = await nodeAt('cl-0');
+
+    const copy = await M.cloneNode(null, { sourceRef: source.id, targetUrn: `hrn:node:${mem.urn}:cl-copy` }, asUser());
+
+    const reads = await eventsOfType('read');
+    expect(reads.map((e) => [e.nodeId, e.nodeLoc, e.memoryId])).toEqual([[source.id, 'cl-0', mem.id]]);
+    const writes = await eventsOfType('write');
+    expect(writes.map((e) => [e.nodeId, e.nodeLoc, e.memoryId])).toEqual([[copy.id, 'cl-copy', mem.id]]);
+  });
+
+  it('a merge records a write of its target and a read of a source that stays, and no read of a source it deletes', async () => {
+    await seedNodes(4, 'mg');
+    const [a, b, c, d] = await Promise.all(['mg-0', 'mg-1', 'mg-2', 'mg-3'].map(nodeAt));
+
+    await M.mergeNodes(null, { input: { source: a.id, target: b.id } }, asUser());
+    expect((await eventsOfType('write')).map((e) => [e.nodeId, e.nodeLoc])).toEqual([[b.id, 'mg-1']]);
+    expect((await eventsOfType('read')).map((e) => [e.nodeId, e.nodeLoc])).toEqual([[a.id, 'mg-0']]);
+
+    await M.mergeNodes(null, { input: { source: c.id, target: d.id, deleteSource: true } }, asUser());
+    const writes = await eventsOfType('write', { minCount: 2 });
+    expect(new Set(writes.map((e) => e.nodeId))).toEqual(new Set([b.id, d.id]));
+    expect(await countOfType('read')).toBe(1);
+  });
+
+  it('an edge update and an edge delete each record a write on the SOURCE node', async () => {
+    await seedNodes(2, 'ed');
+    const [src, tgt] = await Promise.all(['ed-0', 'ed-1'].map(nodeAt));
+    const edge = await M.createEdge(null, { sourceRef: src.id, targetRef: tgt.id, name: 'links-to' }, asUser());
+    await eventsOfType('write');
+
+    await M.updateEdge(null, { edgeRef: edge.id, description: 'changed' }, asUser());
+    expect((await eventsOfType('write', { minCount: 2 })).map((e) => e.nodeId)).toEqual([src.id, src.id]);
+
+    await M.deleteEdge(null, { edgeRef: edge.id }, asUser());
+    const writes = await eventsOfType('write', { minCount: 3 });
+    expect(writes.map((e) => [e.nodeId, e.nodeLoc])).toEqual([[src.id, 'ed-0'], [src.id, 'ed-0'], [src.id, 'ed-0']]);
+  });
+
+  it('a revision restore records a write of the restored node', async () => {
+    await M.createNode(null, { input: { memoryRef: mem.id, loc: 'rv', name: 'first', nodeType: 'info', content: 'one' } }, asUser());
+    await M.updateNode(null, { input: { memoryRef: mem.id, loc: 'rv', name: 'second', content: 'two' } }, asUser());
+    const node = await nodeAt('rv');
+    const [revision] = await db.nodeRevision.findMany({ where: { nodeId: node.id }, orderBy: { createdAt: 'asc' } });
+    await eventsOfType('write', { minCount: 2 });
+
+    await M.restoreNodeRevision(null, { nodeRevRef: revision.id }, asUser());
+
+    const writes = await eventsOfType('write', { minCount: 3 });
+    expect(writes).toHaveLength(3);
+    expect(writes.every((e) => e.nodeId === node.id && e.nodeLoc === 'rv' && e.memoryId === mem.id)).toBe(true);
+  });
+
+  it('a move asked only for its plan records nothing', async () => {
+    await seedNodes(1, 'pl');
+    const node = await nodeAt('pl-0');
+
+    await M.planNodeMove(null, { sourceRef: node.id, targetUrn: `hrn:node:${mem.urn}:planned` }, asUser());
+
+    expect((await nodeAt('pl-0')).id).toBe(node.id);
+    expect(await countOfType('write')).toBe(0);
+  });
+});
+
 describe('#1061 — what deliberately does NOT record', () => {
   it('records nothing for an impersonated read — support browsing is not the target user\'s activity', async () => {
     const [loc] = await seedNodes(1, 'imp');

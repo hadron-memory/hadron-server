@@ -102,9 +102,7 @@ import {
 } from '../../../../../shared/integrations/db/provider.js';
 import {
   type Context,
-  ROLE_ORDER,
   requireRole,
-  requireOrgRole,
   isOwnerOrOrgMember,
   canReadApp,
   canReadMemoryRecord,
@@ -124,12 +122,7 @@ import {
 import { loadAiConfigOwners, aiConfigOwnerKey } from '../../../../platform/lib/aiConfigOwner.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
-import {
-  recordNodeRead,
-  recordNodeUsage,
-  toUsageNodeRef,
-  toUsageNodeRefs,
-} from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
@@ -472,7 +465,7 @@ async function finishAppNodes(
   markAdmittedMemories(rows, admitted);
   // #1061 — the App-scoped node list returns full node projections, so each one is a read. Scope is the
   // App's installed-agent memories, established by `appNodesRead`.
-  recordNodeUsage(ctx.db, 'read', toUsageNodeRefs(rows), ctx);
+  nodesUsed(ctx.db, 'read', toNodeRefs(rows), ctx);
   return rows;
 }
 
@@ -1241,7 +1234,7 @@ export const nodeQueries = {
         // unresolvable template reference), and the caller then gets an error
         // instead of content (PR #1062 review — Copilot).
         await decryptNodesBatch(ctx.db, [node]);
-        recordNodeRead(ctx.db, toUsageNodeRef(node), ctx);
+        nodesUsed(ctx.db, 'read', toNodeRef(node), ctx);
         // Includes and variables resolve in the `Node.content` field (#2041);
         // the row keeps its stored text. `raw` only picks that field's default.
         return raw ? Object.assign(node, { [CONTENT_RAW_DEFAULT]: true }) : node;
@@ -1503,7 +1496,7 @@ export const nodeQueries = {
         const markdown = renderPdfMarkdown({ ...exportNode, edges: readableEdges as unknown as EdgeForGit[] }, sections);
         const { base64, bytes } = await renderMarkdownToPdf(markdown, { title: node.name });
         const leaf = node.loc ? node.loc.split(':').pop() || node.loc : node.name || 'node';
-        recordNodeRead(ctx.db, toUsageNodeRef(node), ctx);
+        nodesUsed(ctx.db, 'read', toNodeRef(node), ctx);
         return {
           format: 'PDF',
           mimeType: 'application/pdf',
@@ -1519,7 +1512,7 @@ export const nodeQueries = {
         { format: fmt, full: full !== false, sections: sections ?? null },
       );
       const leaf = node.loc ? node.loc.split(':').pop() || node.loc : node.name || 'node';
-      recordNodeRead(ctx.db, toUsageNodeRef(node), ctx);
+      nodesUsed(ctx.db, 'read', toNodeRef(node), ctx);
       return {
         format: fmt,
         mimeType,
@@ -1819,7 +1812,7 @@ export const nodeQueries = {
           for (let i = hits.length - 1; i >= 0; i--) if (!kept.has((hits[i]!.node as { id: string }).id)) hits.splice(i, 1);
         }
         markInherited(hits.map((h) => h.node as { memoryId: string }), inheritance.inheritedFrom);
-        recordNodeUsage(ctx.db, 'read', toUsageNodeRefs(hits.map((h) => h.node)), ctx);
+        nodesUsed(ctx.db, 'read', toNodeRefs(hits.map((h) => h.node)), ctx);
       };
 
       // ── No query → filtered list (subsumes `nodes`) ──
@@ -2304,10 +2297,10 @@ export const nodeQueries = {
         // content read, and per-chunk counting would make a node's read count
         // depend on how finely it happens to be chunked). Scoped to the parents
         // on the returned PAGE, so a filtered-out or off-page node records nothing.
-        recordNodeUsage(
+        nodesUsed(
           ctx.db,
           'read',
-          toUsageNodeRefs(parents.filter((p) => pageParentIds.has(p.id))),
+          toNodeRefs(parents.filter((p) => pageParentIds.has(p.id))),
           ctx,
         );
         const passages = chunkHits
@@ -2850,7 +2843,7 @@ export const nodeQueries = {
       // #1061 — one read per node actually RETURNED. Deliberately `nodes` and
       // not `ordered`: a node the byte cap omitted was never handed to the
       // caller, so counting it would credit a read that didn't happen.
-      recordNodeUsage(ctx.db, 'read', toUsageNodeRefs(nodes), ctx);
+      nodesUsed(ctx.db, 'read', toNodeRefs(nodes), ctx);
       markBatchReadNodes(nodes as object[]);
 
       return { nodes, unavailable, truncated, omitted };

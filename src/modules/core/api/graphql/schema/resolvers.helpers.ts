@@ -2,8 +2,8 @@ import { ORG_OWN_INCLUDE } from '../../../../auth/api/graphql/schema/orgInclude.
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { LIST_PAGE_DEFAULT } from '../../../../../shared/api/graphql/listTake.js';
 import { personalAppKeyReadIds } from '../../../../platform/lib/auth/personalAppKeyRead.js';
-import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
+import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { registerOwnRightReader } from '../../../../platform/lib/appMemoryLinks.js';
 import { grantReadReachFor, grantReadReachDetailFor } from '../../../../platform/lib/grants/readGrant.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
@@ -118,7 +118,7 @@ export const CONTENT_RAW_DEFAULT: unique symbol = Symbol('contentRawDefault');
 export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Promise<R>, countOf: (answer: R) => number) =>
   (p: P, a: A, ctx: Context): Promise<R> => {
     const key = appKeyCaller(ctx);
-    return key ? recordedKeyCall(ctx.db, key, 'read', () => door(p, a, ctx), countOf) : door(p, a, ctx);
+    return key ? recordedCallByKey(ctx.db, key, 'read', () => door(p, a, ctx), countOf) : door(p, a, ctx);
   };
 
 /**

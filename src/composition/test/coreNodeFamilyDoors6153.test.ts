@@ -27,7 +27,7 @@
  * the real `restoreNodeRevision`, and holds that the restored node has the type and role it had before the restore
  * asked the register, that the restore does ask it, and that it refuses with the slot empty.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -421,6 +421,7 @@ describe('the sweep of expired anonymous memories leaves one that holds a kept r
 
 describe('a direct read serves a boot-prompt node with its variables as written, as before', () => {
   const server = new ApolloServer<Context>({ typeDefs, resolvers });
+  afterAll(() => server.stop());
   const TEMPLATE = 'Hi {{greeting}} [{{> inc}}]';
   let restore: (() => void) | null = null;
   afterEach(() => { restore?.(); restore = null; });

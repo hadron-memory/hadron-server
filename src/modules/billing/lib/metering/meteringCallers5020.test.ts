@@ -14,7 +14,8 @@ const CALLERS: Record<string, { calls: number; billableAccount: string }> = {
     calls: 1,
     billableAccount: 'the run hop: the owner of the App the run is in, which is the run\'s own organization (spec S3: never the Agent\'s owner)',
   },
-  'src/modules/core/jobs/embedNodes.ts': {
+  // #6153: core's embedding job announces the spend through its slot `embeddingSpent`; billing's filler records it.
+  'src/modules/billing/lib/metering/embeddingSpend.ts': {
     calls: 1,
     billableAccount: 'embedding: the memory\'s organization, none for a memory a person owns (attribution unchanged until section 13 item 3 is ruled); never debited (NEVER_DEBITED_TYPES)',
   },

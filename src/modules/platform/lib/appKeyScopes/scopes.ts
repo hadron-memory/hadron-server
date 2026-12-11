@@ -33,10 +33,8 @@ export const isAppKeyScope = (v: unknown): v is AppKeyScopeName =>
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-/** The calling App key, or null for anyone else. Pure: a person's active-App selection sets `appId` too, so `appKeyId` decides. */
-export function appKeyCaller(ctx: { appKeyId?: string; appId?: string; userId?: string }): { appKeyId: string; appId: string } | null {
-  return ctx.appKeyId && ctx.appId && !ctx.userId ? { appKeyId: ctx.appKeyId, appId: ctx.appId } : null;
-}
+/** The calling App key, or null for anyone else (#6153: defined in `auth`, re-exported here for the callers above it). */
+export { appKeyCaller } from '../../../auth/lib/auth/appKeyCaller.js';
 
 const refuse = (code: string, message: string): never => {
   throw new GraphQLError(message, { extensions: { code } });

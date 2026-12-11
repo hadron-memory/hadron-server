@@ -90,6 +90,10 @@ it.skipIf(!PARALLEL_DBS)('internal#4 deploy, post-push and replay preserve legac
     // then re-enters normal admission and recovers the same ordinary work.
     const child = (crash: boolean) => `
       import { PrismaClient } from ${JSON.stringify(resolve('src/generated/prisma/index.js'))};
+      // #6153: the embedding job announces its spend through core's register, which a process reads only after it has
+      // loaded the composition (as the server and every job entry point do). The composition's graph needs ESM, so the
+      // child is evaluated as a module (--input-type=module).
+      import ${JSON.stringify(resolve('src/composition/hooks.ts'))};
       import { embedNode, embeddingDispatcher, assertEmbeddingObligationsReconciled }
         from ${JSON.stringify(resolve('src/modules/core/jobs/embedNodes.ts'))};
       const db = new PrismaClient();
@@ -110,10 +114,10 @@ it.skipIf(!PARALLEL_DBS)('internal#4 deploy, post-push and replay preserve legac
           console.log(JSON.stringify({ outcome }));
         } finally { await db.$disconnect(); }
       })().catch(() => { console.error('synthetic restart control failed'); process.exitCode = 1; });`;
-    const crashed = await run('pnpm', ['-s', 'tsx', '-e', child(true)], { env, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 });
+    const crashed = await run('pnpm', ['-s', 'tsx', '--input-type=module', '-e', child(true)], { env, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 });
     expect(crashed.stdout).toContain('SYNTHETIC_ENDPOINT_REACHED');
     expect(await db.node.findMany({ where: { id: { in: ids } }, orderBy: { id: 'asc' } })).toEqual(after);
-    const restarted = await run('pnpm', ['-s', 'tsx', '-e', child(false)], { env, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 });
+    const restarted = await run('pnpm', ['-s', 'tsx', '--input-type=module', '-e', child(false)], { env, timeout: 45_000, maxBuffer: 4 * 1024 * 1024 });
     expect(restarted.stdout).toContain('"outcome":"embedded"');
     const recovered = await db.node.findUniqueOrThrow({ where: { id: ids[0] } });
     expect(recovered.embeddingPendingAt).toBeNull();

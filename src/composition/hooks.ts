@@ -30,6 +30,10 @@
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
  * | `beforeMemoryReconfigured` (required) | `platform` (a memory that contains a question log is never git-mirrored or encrypted) |
  * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family: what `core`'s generic node doors refuse and leave out of a copy) |
+ * | `nodesUsed` (an effect, several) | `analytics` (the usage record of a node read or written) |
+ * | `nodesMoved` (an effect, several) | `tools/gh` (a committed move is mirrored into the memories' repositories) |
+ * | `embeddingSpent` (an effect, optional) | `billing` (the usage unit of the platform's own embedding of a node) |
+ * | `recordedCall` (an effect around a call, optional) | `team` (the use record of a host key's call) |
  *
  * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
  * |---|---|
@@ -50,6 +54,10 @@ import { authoredNodeFields } from '../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../modules/platform/lib/workerReferenceError.js';
 import { questionLogBeforeMemoryReconfigured, questionsBeforeMemoryRemoved } from '../modules/platform/lib/questions/memoryContainment.js';
 import { platformOwnedNodeFamilies } from '../modules/platform/lib/ownedNodeFamilies.js';
+import { recordNodeUsage } from '../modules/analytics/lib/usageRecorder.js';
+import { mirrorMovedNodes } from '../tools/gh/integrations/github/nodesMovedFiller.js';
+import { recordEmbeddingSpend } from '../modules/billing/lib/metering/embeddingSpend.js';
+import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
@@ -87,13 +95,18 @@ export function provideAuthNeeds(): void {
 provideAuthNeeds();
 
 /**
- * `core`'s required slots (`core/needs.ts`): the module above that can hold a memory against its removal, the one that
- * can hold it against a Git mirror or encryption, and the node families the modules above own.
+ * `core`'s slots (`core/needs.ts`). Required: the module above that can hold a memory against its removal, the one that
+ * can hold it against a Git mirror or encryption, and the node families the modules above own. Effects: what follows a
+ * node read or write, a committed move, an embedding's spend, and the use an App key's call makes of the key.
  */
 export function provideCoreNeeds(): void {
   coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
   coreNeeds.provide('beforeMemoryReconfigured', 'platform', questionLogBeforeMemoryReconfigured);
   coreNeeds.provide('ownedNodeFamilies', 'platform', platformOwnedNodeFamilies);
+  coreNeeds.provide('nodesUsed', 'analytics', recordNodeUsage);
+  coreNeeds.provide('nodesMoved', 'tools/gh', mirrorMovedNodes);
+  coreNeeds.provide('embeddingSpent', 'billing', recordEmbeddingSpend);
+  coreNeeds.provide('recordedCall', 'team', recordedKeyCall);
 }
 
 provideCoreNeeds();

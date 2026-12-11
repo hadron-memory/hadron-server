@@ -220,3 +220,38 @@ describe('#887 partial indexing (fake client, real disposable DB)', () => {
     expect(await row()).toMatchObject({ embeddingTruncatedChunks: null });
   });
 });
+
+// #6153: the spend of an embedding is recorded once, after the node's marker cleared, with what was sent; never for a
+// node a newer write re-stamped while it embedded, nor for a node that sent nothing.
+describe('#6153 the embedding spend record', () => {
+  it('records one unit: the client, the node, the memory and its organization, the estimated tokens, no output', async () => {
+    await queue(3);
+    expect(await embedNode(db, nodeId, undefined, client)).toBe('embedded');
+    const memory = await db.memory.findUniqueOrThrow({ where: { id: memoryId } });
+    const usage = await db.usageEvent.findMany({ where: { type: 'embedding' } });
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({
+      type: 'embedding', nodeId, nodeLoc: 'target', memoryId, organizationId: memory.organizationId,
+      provider: 'fake', model: 'cap887', tokensIn: 3, tokensOut: 0, keyOwnerType: 'HADRON_SERVER', billableUserId: null,
+    });
+    expect(await row()).toMatchObject({ embeddingPendingAt: null });
+  });
+
+  it('records nothing when a newer write re-stamped the node while it embedded', async () => {
+    await queue(3);
+    client.embed.mockImplementationOnce(async (texts: string[]) => {
+      await db.node.update({ where: { id: nodeId }, data: { embeddingWorkToken: randomUUID() } });
+      return texts.map(() => vector);
+    });
+    expect(await embedNode(db, nodeId, undefined, client)).toBe('skipped');
+    expect(await db.usageEvent.count({ where: { type: 'embedding' } })).toBe(0);
+  });
+
+  it('records nothing when no text was sent', async () => {
+    await db.node.update({ where: { id: nodeId }, data: { content: '', embeddingPendingAt: new Date(), embeddingWorkToken: randomUUID() } });
+    const outcome = await embedNode(db, nodeId, undefined, client);
+    expect(client.embed).not.toHaveBeenCalled();
+    expect(outcome).toBe('embedded');
+    expect(await db.usageEvent.count({ where: { type: 'embedding' } })).toBe(0);
+  });
+});

@@ -382,7 +382,9 @@ describe('the filler', () => {
     expect(keptRecordWhere()).toEqual([{ role: 'first' }, { role: 'second' }]);
     expect(Object.keys(asStoredByFamily({ nodeType: 'info' }, null))).toEqual(['nodeType', 'first', 'second']);
     expect([isOwnerWrittenNode({ role: null }), isKeptRecordRole('second'), isKeptRecordRole('third')]).toEqual([true, true, false]);
-    // Any family that says so of a role is enough; one that makes no such claim says nothing.
+    // A role is read with its variables as written when any family claims it (`first` and `second` each claim their own
+    // name); a role no family claims (`third`, and `claims-nothing`, the name of the family that declares no such
+    // function) is not.
     expect(['first', 'second', 'third', 'claims-nothing'].map(isReadWithVariablesAsWritten)).toEqual([true, true, false, false]);
     // Each family that brings a capture forward does so in turn, the next one reading what the one before wrote.
     expect(broughtForwardByFamily({ nodeType: 'info', role: 'old' })).toEqual({ nodeType: 'info', role: 'old>first>second' });
