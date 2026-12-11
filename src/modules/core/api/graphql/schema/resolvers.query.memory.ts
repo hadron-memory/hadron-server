@@ -29,7 +29,7 @@ import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { grantReadReachFor } from '../../../../platform/lib/grants/readGrant.js';
 import { ownAppMemoryIds } from '../../../../platform/lib/appOwnMemory.js';
 import { activeAgentInstallLicenseIds, isGrantedAgentMemoryRole } from '../../../../platform/lib/appAgent.js';
-import { listableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
 
@@ -570,7 +570,7 @@ export const memoryQueries = {
         // include concealed records. Preserve the helper's unrestricted-set
         // sentinel if supplied; current admin sets retain strict-owner limits.
         const accessibleIds = await getAccessibleMemoryIds(ctx);
-        const installListable = await listableInstallMemoryIds(ctx.db, ctx);
+        const installListable = await memoryAccessRules().installedRow.listable({ db: ctx.db, caller: ctx });
         // DS (Holger, 2026-10-05): the default listing is a membership slice,
         // including for platform admins whose direct-record reach is wider.
         // External AppMembers still discover their own App's readable rows.

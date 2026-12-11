@@ -2,7 +2,7 @@ import type { Memory } from '../../../../../generated/prisma/index.js';
 import { requireOrgAction } from '../../../../auth/lib/auth/orgAction.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
-import { installDeleteAllowed } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { Context } from './resolvers.helpers.js';
 
 /** #5688: the deleteMemory authorization, shared with the caller's capability field. */
@@ -11,7 +11,7 @@ export async function requireMemoryDeleteAccess(authCtx: Context, current: Memor
     // #2044, R45: whoever manages the App (its owner, an OWNER-role member,
     // an org admin) deletes its install memory by hand, also after the App
     // was soft-deleted. Not content access: the record is all this opens.
-    if (!(await installDeleteAllowed(authCtx, current))) {
+    if (!(await memoryAccessRules().installedRow.fencedAudience({ ctx: authCtx, row: current })).delete) {
       throw forbiddenError('Forbidden: only whoever manages the App can delete its install memory');
     }
     return;

@@ -4,10 +4,11 @@
  * composed without `platform` would provide (`src/composition/memoryOnlyAccessRules.ts`).
  *
  * Holds: `platform` fills the slot, in production and in the test setup with the same record; every rule is present
- * with its declared kind, operations and effect; the slot is required, so a composition that fills nothing does not
- * start and every gate function that reaches a rule throws; a process that never loaded the composition is refused;
- * the gate asks each rule with the client it holds (a transaction's, inside one), obeys its answer, and lets what it
- * throws reach the caller unchanged; and the memory-only record answers as it states.
+ * with its declared kind, operations and effect (and the one fence, `writeAuthorityLocks`, with no key); the slot is
+ * required, so a composition that fills nothing does not start and every gate function that reaches a rule throws; a
+ * process that never loaded the composition is refused; the gate asks each rule with the client it holds (a
+ * transaction's, inside one), obeys its answer, and lets what it throws reach the caller unchanged; and the memory-only
+ * record answers as it states.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
@@ -18,10 +19,14 @@ import {
 import { coreNeeds, type MemoryAccessRules } from '../../modules/core/needs.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
-import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
 import {
   getAccessibleMemoryIds, requireMemoryWriteAccess, withoutRequestCaches, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { requireMemoryDeleteAccess } from '../../modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.js';
+import { concealWriteBeyondRead, INSTALL_CONCEALED } from '../../modules/core/api/graphql/schema/installConcealment.js';
+import { deleteMemoryInTx } from '../../modules/core/api/graphql/schema/memoryDelete.js';
+import { resolvers } from '../api/graphql/schema/resolvers.js';
 import { getOrgReadableMemoryIds } from '../../modules/core/lib/auth/orgReadableMemory.js';
 import { platformAccessRules, platformMemoryAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { MEMORY_ONLY_ACCESS_RULES, memoryOnlyAccessRules } from '../memoryOnlyAccessRules.js';
@@ -33,10 +38,25 @@ let restore: (() => void) | null = null;
 let run: AuthContext;
 
 const userAuth = (id: string, roles: string[] = ['READER']) => ({ userId: id, roles, clientId: `user:${id}` }) as AuthContext;
-const ctxOf = (auth: AuthContext) => ({ db, ...auth }) as unknown as Context;
+const ctxOf = (auth: AuthContext, extra: Partial<Context> = {}) => ({ db, ...auth, ...extra }) as unknown as Context;
 const admin = () => userAuth(w.admin!);
 const padmin = () => userAuth(w.padmin!, ['ADMIN']);
 const selected = () => ({ ...userAuth(w.owner!), apiKeyId: generateId(), appId: w.app! }) as AuthContext;
+/** The App's participant (an org contributor): reads the installed row, manages nothing. */
+const participant = () => userAuth(w.owner!);
+/** The organization's admin, under the App's selection: the App-keyed branch of the GraphQL write gate. */
+const adminInApp = () => ({ ...userAuth(w.admin!), apiKeyId: generateId(), appId: w.app! }) as AuthContext;
+const preflight = { installWritePreflight: true } as Partial<Context>;
+const Q = resolvers.Query as unknown as Record<string, (...args: unknown[]) => Promise<{ items: Array<{ id: string }> }>>;
+const listed = async (ctx: Context) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
+const installRow = () => db.memory.findUniqueOrThrow({ where: { id: w.install! } });
+const written = () => ({ id: generateId(), memoryId: w.install!, loc: 'x', name: 'title', content: 'secret' });
+/** Deletes the installed row in a transaction that is always rolled back; the lock is the transaction's first statements. */
+const deleteRolledBack = async (auth: AuthContext) => {
+  const rollback = new Error('rollback');
+  await expect(db.$transaction((tx) => deleteMemoryInTx(tx, ctxOf(auth), w.install!, async () => { throw rollback; }), { timeout: 60_000 }))
+    .rejects.toBe(rollback);
+};
 const allowed = async (p: Promise<unknown>) => { try { await p; return true; } catch { return false; } };
 
 async function mem(name: string, data: Record<string, unknown>): Promise<string> {
@@ -59,6 +79,15 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['strictOwnerHold.ownerHolds, MCP canWriteToMemory', () => canWriteToMemory(db, run, w['in-app']!)],
   ['strictOwnerHold.ownerHolds, MCP canReadMemory', () => canReadMemory(db, run, w['in-app']!)],
   ['strictOwnerHold.batch, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, run, [w.legacy!])],
+  ['installedRow.audience, MCP canReadMemory', () => canReadMemory(db, participant(), w.install!)],
+  ['installedRow.readable, MCP getMemoryAccess', () => getMemoryAccess(db, participant())],
+  ['installedRow.readable, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(participant()), w.install!)],
+  ['installedRow.fencedAudience, GraphQL requireMemoryWriteAccess, the user branch', () => requireMemoryWriteAccess(ctxOf(admin(), preflight), w.install!)],
+  ['installedRow.fencedAudience, GraphQL requireMemoryWriteAccess, the App-keyed branch', () => requireMemoryWriteAccess(ctxOf(adminInApp(), preflight), w.install!)],
+  ['installedRow.fencedAudience, requireMemoryDeleteAccess', async () => requireMemoryDeleteAccess(ctxOf(admin()), await installRow())],
+  ['installedRow.listable, Query.memories', () => Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctxOf(admin()))],
+  ['installedRow.audience, concealWriteBeyondRead', () => concealWriteBeyondRead(ctxOf(participant()), written())],
+  ['writeAuthorityLocks.first, deleteMemoryInTx', () => db.$transaction((tx) => deleteMemoryInTx(tx, ctxOf(admin()), w.install!, async () => {}), { timeout: 60_000 })],
 ];
 
 beforeAll(async () => {
@@ -79,6 +108,8 @@ beforeAll(async () => {
   await db.agentSubscription.create({ data: { userId: w.owner!, agentId: w.agent, activatedAt: new Date() } });
   await mem('legacy', { class: 'personal', userId: w.owner, organizationId: org.id, userMemoryOfAgentId: w.agent });
   await mem('in-app', { class: 'personal', userId: w.owner, organizationId: org.id, appId: w.app, userMemoryOfAgentId: w.agent });
+  // The App's install memory of its Agent: read by its participants, written (fenced) and deleted by its managers.
+  await mem('install', { class: 'system', appId: w.app, installOfAgentId: w.agent, isInstallMemory: true, organizationId: org.id });
   run = runAuthContext({ id: generateId(), appId: w.app, userId: w.owner!, organizationId: org.id });
 });
 
@@ -99,12 +130,16 @@ afterAll(async () => {
 const KEYS = {
   definitionManagers: { kind: 'system-row', operation: ['write', 'read', 'record'], effect: 'widens' },
   strictOwnerHold: { kind: 'strict-owner-row', operation: ['read', 'write'], effect: 'narrows' },
+  installedRow: { kind: 'installed-row', operation: ['read', 'write', 'delete', 'list'], effect: 'replaces' },
 };
 const MEMBERS = {
   definitionManagers: ['manages', 'managed', 'personOwnedDefinition'],
   strictOwnerHold: ['legacyRowHeld', 'ownerHolds', 'batch'],
+  installedRow: ['audience', 'fencedAudience', 'readable', 'listable'],
+  writeAuthorityLocks: ['first', 'allFirst', 'anchors'],
 };
-const keysOf = (rules: MemoryAccessRules) => Object.fromEntries(Object.entries(rules).map(([name, rule]) => {
+/** The keys of the record's rules; the one fence (`writeAuthorityLocks`) is no rule and states none. */
+const keysOf = (rules: MemoryAccessRules) => Object.fromEntries(Object.entries(rules).filter(([, rule]) => 'kind' in rule).map(([name, rule]) => {
   const { kind, operation, effect } = rule as { kind: string; operation: readonly string[]; effect: string };
   return [name, { kind, operation, effect }];
 }));
@@ -127,12 +162,14 @@ describe('who fills the access rules', () => {
     expect(coreNeeds.use('memoryAccessRules')).toBe(platformAccessRules);
     expect(keysOf(platformMemoryAccessRules)).toEqual(KEYS);
     expect(membersOf(platformMemoryAccessRules)).toEqual(MEMBERS);
+    expect(Object.keys(platformMemoryAccessRules.writeAuthorityLocks)).toEqual(MEMBERS.writeAuthorityLocks);
   });
 
   it('the memory-only record states the same rules with the same keys', () => {
     expect(memoryOnlyAccessRules()).toBe(MEMORY_ONLY_ACCESS_RULES);
     expect(keysOf(MEMORY_ONLY_ACCESS_RULES)).toEqual(KEYS);
     expect(membersOf(MEMORY_ONLY_ACCESS_RULES)).toEqual(MEMBERS);
+    expect(Object.keys(MEMORY_ONLY_ACCESS_RULES.writeAuthorityLocks)).toEqual(MEMBERS.writeAuthorityLocks);
   });
 });
 
@@ -174,6 +211,18 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
         ownerHolds: (ask) => { clients.push(ask.db); return p.strictOwnerHold.ownerHolds(ask); },
         batch: (ask) => { clients.push(ask.db); return p.strictOwnerHold.batch(ask); },
       },
+      installedRow: {
+        ...p.installedRow,
+        audience: (ask) => { clients.push(ask.db); return p.installedRow.audience(ask); },
+        fencedAudience: (ask) => { clients.push(ask.ctx.db); return p.installedRow.fencedAudience(ask); },
+        readable: (ask) => { clients.push(ask.db); return p.installedRow.readable(ask); },
+        listable: (ask) => { clients.push(ask.db); return p.installedRow.listable(ask); },
+      },
+      writeAuthorityLocks: {
+        first: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.first(ask); },
+        allFirst: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.allFirst(ask); },
+        anchors: (ask) => { clients.push(ask.db); return p.writeAuthorityLocks.anchors(ask); },
+      },
     };
   }
   const swap = (rules: MemoryAccessRules) => {
@@ -198,17 +247,38 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       expect(await canWriteToMemory(c, run, w.legacy!)).toBe(true);
       expect(await canReadMemory(c, run, w['in-app']!)).toBe(true);
       expect([...await filterReadableMemoryIds(c, run, [w.legacy!, w['in-app']!])].sort()).toEqual([w.legacy!, w['in-app']!].sort());
+      const asked = clients.length;
+      expect(await canReadMemory(c, participant(), w.install!)).toBe(true);
+      expect((await getMemoryAccess(c, participant())).get(w.install!)).toBe('READ_ONLY');
+      expect(await getAccessibleMemoryIds(withoutRequestCaches(ctxOf(participant()), tx), w.install!)).toEqual([w.install]);
+      await requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin()), tx), w.install!);
+      await requireMemoryDeleteAccess(withoutRequestCaches(ctxOf(admin()), tx), await c.memory.findUniqueOrThrow({ where: { id: w.install! } }));
+      expect(await listed(withoutRequestCaches(ctxOf(admin()), tx))).toContain(w.install);
+      expect(await concealWriteBeyondRead(withoutRequestCaches(ctxOf(participant()), tx), written())).not.toHaveProperty(INSTALL_CONCEALED);
+      expect(clients.length - asked).toBeGreaterThanOrEqual(7);
       throw rollback;
     }, { timeout: 60_000 })).rejects.toBe(rollback);
-    expect(clients.length).toBeGreaterThanOrEqual(10);
+    expect(clients.length).toBeGreaterThanOrEqual(17);
     expect(clients.every((c) => c === txClient)).toBe(true);
+  });
+
+  it('the fence is asked with the transaction it locks in, as that transaction\'s first statements', async () => {
+    const clients: unknown[] = [];
+    swap(spying(clients));
+    let txClient: unknown;
+    const rollback = new Error('rollback');
+    await expect(db.$transaction(async (tx) => {
+      txClient = tx;
+      await deleteMemoryInTx(tx, ctxOf(admin()), w.install!, async () => { throw rollback; });
+    }, { timeout: 60_000 })).rejects.toBe(rollback);
+    expect(clients).toEqual([txClient]);
   });
 
   it('a batch read asks the strict owner\'s hold once for the batch and never row by row; a point read asks the point forms', async () => {
     const asked: string[] = [];
     const p = platformMemoryAccessRules.strictOwnerHold;
     swap({
-      definitionManagers: platformMemoryAccessRules.definitionManagers,
+      ...platformMemoryAccessRules,
       strictOwnerHold: {
         ...p,
         legacyRowHeld: (ask) => { asked.push('legacyRowHeld'); return p.legacyRowHeld(ask); },
@@ -239,12 +309,58 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     expect(await canReadMemory(db, selected(), w['in-app']!)).toBe(true);
   });
 
+  it('a no from the rule that replaces is the gate\'s answer at each place it is asked; a yes is too', async () => {
+    const yes = async () => [
+      await canReadMemory(db, participant(), w.install!),
+      (await getMemoryAccess(db, participant())).get(w.install!) ?? null,
+      (await getAccessibleMemoryIds(ctxOf(participant()), w.install!)).includes(w.install!),
+      await allowed(requireMemoryWriteAccess(ctxOf(admin(), preflight), w.install!)),
+      await allowed(requireMemoryWriteAccess(ctxOf(adminInApp(), preflight), w.install!)),
+      await allowed(requireMemoryDeleteAccess(ctxOf(admin()), await installRow())),
+      (await listed(ctxOf(admin()))).includes(w.install!),
+      INSTALL_CONCEALED in await concealWriteBeyondRead(ctxOf(participant()), written()),
+    ];
+    expect(await yes()).toEqual([true, 'READ_ONLY', true, true, true, true, true, false]);
+    swap(MEMORY_ONLY_ACCESS_RULES);
+    expect(await yes()).toEqual([false, null, false, false, false, false, false, true]);
+  });
+
+  it('each member is obeyed at its own place: only that member says no', async () => {
+    const p = platformMemoryAccessRules;
+    const none = { read: false, record: false, write: false, delete: false };
+    const only = (installedRow: Partial<MemoryAccessRules['installedRow']>) => swap({ ...p, installedRow: { ...p.installedRow, ...installedRow } });
+    only({ audience: async () => none });
+    expect(await canReadMemory(db, participant(), w.install!)).toBe(false);
+    expect(INSTALL_CONCEALED in await concealWriteBeyondRead(ctxOf(participant()), written())).toBe(true);
+    expect((await getMemoryAccess(db, participant())).get(w.install!)).toBe('READ_ONLY');
+    restore!();
+    only({ readable: async () => [] });
+    expect((await getMemoryAccess(db, participant())).get(w.install!)).toBeUndefined();
+    expect(await getAccessibleMemoryIds(ctxOf(participant()), w.install!)).toEqual([]);
+    expect(await canReadMemory(db, participant(), w.install!)).toBe(true);
+    restore!();
+    only({ fencedAudience: async () => ({ read: true, record: true, write: false, delete: true }) });
+    expect(await allowed(requireMemoryWriteAccess(ctxOf(admin(), preflight), w.install!))).toBe(false);
+    expect(await allowed(requireMemoryWriteAccess(ctxOf(adminInApp(), preflight), w.install!))).toBe(false);
+    expect(await allowed(requireMemoryDeleteAccess(ctxOf(admin()), await installRow()))).toBe(true);
+    restore!();
+    only({ fencedAudience: async () => ({ read: true, record: true, write: true, delete: false }) });
+    expect(await allowed(requireMemoryDeleteAccess(ctxOf(admin()), await installRow()))).toBe(false);
+    expect(await allowed(requireMemoryWriteAccess(ctxOf(admin(), preflight), w.install!))).toBe(true);
+    restore!();
+    only({ listable: async () => [] });
+    expect(await listed(ctxOf(admin()))).not.toContain(w.install);
+    expect(await getAccessibleMemoryIds(ctxOf(admin()), w.install!)).toEqual([w.install]);
+  });
+
   it('what a rule throws reaches the gate\'s caller unchanged', async () => {
     const fault = new Error('rule fault');
     const fail = () => Promise.reject(fault);
     swap({
       definitionManagers: { ...platformMemoryAccessRules.definitionManagers, manages: fail, managed: fail, personOwnedDefinition: fail },
       strictOwnerHold: { ...platformMemoryAccessRules.strictOwnerHold, legacyRowHeld: fail, ownerHolds: fail, batch: fail },
+      installedRow: { ...platformMemoryAccessRules.installedRow, audience: fail, fencedAudience: fail, readable: fail, listable: fail },
+      writeAuthorityLocks: { first: fail, allFirst: fail, anchors: fail },
     });
     for (const [, call] of GATE_CALLS) await expect(call()).rejects.toBe(fault);
   });
@@ -260,5 +376,22 @@ describe('the memory-only record', () => {
     expect(await r.strictOwnerHold.ownerHolds({ db, userId: w.owner!, userMemoryOfAgentId: w.agent! })).toBe(false);
     const batch = await r.strictOwnerHold.batch({ db, appId: w.app!, userId: w.owner!, rows: [] });
     expect([batch.legacyRowHeld(w.agent!), batch.ownerHolds(w.agent!)]).toEqual([false, false]);
+  });
+
+  it('answers that nobody may do anything with an installed row, a platform administrator included, and takes no lock', async () => {
+    const r = MEMORY_ONLY_ACCESS_RULES;
+    const row = await installRow();
+    const none = { read: false, record: false, write: false, delete: false };
+    for (const caller of [padmin(), admin(), participant()]) {
+      expect(await r.installedRow.audience({ db, caller, row })).toEqual(none);
+      expect(await r.installedRow.fencedAudience({ ctx: ctxOf(caller, preflight), row })).toEqual(none);
+      expect(await r.installedRow.readable({ db, caller })).toEqual([]);
+      expect(await r.installedRow.listable({ db, caller })).toEqual([]);
+    }
+    expect(await r.writeAuthorityLocks.anchors({ db, caller: admin(), memoryId: w.install! })).toEqual([]);
+    // Neither form takes a lock or reads: a transaction whose client throws on every use is never touched.
+    const untouchable = new Proxy({}, { get: () => { throw new Error('touched'); } }) as never;
+    await r.writeAuthorityLocks.first({ tx: untouchable, ctx: ctxOf(admin()), memoryId: w.install! });
+    await r.writeAuthorityLocks.allFirst({ tx: untouchable, ctx: ctxOf(admin()), memoryIds: [w.install!] });
   });
 });

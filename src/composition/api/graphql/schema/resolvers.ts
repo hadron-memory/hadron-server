@@ -20,7 +20,7 @@ import { automationPinQueries, automationPinMutations } from '../../../../module
 // `Context` is re-exported so existing importers (mcp/server.ts + the resolver
 // test suite, ~80 files) keep importing it from './resolvers.js' unchanged.
 import { withBranchNodeGuard } from '../../../../modules/core/api/graphql/schema/branchNodeFields.js';
-import { withInstallConcealment } from '../../../../modules/platform/api/graphql/schema/installMemory.js';
+import { withInstallConcealment } from '../../../../modules/core/api/graphql/schema/installConcealment.js';
 import { withInheritedNodeProjection } from '../../../../modules/platform/api/graphql/schema/resolvers.inheritedNode.js';
 import { type Context } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { prProtocolMutations, prProtocolQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.prProtocol.js';

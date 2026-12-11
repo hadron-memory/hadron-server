@@ -81,9 +81,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { readableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
-import { installWriteAllowed } from '../../../../platform/api/graphql/schema/installMemory.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
@@ -1798,7 +1796,7 @@ export async function getAccessibleMemoryIds(
     }
     // #2044: install memories — content for the live App's participants only.
     if (!options?.excludeAppDerived) {
-      for (const id of await readableInstallMemoryIds(ctx.db, ctx)) {
+      for (const id of await memoryAccessRules().installedRow.readable({ db: ctx.db, caller: ctx })) {
         if (!onlyMemoryId || id === onlyMemoryId) accessibleIds.add(id);
       }
     }
@@ -1923,7 +1921,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     // #2044: an install memory has its own write audience; no platform-role
     // shortcut below may reach it (a deleted App's memory takes no write at all).
     if (isInstallMemoryRow(memory)) {
-      if (await installWriteAllowed(ctx, memory)) return;
+      if ((await memoryAccessRules().installedRow.fencedAudience({ ctx, row: memory })).write) return;
       throw memoryWriteForbidden();
     }
     const strictOwner = memory.class === 'personal' || memory.class === 'private';
@@ -1967,7 +1965,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
 
   // #2044: see the App-keyed branch above.
   if (isInstallMemoryRow(memory)) {
-    if (await installWriteAllowed(ctx, memory)) return;
+    if ((await memoryAccessRules().installedRow.fencedAudience({ ctx, row: memory })).write) return;
     throw memoryWriteForbidden();
   }
 

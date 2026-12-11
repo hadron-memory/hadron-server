@@ -4,7 +4,7 @@ import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
-import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { Context } from './resolvers.helpers.js';
 
 /**
@@ -29,7 +29,7 @@ export async function deleteMemoryInTx(
   authorize: (tx: Prisma.TransactionClient, current: Memory) => Promise<void>,
 ): Promise<boolean> {
   // #2044: an install memory's authority before the memory row lock below.
-  await lockInstallAuthorityFirst(tx, ctx, memoryId);
+  await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId });
   // Spec 049 §8.5: a memory hosting a live Channel is not deleted around
   // the Channel — delete the Channel through its own operation first.
   // Checked and tombstoned under the memory-level lock Channel creation

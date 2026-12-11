@@ -1,7 +1,7 @@
 /**
  * #6153: the seeded world and the decision table of the memory access gate pin (`accessGateDecisions6153.test.ts`),
  * moved here unchanged so that further pins of the gate (the register of access rules, `coreAccessRules6153.test.ts`, and
- * the partial table with the memory-only rules, `accessGateMemoryOnlyR3R6.test.ts`) reuse the same world and the same
+ * the partial table with the memory-only rules, `accessGateMemoryOnly6153.test.ts`) reuse the same world and the same
  * decisions. What the world holds and what each column means is written in the pin's header.
  */
 import { randomBytes } from 'node:crypto';

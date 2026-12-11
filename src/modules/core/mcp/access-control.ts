@@ -48,7 +48,6 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/auth/publicKnowledgeRead.js';
 import { userlessRunHoldsMemoryWriteGrant } from '../../platform/lib/grants/writeGrant.js';
 import type { WriteDestination } from '../lib/auth/writeDestination.js';
-import { installMemoryAudience, readableInstallMemoryIds } from '../../platform/lib/auth/installMemory.js';
 import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
@@ -949,7 +948,7 @@ export async function getMemoryAccess(
     for (const { id } of owned) access.set(id, 'READ_WRITE');
 
     // ── #2044: install memories — read for participants, write for managers ──
-    for (const id of await readableInstallMemoryIds(db, auth)) access.set(id, 'READ_ONLY');
+    for (const id of await memoryAccessRules().installedRow.readable({ db, caller: auth })) access.set(id, 'READ_ONLY');
   }
 
   return access;
@@ -1330,7 +1329,7 @@ async function canReadMemoryRow(
   opts: MemoryReadRowOptions = {},
 ): Promise<boolean> {
   // #2044: an install memory's content is its live App's participants alone.
-  if (isInstallMemoryRow(memory)) return (await installMemoryAudience(db, auth, memory)).read;
+  if (isInstallMemoryRow(memory)) return (await memoryAccessRules().installedRow.audience({ db, caller: auth, row: memory })).read;
   // #5398: a pure App key reads its own App's shared app-class memory (the one predicate, READ only). Also above the
   // user-owned branch below, which would refuse a user-owned App's own memory first.
   if (mayBeOwnAppMemory(auth, memory) && (opts.ownAppMemoryIds ?? await ownAppMemoryIds(db, auth, [memory.id])).has(memory.id)) return true;

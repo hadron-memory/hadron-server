@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { nodeFieldNamesFromSdl } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { nodeFieldNamesFromSdl } from './installConcealment.js';
 import { BRANCH_GUARDED_FIELDS, BRANCH_OWN_FIELDS } from './branchNodeFields.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
