@@ -11,14 +11,9 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { noticeText } from './resolvers.agentTickerSubscription.js';
+import * as teamChat from '../../../../platform/api/graphql/schema/resolvers.teamChat.js';
 
 const posted: string[] = [];
-vi.mock('../../../../platform/api/graphql/schema/resolvers.teamChat.js', async (orig) => ({
-  ...(await orig<Record<string, unknown>>()),
-  postSystemNotice: vi.fn(async (_db: unknown, _appId: string, text: string) => { posted.push(text); return true; }),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));
 
 const hex = (n: number) => String.fromCodePoint(n);
 const BIDI = [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f, 0x061c];
@@ -77,6 +72,7 @@ describe('#6205 the posted notice (add and remove)', () => {
   let agentId: string;
   beforeEach(async () => {
     posted.length = 0;
+    vi.spyOn(teamChat, 'postSystemNotice').mockImplementation(async (_db, _appId, text) => { posted.push(text); return true; });
     await cleanDb(db);
     const org = await db.organization.create({ data: { id: generateId(), name: 'Notice', urn: 'notice6205.com' } });
     const owner = await db.user.create({ data: { id: generateId(), githubId: 620501, githubUsername: 'notice-admin' } });
