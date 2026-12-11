@@ -89,7 +89,8 @@ type Row = Record<Column, string>;
 
 /** Stable names → generated ids. Nothing generated reaches the table: rows are keyed by these names. */
 const users: Record<string, string> = {};
-const memories: Record<string, { id: string; urn: string }> = {};
+/** `organizationId` and `visibility` are the seeded row's own: a cross-check reads them, never a fixture's name. */
+const memories: Record<string, { id: string; urn: string; organizationId: string | null; visibility: string | null }> = {};
 const ids: Record<string, string> = {};
 /** Each caller's credential, resolved into the context the gate receives. */
 const callers: Record<string, AuthContext> = {};
@@ -109,7 +110,7 @@ async function memory(name: string, data: Record<string, unknown>): Promise<stri
   const urn = `${String(data.urnRoot)}:${slug}`;
   const { urnRoot: _root, ...rest } = data;
   const row = await db.memory.create({ data: { id: generateId(), name, urn, ...rest } as never });
-  memories[name] = { id: row.id, urn };
+  memories[name] = { id: row.id, urn, organizationId: row.organizationId, visibility: row.visibility };
   return row.id;
 }
 
@@ -475,6 +476,13 @@ except('an explicit MemoryMember reader grant (cor:acl:010:01): membership in th
   'outsider-no-read', ['app-member'], ['g:o1:in-app1']);
 except('the record only, through the AppMember fast path of canReadMemoryRecord (#982): an App\'s own member opens an ' +
   'App-scoped memory\'s RECORD; its nodes stay refused', 'outsider-no-read', ['app-member'], ['k:o1:in-app1']);
+// app-member is a member of app1 and of no organization: what it reads of O1 it reads as a PARTICIPANT of the App.
+except('participation in the App, not membership in its organization: an App member at any role reads and writes the ' +
+  'App\'s TEAM SPACE (#1003 getAppTeamSpaceAccess, #1196 participantTeamSpaceFolds)', 'outsider-no-read', ['app-member'], ['app:team:app1']);
+except('participation in the App: the own system memory of every Agent installed and licensed in an App the user ' +
+  'participates in, READ only (#2206 case 3, participantSystemMemoryFolds)', 'outsider-no-read', ['app-member'], ['sys:agentA']);
+except('participation in the App: a live App\'s install memory is read by the App\'s participants and written by its ' +
+  'managers alone (#2044, installMemoryAudience, cor:agt:040:06)', 'outsider-no-read', ['app-member'], ['install:app1']);
 except('a personal App key (#6055, personalAppKeyReadIds): the key of the owner\'s own person-owned App reads the owner\'s ' +
   'personal reach, READ only', 'free-strict-owner-only', ['key:solo-app'], ['p:free:solo']);
 
@@ -484,9 +492,15 @@ const PLAIN_USERS = ['padmin', 'o1-owner', 'o1-admin', 'o1-contrib', 'o1-reader'
 const READ_COLUMNS: Column[] = ['mR', 'mRx', 'mF', 'gN', 'gRec'];
 const reads = (row: Row) => READ_COLUMNS.some((c) => row[c] === 'Y') || row.mL === 'Y' || row.gL === 'Y';
 const writes = (row: Row) => row.mW === 'Y' || row.gW === 'W' || row.gWp === 'W';
+/** Callers with no membership in O1: a member of O2, a user with none, an App member with none, O2's App key. */
+const OUTSIDERS_OF_O1 = ['o2-contrib', 'nobody', 'app-member', 'key:app2'];
+/** O1's memories that are not PUBLIC, by the seeded rows' owner and visibility (every class, whatever the name). */
+const o1NonPublicMemories = (): string[] =>
+  Object.keys(memories).filter((m) => memories[m]!.organizationId === ids.o1 && memories[m]!.visibility !== 'PUBLIC').sort(byCode);
 
 function checks(table: Table): Check[] {
   const ownerOf: Record<string, string> = { 'p:free:o1': 'o1-contrib', 'pv:free:o1': 'o1-contrib', 'p:free:solo': 'solo' };
+  const o1Judged = new Set(o1NonPublicMemories());
   return [
     // The MCP batch form is the row gate over many ids: it must answer exactly as the point gate.
     { name: 'mcp-batch=point', holds: (_c, _m, r) => r.mF === r.mR },
@@ -505,10 +519,10 @@ function checks(table: Table): Check[] {
     },
     // A soft-deleted membership never authorizes: the departed ADMIN answers exactly as a user with no membership.
     { name: 'departed=nobody', holds: (c, m, r) => c !== 'o1-departed' || JSON.stringify(r) === JSON.stringify(table.get(cellKey('nobody', m))) },
-    // An outsider never reads a non-PUBLIC memory of another organization.
+    // An outsider never reads a non-PUBLIC memory of another organization: every memory whose seeded row is O1's.
     {
       name: 'outsider-no-read',
-      holds: (c, m, r) => !['o2-contrib', 'nobody', 'app-member', 'key:app2'].includes(c) || !m.includes(':o1') || m.includes(':public') || !reads(r),
+      holds: (c, m, r) => !OUTSIDERS_OF_O1.includes(c) || !o1Judged.has(m) || !reads(r),
     },
     // A free-standing personal/private memory is its owner's alone (the owner acting as themself or through their own App selection, session or run).
     {
@@ -562,6 +576,13 @@ describe('#6153 the memory access gate, every decision pinned', () => {
   });
 
   it('the stated invariants hold, with every exception named and explained', () => {
+    // 'outsider-no-read' judges every non-PUBLIC memory O1 owns, of every class: the list is the seeded rows', and a
+    // memory added to the world under O1 changes it here.
+    expect(o1NonPublicMemories()).toEqual([
+      'app:session:app1', 'app:team:app1', 'app:worker:app1', 'g:o1', 'g:o1:in-app1', 'install:app1', 'k:o1:deleted',
+      'k:o1:holding', 'k:o1:in-app-gone', 'k:o1:in-app1', 'k:o1:item-r', 'k:o1:item-rw', 'k:o1:org', 'p:free:o1',
+      'p:in-app-gone', 'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentA', 'sys:agentPub',
+    ]);
     const { unexplained, stale } = crossCheck(table);
     expect(unexplained, `unexplained:\n${unexplained.join('\n')}`).toEqual([]);
     expect(stale, `exceptions that no longer occur:\n${stale.join('\n')}`).toEqual([]);
