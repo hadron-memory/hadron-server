@@ -22,6 +22,8 @@ import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
+import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
+import { projUrnKindList } from '../../modules/proj/lib/urnKinds.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -159,6 +161,13 @@ coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
   }
   return recordedKeyCall(db, caller, use, call, countOf);
 });
+
+// `core`'s answer slot `urnKinds`, the composition's lists under its names and in its order (`platform`, then `proj`).
+// Each list states its kinds' type words and `#data` acceptance and loads a kind's resolver only when a URN of the kind
+// is resolved (`platform/lib/urnKinds.ts`), so importing the lists here loads no resolver graph, and a test's `vi.mock`
+// of a module a resolver calls still applies when the resolver is loaded.
+coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
+coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:

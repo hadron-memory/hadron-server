@@ -29,10 +29,6 @@ import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
 import { type InstallGrantRequestsReport } from '../../../../platform/lib/grants/installRequests.js';
 import { scopeForOperation } from '../../../../platform/lib/emailOperationScopes.js';
 import {
-  AiServiceConfigNotFoundError,
-  type AiConfigOwnerType,
-} from '../../../../platform/lib/aiConfig.js';
-import {
   canReadMemory,
   canWriteToMemory,
   EXPLICIT_REF,
@@ -63,10 +59,6 @@ import {
 } from '../../../lib/edge-conditions/index.js';
 import { entryConditionOf, validateEntryCondition } from '../../../lib/edge-conditions/entryCondition.js';
 import { resolveAgentRef } from '../../../../platform/lib/entityRef/agentRef.js';
-import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
-import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
-import { resolveAiConfigByUrn } from '../../../../platform/lib/entityRef/aiConfigRef.js';
-import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
@@ -1426,105 +1418,6 @@ export async function isOrgMemberOrAdmin(ctx: Context, orgId: string): Promise<b
  * what this returns.
  */
 export { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
-
-/** Row shape shared by the masked mappers below (no key material leaves). */
-export interface AiServiceConfigRow {
-  id: string;
-  name: string;
-  hadronServerId: string | null;
-  organizationId: string | null;
-  appId: string | null;
-  agentId: string | null;
-  provider: string;
-  model: string;
-  apiKeyEncrypted: string | null;
-  apiKeyPreview: string | null;
-  params: unknown;
-  /** #1373 — optional so a row read before the columns existed still maps. */
-  endpoint?: string | null;
-  apiStyle?: string | null;
-  enabled: boolean;
-  createdAt: Date | string;
-  updatedAt?: Date | string | null;
-}
-
-export function aiConfigOwnerOf(c: AiServiceConfigRow): { ownerType: AiConfigOwnerType; ownerId: string } {
-  if (c.appId) return { ownerType: 'APP', ownerId: c.appId };
-  if (c.agentId) return { ownerType: 'AGENT', ownerId: c.agentId };
-  if (c.organizationId) return { ownerType: 'ORGANIZATION', ownerId: c.organizationId };
-  return { ownerType: 'HADRON_SERVER', ownerId: c.hadronServerId! };
-}
-
-/**
- * Resolve + authorize an AI-config owner reference. Platform ADMIN/OWNER
- * for HADRON_SERVER; org ADMIN of the owning org for the other levels
- * (requireOrgRole short-circuits for platform admins). ownerId accepts
- * ID or URN for org/app/agent owners (007 pattern); HADRON_SERVER is
- * ID-only.
- */
-export async function requireAiConfigOwnerAdmin(
-  ctx: Context,
-  ownerType: AiConfigOwnerType,
-  ownerId: string,
-): Promise<{ ownerWhere: Record<string, string>; resolvedOwnerId: string }> {
-  switch (ownerType) {
-    case 'HADRON_SERVER': {
-      if (!isPlatformAdmin(ctx)) throw authorizationDenied();
-      const server = await ctx.db.hadronServer.findUnique({ where: { id: ownerId } });
-      if (!server) throw new AiServiceConfigNotFoundError(`hadron server ${ownerId}`);
-      return { ownerWhere: { hadronServerId: server.id }, resolvedOwnerId: server.id };
-    }
-    case 'ORGANIZATION': {
-      const { id } = await resolveOrgRef(ctx.db, ownerId);
-      await requireOrgRole(ctx, id, 'ADMIN');
-      return { ownerWhere: { organizationId: id }, resolvedOwnerId: id };
-    }
-    case 'APP': {
-      const { id } = await resolveAppRef(ctx.db, ownerId);
-      const app = await ctx.db.app.findUniqueOrThrow({ where: { id } });
-      await requireOwnerOrOrgRole(ctx, app, 'ADMIN');
-      return { ownerWhere: { appId: id }, resolvedOwnerId: id };
-    }
-    case 'AGENT': {
-      // #1944: through the read gate first, so an Agent the caller can't read
-      // answers as absent; the tenant gate below still decides the rest.
-      const agent = await resolveReadableAgentRef(ctx, ownerId);
-      const { id } = agent;
-      // #1787 review (Rook P2-1): the config registry stays on the TENANT gate —
-      // update/test can send the stored key to a caller-chosen endpoint, so for a
-      // user-owned Agent these are owner-only (manage yes, move the key no);
-      // requireAgentAccess is not used here on purpose.
-      await requireOwnerOrOrgRole(ctx, agent, 'ADMIN');
-      return { ownerWhere: { agentId: id }, resolvedOwnerId: id };
-    }
-  }
-}
-
-/**
- * #3857 (V63): read a config by its `hrn:aiconf:` URN behind the SAME gate as
- * the id read (`aiServiceConfig(ref:)`: org ADMIN of the owning org, platform
- * ADMIN/OWNER for a server-owned one), through `requireAiConfigOwnerAdmin`
- * rather than a copy of it.
- *
- * Differs from the id path in one way, on purpose: the names in a URN are
- * guessable (`default`), so a config the caller may not read answers exactly as
- * one that does not exist, null. Only an authorization denial and a
- * name-resolution outcome collapse to null; a fault propagates (cor:api:260:01).
- * Never returns the key: callers project the row through `toGqlAiServiceConfig`
- * or an id.
- */
-export async function readAiServiceConfigByUrn(ctx: Context, ref: string) {
-  const config = await resolveAiConfigByUrn(ctx.db, ref);
-  if (!config) return null;
-  try {
-    const owner = aiConfigOwnerOf(config);
-    await requireAiConfigOwnerAdmin(ctx, owner.ownerType, owner.ownerId);
-    return config;
-  } catch (e) {
-    if (isAuthorizationDenial(e) || refNamesNothing(e, { ambiguousNamesNothing: true })) return null;
-    throw e;
-  }
-}
 
 // ── Uniform find-many surface (#473) — Spec: cor:api:120 ───────────────
 

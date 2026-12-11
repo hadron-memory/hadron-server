@@ -124,10 +124,52 @@
  *   count of the rows its answer carried (null: the use has no count; may answer null). Only a call an App key makes
  *   alone reaches it (`auth`'s `appKeyCaller`); every other caller runs the door directly. The default runs the call and
  *   records nothing. One module answers it.
+ *
+ * ## What a URN can name (an answer)
+ *
+ * The slots above are checks a door cannot act without, and effects that follow its work. The slot below is a third
+ * kind, an ANSWER: what `core` returns depends on it. `Query.resolveUrn` (cor:api:180) turns a URN into the thing it
+ * names, for this caller: `{ kind, id, ... }`, or null. `core` owns the idea "a URN names a kind of thing, told apart by
+ * its type word, and a kind knows how to find its thing for a caller". It resolves the kinds it owns itself (a memory,
+ * a node, a node revision, an organization, a user: `lib/urnKinds.ts` lists their words). A kind a module above owns
+ * (an Agent, an App, a run, a worker, a task, ...) is registered by that module, with its own read gate, and `core`
+ * asks the register for the kind by its type word.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `urnKinds` (several) | Which kinds of thing a URN can name do the modules above own, and how does each find its thing for a caller? | `platform` (`agent`, `eventcode`, `app`, `apprun`, `appkey`, `worker`, `grant`, `aiconf`), then `proj` (`agenttask`, `appevent`) | No module above names anything by URN: a URN of such a kind answers null. |
+ *
+ * **What an empty slot, and a missing kind, answer.** A URN whose type word no kind claims (none registered it, or
+ * nothing fills the slot) answers null, with no error: exactly what `resolveUrn` has always answered for a type word it
+ * does not know (`hrn:nosuchkind:...`). It is the same null a registered kind answers for a thing that does not exist
+ * and for a thing that exists but this caller may not read, so a server composed without `platform` answers a
+ * `hrn:agent:` URN exactly as a full server answers an Agent the caller may not read: it tells nothing apart and is no
+ * existence oracle. A `#data` fragment on such a URN is null too, as on every kind that does not accept one. The slot is
+ * not required (a memory-only server has no such kinds); a process that never loaded the composition is refused at the
+ * read (`NeedsNotComposedError`), as for every slot.
+ *
+ * **What a kind can rely on, and must keep to:**
+ * - A type word is claimed once. Two kinds (of one module or two) that claim the same word, or a kind that claims a
+ *   word `core` resolves itself, are refused with `UrnKindTakenError` (`lib/urnKinds.ts`), which names the word and
+ *   both claimants: at the composition's start, and again at every read, so which kind answers is never decided by
+ *   load order. The word is the URN grammar's (`V2UrnType` of `shared`'s URN package), lower case.
+ * - `core` reads the URN first: a NUL or a lone surrogate names nothing; a fragment other than `#data`, and `#data`
+ *   on a kind that does not say `acceptsDataFragment`, are null; the type word is the scheme's, lower-cased. Then it
+ *   calls `resolveForCaller` once, outside any transaction, with the request's context and the URN as given, without
+ *   its fragment, and the fragment (`'data'` or undefined), and `isOrgMember`, `core`'s own predicate of a live
+ *   membership of the caller in an organization (an impersonation is bounded to its organization; a platform admin is
+ *   a member of every one).
+ * - **The kind carries its own read gate.** It answers `{ kind, id, ... }` only for a thing this caller may read, and
+ *   null both for a thing that does not exist and for one the caller may not read, the same null, with no error: the
+ *   two must not be told apart (cor:api:180:01, cor:api:140:02). Every `visibility` value of the thing is honoured
+ *   (a PUBLIC Agent resolves for any caller). A fault is not an absence: it propagates unchanged (cor:api:260:01).
+ *   `core` adds no error handling of its own: what the kind returns or throws is `resolveUrn`'s answer.
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
+import type { V2UrnType } from '../../shared/lib/urn.js';
 import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
+import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -293,6 +335,41 @@ export type RecordedCall = <T>(
 /** Whether a use read the nodes' content or wrote the nodes. */
 export type NodeUse = 'read' | 'write';
 
+/** What `resolveUrn` answers for a URN that names a thing the caller may read (the GraphQL `UrnResolution`). */
+export interface UrnResolution {
+  kind: string;
+  id: string;
+  memoryId?: string | null;
+  organizationId?: string | null;
+  /** `'data'` when the URN named the `#data` view of its thing. */
+  fragment?: string;
+}
+
+/** A URN as `resolveUrn` read it, handed to the kind its type word names. */
+export interface NamedByUrn {
+  /** The URN as the caller gave it. */
+  urn: string;
+  /** The URN without its fragment. */
+  baseUrn: string;
+  /** `'data'` when the URN carried `#data` (only for a kind that accepts it), else undefined. */
+  fragment: string | undefined;
+  /** Whether the caller is a live member of the organization: an impersonation counts only in its own; a platform admin in every one. */
+  isOrgMember: (orgId: string) => Promise<boolean>;
+}
+
+/** A kind of thing a URN can name that a module above `core` owns. */
+export interface UrnKind {
+  /** The URN grammar's type word for the kind (`hrn:<typeWord>:...`), lower case. Claimed by one kind only. */
+  readonly typeWord: V2UrnType;
+  /** Whether a `#data` fragment names the thing's data view. Absent: a URN of the kind with `#data` is null. */
+  readonly acceptsDataFragment?: boolean;
+  /**
+   * The thing the URN names, behind the kind's own read gate: `{ kind, id, ... }` for a caller who may read it, null
+   * for one who may not AND for a thing that does not exist, the same null. A fault propagates.
+   */
+  resolveForCaller(ctx: Context, named: NamedByUrn): Promise<UrnResolution | null>;
+}
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -309,6 +386,10 @@ export interface CoreNeeds {
   embeddingSpent: (db: PrismaClient, spend: EmbeddingSpend) => Promise<unknown>;
   /** An App key's call to a door, run once by the filler and recorded apart from it; the call's answer and error unchanged. */
   recordedCall: RecordedCall;
+
+  // An answer: see "What a URN can name" above.
+  /** The kinds of thing a URN can name that the filler's module owns. Answers at once; asked on every read of a kind. */
+  urnKinds: Several<() => readonly UrnKind[]>;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -319,4 +400,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   nodesMoved: { several: true },
   embeddingSpent: { otherwise: () => Promise.resolve() },
   recordedCall: { otherwise: (_db, _caller, _use, call) => call() },
+  urnKinds: { several: true },
 });

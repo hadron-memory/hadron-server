@@ -3665,7 +3665,7 @@ export function createMcpServerInstance(
 
   /**
    * #2610 / #3669 — resolve `hrn:eventcode:<root>:<agent-slug>:<code>` to its register
-   * entry: the SAME steps as resolveUrn's eventcode arm (resolvers.query.node.ts),
+   * entry: the SAME steps as resolveUrn's eventcode kind (platform's resolvers.urnKinds.ts),
    * with this surface's gate spellings. The root + slug name the ONE Agent whose
    * system memory holds the entry at `register:<code>` — no nearest-first chain
    * fallthrough (a child's override entry addresses under its own slug). The

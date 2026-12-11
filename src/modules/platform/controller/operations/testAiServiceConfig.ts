@@ -38,7 +38,7 @@
 import { GraphQLError } from 'graphql';
 import type { AiServiceConfig } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { aiConfigOwnerOf, requireAiConfigOwnerAdmin } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { aiConfigOwnerOf, requireAiConfigOwnerAdmin } from '../../api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { AiServiceConfigNotFoundError, validateParamRanges, validateProviderAndParams, type AiConfigOwnerType } from '../../lib/aiConfig.js';
 import {
   defaultEndpoint,
