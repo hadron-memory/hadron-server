@@ -1,5 +1,5 @@
 /**
- * #430: retry only recorded failures. No write intent, cloning, startup pass, or second Git transport.
+ * #430: retry only recorded failures. No new write intent, startup pass, or second Git transport.
  * #425: also apply PENDING captures — REMOVE debts the nodes trigger recorded at delete time, before any
  * attempt — on the next pass, with no backoff wait.
  */
@@ -25,15 +25,15 @@ export const MAX_ATTEMPTS = 10;
 const INTERVAL_MS = 10 * 60_000;
 const MAX_MEMORIES = 20;
 let running = false;
-type DueMemory = { memoryId: string; source: string; memoryUrn: string; orgUrn: string; writeBranch: string | null; dueAt: Date };
+type DueMemory = { memoryId: string; source: string; memoryUrn: string; orgUrn: string; installationId: number | null; writeBranch: string | null; dueAt: Date };
 type DueRow = { nodeId: string; kind: 'WRITE' | 'REMOVE'; removeLoc: string; branch: string };
 
 /**
  * #425 review: settle a skipped memory's CAPTURED debts instead of leaving them PENDING. A capture is due the
- * moment it exists and has no backoff arm, and a skip runs no attempt, so a memory this pass must skip (no local clone, an
+ * moment it exists and has no backoff arm, and a skip runs no attempt, so a memory this pass must skip (no clone and no installation, an
  * invalid stored source) had its PENDING rows selected on EVERY later tick, `validate` reading "waiting for the next mirror
  * sweep" forever. Through the one fenced settle writer they take the shape every other un-runnable obligation already has:
- *  - no local clone: NOT_CLONED, what an ordinary writer's un-cloned attempt records (#430). The debt is KEPT — it backs off,
+ *  - no local clone and no installation: NOT_CLONED. The debt is KEPT — it backs off,
  *    applies when the clone returns, and an un-cloned skip then leaves it byte-identical (#3060);
  *  - an invalid stored source: cleared. The memory is not mirrored (configuration, not a failure), exactly what
  *    withMirrorCheckout settles for an ordinary writer's obligations there.
@@ -42,7 +42,7 @@ type DueRow = { nodeId: string; kind: 'WRITE' | 'REMOVE'; removeLoc: string; bra
  * Not lock-ordered (a skip never takes the checkout lock), so the fence is what keeps it safe, as for a lock-failed settle:
  * a restore cancelling a row between the read and the settle gets at worst one spurious row back (the safe direction; the
  * next attempt's live-owner check clears it). For the no-clone arm that clearing waits for the clone to return, because no
- * attempt runs without one, so the spurious row can persist until then. That is acceptable: this settle's own query below
+ * attempt runs without an installation, so the spurious row can persist until then. That is acceptable: this settle's own query below
  * reads PENDING rows only, so every FAILED and NOT_CLONED row stays untouched, and a settled row says "did not land; the
  * repository may be stale", which is already true of a repository the sweep cannot clone. The number is taken only once
  * a row is found: a skip with nothing
@@ -77,25 +77,25 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
       const afterDueUtc = afterDue ? toNaiveUtc(afterDue) : null;
       const candidates: DueMemory[] = await db.$queryRaw<DueMemory[]>`
         WITH due AS (
-        SELECT m.id AS "memoryId", m.source, m.urn AS "memoryUrn", org.urn AS "orgUrn", m.write_branch AS "writeBranch",
+        SELECT m.id AS "memoryId", m.source, m.urn AS "memoryUrn", org.urn AS "orgUrn", org.github_installation_id AS "installationId", m.write_branch AS "writeBranch",
           MIN(${mirrorDueAtSql({ state: Prisma.sql`o.state`, lastAttemptAt: Prisma.sql`o.last_attempt_at`, attempts: Prisma.sql`o.attempts` })}) AS "dueAt"
         FROM git_mirror_obligations o JOIN memories m ON m.id = o.memory_id JOIN organizations org ON org.id = m.organization_id
         WHERE o.state IN ('PENDING', 'FAILED', 'NOT_CLONED') AND o.attempts < ${MAX_ATTEMPTS}
           AND ${mirrorRetryBranchEligibleSql(Prisma.sql`o.branch`, Prisma.sql`m.write_branch`)}
           AND NOT m.is_encrypted AND m.source IS NOT NULL AND m.organization_id IS NOT NULL AND m.deleted_at IS NULL
           AND ${mirrorDueAtSql({ state: Prisma.sql`o.state`, lastAttemptAt: Prisma.sql`o.last_attempt_at`, attempts: Prisma.sql`o.attempts` })} <= ${toNaiveUtc(now)}::timestamp
-        GROUP BY m.id, m.source, m.urn, org.urn, m.write_branch
+        GROUP BY m.id, m.source, m.urn, org.urn, org.github_installation_id, m.write_branch
         ) SELECT * FROM due
         WHERE (${afterDueUtc}::timestamp IS NULL OR ("dueAt", "memoryId") > (${afterDueUtc}::timestamp, ${afterId}::text))
         ORDER BY "dueAt", "memoryId" LIMIT ${MAX_MEMORIES}`;
       for (const candidate of candidates) {
-        // The sweep never clones (#430) and never touches the network for an invalid stored source. A skipped memory's
+        // Never touch the network for an invalid stored source. A skipped memory's
         // captured debts are settled here rather than left due forever (see settleCapturedOnSkip).
         try { validateMemorySource(candidate.source); } catch {
           await settleCapturedOnSkip(db, candidate, { result: 'cleared' });
           continue;
         }
-        if (!existsSync(join(memoryLocalPath(candidate.orgUrn, candidate.memoryUrn), '.git'))) {
+        if (!candidate.installationId && !existsSync(join(memoryLocalPath(candidate.orgUrn, candidate.memoryUrn), '.git'))) {
           await settleCapturedOnSkip(db, candidate, { result: 'failed', errorClass: 'NOT_CLONED' });
           continue;
         }
