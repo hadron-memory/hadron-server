@@ -41,7 +41,9 @@
  *     initialization error that is not P1001 included) is a real fault and keeps today's
  *     generic handling.
  */
+import type { Response } from 'express';
 import { GraphQLError } from 'graphql';
+import { faultRequestId, logInternalFault } from '../../../shared/lib/internalFault.js';
 import { Prisma } from '../../../generated/prisma/index.js';
 
 /**
@@ -196,6 +198,39 @@ export function isAuthStoreBusyError(error: unknown): error is AuthStoreBusyErro
   return error instanceof AuthStoreBusyError;
 }
 
-// The plain-HTTP render of this fault (`respondAuthStoreBusy`) lives in internalFault.ts, beside
-// the generic envelope it carves out of: it logs the fault under the request id — the driver
-// error parked on `.cause` reaches only that log — and answers 503 retryable. See there.
+/**
+ * #4471: the plain-HTTP render of the typed store-busy fault (the `/graphql/schema`, `/reload`,
+ * `/sessions/:id/outcome` routes see it via `next(err)`). Like `platform`'s respondSessionSuperseded, a
+ * typed auth-path fault is not genericized by the #1789 envelope — the caller must see
+ * AUTH_STORE_BUSY to back off and resend the same key, not read the generic 500 as "bad key".
+ * Unlike the envelope it answers 503 retryable — and (BLIND P2-2) it is no logging blind spot
+ * either: the fault is logged under the request id with the driver error on `.cause` reaching
+ * only that log, exactly as respondInternalFault does, so "countable evidence" holds on this
+ * surface too.
+ *
+ * #4504, on the log/headersSent order (Bradley's "could log twice"): the log fires BEFORE the
+ * headersSent check on purpose — a request whose headers already went out is precisely the one
+ * where the log is the ONLY evidence left, so it must not be skipped. The double-log cannot
+ * happen in this wiring: when headersSent makes this return false, internalFaultErrorHandler's
+ * own headersSent guard delegates via next(err) instead of falling through to
+ * respondInternalFault. That coupling is load-bearing — reorder those checks and the fault logs
+ * twice. Pinned in internalFaultHttp1789.test.ts (exactly one internal_fault line on the
+ * headersSent path).
+ */
+export function respondAuthStoreBusy(res: Response, error: unknown): boolean {
+  if (!isAuthStoreBusyError(error)) return false;
+  const requestId = typeof res.locals?.requestId === 'string' ? res.locals.requestId : faultRequestId();
+  logInternalFault('http', 'auth-store-busy', requestId, error);
+  if (res.headersSent) return false; // Delegate to Express's final handler, as #3818 does.
+  // Normalize at the boundary: instanceof proves the class, not that a subclass or late
+  // mutation kept its extensions intact. The GraphQL boundary reads the same normalizer (#4591).
+  const reason = normalizeAuthStoreBusyReason(error.extensions?.reason);
+  res.status(503).json({
+    error: authStoreBusyMessage(reason),
+    code: 'AUTH_STORE_BUSY',
+    retryable: true,
+    reason,
+    requestId,
+  });
+  return true;
+}

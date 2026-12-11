@@ -5,7 +5,7 @@ import {
 } from './render.js';
 
 const part = (loc: string, name: string, body: string | null, extra: Partial<DocPart> = {}): DocPart => ({
-  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' }, minted: false, ...extra,
+  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' }, ...extra,
 });
 const at = new Date('2026-11-04T10:12:00Z');
 
@@ -133,14 +133,14 @@ describe('the document', () => {
   const feature = part('x:1', 'Feature: F', '# Feature: F\n\nBody.\n\n---\n\n## Where This Came From\n\n- tail');
   it('a part with no closing --- shows its whole body, headings moved down one level', () => {
     const md = renderSpecDocument({ memory: 'o:m', renderedAt: at, feature, links: new Map(), parts: [part('x:1:1', 'Rule: R', '# Rule: R\n\n## Sub\n\ntext')] });
-    expect(md).toContain('## Rule: R [x:1:1]\nApproval: NOT_APPROVED · Mint: unminted\n\n### Sub\n\ntext\n');
+    expect(md).toContain('## Rule: R [x:1:1]\nApproval: NOT_APPROVED\n\n### Sub\n\ntext\n');
   });
   it('a retired part with no superseded-by edge shows only Superseded., and a nested pointer lists its targets', () => {
     const md = renderSpecDocument({
       memory: 'o:m', renderedAt: at, feature, links: new Map(),
       parts: [part('x:1:1', 'Rule: R', 'gone', { superseded: true }), part('x:1:2', 'Rule: S', 'gone', { superseded: true, supersededBy: ['x:1:3', 'x:1:4'] })],
     });
-    expect(md).toContain('[x:1:1]\nApproval: NOT_APPROVED · Mint: unminted\n\nSuperseded.\n');
+    expect(md).toContain('[x:1:1]\nApproval: NOT_APPROVED\n\nSuperseded.\n');
     expect(md).toContain('Superseded by x:1:3, x:1:4.\n');
     expect(md).not.toContain('gone');
   });
@@ -149,4 +149,14 @@ describe('the document', () => {
     expect(renderSpecDocument({ ...input, renderedAt: at })).toBe(renderSpecDocument({ ...input, renderedAt: at }));
     expect(renderSpecDocument({ ...input, renderedAt: new Date(at.getTime() + 3_600_000) })).toContain('rendered 2026-11-04T11:12Z');
   });
+});
+
+// #6252 made the document ignore old mint state; #6253 removed DocPart.minted, so no mint state reaches the renderer.
+it('#6252 document readiness and part lines carry no mint state', () => {
+  const feature = part('x:1', 'Feature: A', 'body');
+  const child = part('x:1:1', 'Rule: R', 'body');
+  const input = { memory: 'example:specs', renderedAt: at, feature, parts: [child], links: new Map() };
+  const plain = renderSpecDocument(input);
+  expect(plain).not.toContain(' minted');
+  expect(plain).not.toContain('Mint:');
 });

@@ -23,7 +23,7 @@
  * so a new entry cannot be half-registered.
  */
 import { GraphQLError as GraphQLErrorClass, Kind, type GraphQLError, type GraphQLFormattedError } from 'graphql';
-import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_CODE, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../../modules/platform/lib/instructionRoles.js';
+import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_CODE, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../../modules/core/lib/instructionRoles.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { faultRequestId, INTERNAL_ERROR_CODE, INTERNAL_ERROR_MESSAGE, logInternalFault } from '../../../shared/lib/internalFault.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';

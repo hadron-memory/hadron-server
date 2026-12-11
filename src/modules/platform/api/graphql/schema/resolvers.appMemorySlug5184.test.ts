@@ -10,9 +10,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { holdInTransaction } from '../../../../../shared/test/lockHold.js';
 import { deadline, waitBlocked, within } from '../../../../../shared/test/lockObserver.js';
 import { generateId } from '../../../../../shared/lib/id.js';

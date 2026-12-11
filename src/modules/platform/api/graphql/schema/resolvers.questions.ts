@@ -45,7 +45,7 @@ import {
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
-import { resolveNodeUrnField } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../../auth/lib/userMerges.js';
 import { generateId } from '../../../../../shared/lib/id.js';

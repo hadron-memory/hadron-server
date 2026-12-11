@@ -15,12 +15,13 @@
  *     never-posted Apps, and is idempotent.
  */
 
-import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { ensureChannelWithRoot, lockMemoryForChannelChange } from './channels.js';
+import { ensureChannelWithRoot } from './channels.js';
+import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { assertLocWritable, LocProtectedError, partitionProtected } from '../../core/lib/protectedLoc.js';
 import { lockAncestorsForCreate, lockLocForWrite } from '../../core/lib/nodeSubtreeLock.js';
 import { backfillChannels } from '../jobs/backfillChannels.js';
@@ -30,12 +31,9 @@ import { generateDataKey } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { deriveEdgeLoc } from '../../core/lib/edgeLoc.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../specs/lib/mintedSpecPermanence.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -429,28 +427,9 @@ describe('protection (S4)', () => {
     }
   });
 
-  it('refuses to archive a structural spec tombstoned after its corpus was minted', async () => {
-    const channels = await Q.channels(null, { filter: { memoryRef: appMem.urn } }, ctx(admin.id));
-    const channel = channels.items.find((item: { loc: string }) => item.loc === 'chats:team')!;
-    const oldMessages = await db.node.findUniqueOrThrow({
-      where: { loc_memoryId: { loc: 'chats:team:messages', memoryId: appMem.id } },
-    });
-    await M.deleteChannel({}, { ref: channel.id }, ctx(admin.id));
-    await createMintMarker(db, appMem.id, { mintedAt: new Date('2026-09-01T00:00:00Z') });
-    await db.node.update({ where: { id: oldMessages.id }, data: {
-      tags: ['spec'], deletedAt: new Date('2026-09-02T00:00:00Z'),
-    } });
 
-    await expect(ensureChannelWithRoot(db, {
-      memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,
-    })).rejects.toMatchObject({ extensions: { code: 'SPEC_MINTED_PERMANENT' } });
-    expect(await db.node.findUniqueOrThrow({ where: { id: oldMessages.id } })).toMatchObject({
-      loc: oldMessages.loc, deletedAt: expect.any(Date), tags: ['spec'],
-    });
-    expect((await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).deletedAt).not.toBeNull();
-  });
 
-  it('can archive a structural spec tombstoned before its corpus was minted', async () => {
+  it('can archive a tombstoned structural spec', async () => {
     const channels = await Q.channels(null, { filter: { memoryRef: appMem.urn } }, ctx(admin.id));
     const channel = channels.items.find((item: { loc: string }) => item.loc === 'chats:team')!;
     const oldMessages = await db.node.findUniqueOrThrow({
@@ -460,7 +439,6 @@ describe('protection (S4)', () => {
     await db.node.update({ where: { id: oldMessages.id }, data: {
       tags: ['spec'], deletedAt: new Date('2026-08-31T00:00:00Z'),
     } });
-    await createMintMarker(db, appMem.id, { mintedAt: new Date('2026-09-01T00:00:00Z') });
 
     await ensureChannelWithRoot(db, {
       memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,
@@ -566,7 +544,7 @@ describe('protection (S4)', () => {
     const lockHeld = new Promise<void>((resolve) => { signalHeld = resolve; });
     const mayRelease = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await mayRelease;
     }, { timeout: 20_000 });
@@ -610,7 +588,7 @@ describe('protection (S4)', () => {
     const lockHeld = new Promise<void>((resolve) => { signalHeld = resolve; });
     const mayRelease = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await mayRelease;
     }, { timeout: 20_000 });
@@ -668,7 +646,7 @@ describe('protection (S4)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -717,7 +695,7 @@ describe('protection (S4)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -828,7 +806,7 @@ describe('protection (S4)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, privateMem.id);
+      await lockMemoryStructure(tx, privateMem.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -1121,7 +1099,7 @@ describe('backfill', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, appMem.id);
+      await lockMemoryStructure(tx, appMem.id);
       signalHeld();
       await release;
       // This transaction stands in for the reuse that won the memory lock

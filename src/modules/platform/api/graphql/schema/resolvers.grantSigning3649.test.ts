@@ -22,7 +22,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { grantSigningFieldResolvers } from './resolvers.grantSigning.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
 import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

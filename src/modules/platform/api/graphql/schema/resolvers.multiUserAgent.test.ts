@@ -5,7 +5,8 @@ import { getPrimaryAgentId } from '../../../lib/appAgent.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { randomBytes } from 'node:crypto';
-import { hashAppKey, resolveAuthContext } from '../../../../auth/middleware/auth.js';
+import { hashAppKey } from '../../../../auth/middleware/auth.js';
+import { resolveAuthContext } from '../../../lib/requestSessionBinding.js';
 import { attributedRequestActivity } from '../../../../analytics/lib/usageRecorder.js';
 import { runSessionReaper } from '../../../jobs/reapSessions.js';
 import { cleanupAnonymousMemories } from '../../../../core/jobs/cleanupAnonymousMemories.js';
@@ -836,7 +837,8 @@ describe('Organization memory listing', () => {
       { ref: orgA.id },
       adminCtx(),
     );
-    const orgMemUrns = org?.memories.map((m: { urn: string }) => m.urn) ?? [];
+    // #6153: the door preloads only the members; the memories come from the field's own resolver, as for a client.
+    const orgMemUrns = (await resolvers.Organization.memories(org!, {}, adminCtx())).map((m: { urn: string }) => m.urn);
     expect(orgMemUrns).toContain('org-a:knowledge');
     expect(orgMemUrns).not.toContain(userMem!.urn);
   });

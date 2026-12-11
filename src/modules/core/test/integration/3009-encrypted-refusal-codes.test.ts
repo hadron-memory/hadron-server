@@ -9,7 +9,7 @@ import { signJwt } from '../../../auth/auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { FR_026_DISCLOSURE } from '../../../../shared/lib/entityRef/errors.js';
 import { sessionKeyCache } from '../../lib/sessionKeyCache.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import { encryptWithSecret } from '../../../platform/test/encryptMemoryWithSecret.js';
 
 vi.mock('@sentry/node', async (original) => ({

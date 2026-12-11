@@ -5,7 +5,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { safeNodeUrnV2 } from './urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -32,7 +32,6 @@ const codeOf = async (p: Promise<unknown>) => {
 };
 const mk = (loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId: mem.id, loc, name: loc, role: 'spec', nodeType: 'info', ...extra } as never });
-const minted = { mintedAt: new Date(), mintedByInfo: 'test' };
 const locsUnder = async (prefix: string) =>
   (await db.node.findMany({ where: { memoryId: mem.id, loc: { startsWith: prefix }, deletedAt: null }, select: { loc: true }, orderBy: { loc: 'asc' } })).map((n) => n.loc);
 
@@ -55,7 +54,7 @@ describe('allocateSpecNode (#1178)', () => {
     const first = await allocate('cor:dmo:060');
     expect(first).toMatchObject({ loc: 'cor:dmo:060:01', isPlaceholder: true });
     expect(await db.node.findFirstOrThrow({ where: { memoryId: mem.id, loc: 'cor:dmo:060:01' } })).toMatchObject({
-      role: 'spec', nodeType: 'info', isPlaceholder: true, content: null, mintedAt: null,
+      role: 'spec', nodeType: 'info', isPlaceholder: true, content: null,
     });
     expect((await allocate('cor:dmo:060', { name: 'Consent' }))).toMatchObject({ loc: 'cor:dmo:060:02', name: 'Consent' });
     expect((await allocate('cor:dmo')).loc).toBe('cor:dmo:010');
@@ -69,45 +68,59 @@ describe('allocateSpecNode (#1178)', () => {
   });
 
   it('parallel allocations all succeed with distinct consecutive numbers, overwriting nothing', async () => {
-    await mk('cor:dmo:060:01', { content: 'KEEP ME', ...minted });
+    await mk('cor:dmo:060:01', { content: 'KEEP ME' });
     const got = await Promise.all(Array.from({ length: 8 }, (_, i) => allocate('cor:dmo:060', { name: `N${i}` })));
     expect(got.map((n) => n.loc).sort()).toEqual(Array.from({ length: 8 }, (_, i) => `cor:dmo:060:0${i + 2}`));
     expect(await db.node.findFirstOrThrow({ where: { memoryId: mem.id, loc: 'cor:dmo:060:01' } })).toMatchObject({ content: 'KEEP ME' });
     for (const n of got) expect((await db.node.findFirstOrThrow({ where: { memoryId: mem.id, loc: n.loc } })).name).toBe(n.name);
   });
 
-  it('never reuses a minted number whose node was soft-deleted', async () => {
-    await mk('cor:dmo:060:07', { ...minted, deletedAt: new Date() });
-    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:08');
+  it('skips the exact location of a tombstone', async () => {
+    await mk('cor:dmo:060:07', { deletedAt: new Date() });
+    expect((await allocate('cor:dmo:060', { after: 6 })).loc).toBe('cor:dmo:060:08');
     expect(await db.node.findFirstOrThrow({ where: { memoryId: mem.id, loc: 'cor:dmo:060:07' } })).toMatchObject({ deletedAt: expect.any(Date) });
   });
 
-  it('counts an archived __deleted-<id> minted sibling toward the floor', async () => {
-    await mk('cor:dmo:060:09__deleted-abc123', { ...minted, deletedAt: new Date() });
-    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:10');
+  it('does not impose a mint floor for an archived sibling', async () => {
+    await mk('cor:dmo:060:09__deleted-abc123', { deletedAt: new Date() });
+    expect((await allocate('cor:dmo:060', { after: 8 })).loc).toBe('cor:dmo:060:09');
   });
 
-  it('never produces the number of a minted node moved out (alias, no node at the loc)', async () => {
-    const moved = await mk('cor:dmo:070:01', minted);
+  it('never produces the number of a node moved out (alias, no node at the loc)', async () => {
+    const moved = await mk('cor:dmo:070:01');
     await db.urnAlias.create({ data: {
       id: generateId(), urn: safeNodeUrnV2(mem.urn, 'cor:dmo:060:05').slice('hrn:node:'.length),
       entityType: 'NODE', entityId: moved.id, reason: 'RENAME',
     } });
-    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:06');
+    expect((await allocate('cor:dmo:060', { after: 4 })).loc).toBe('cor:dmo:060:06');
   });
 
-  it('skips an unminted soft-deleted loc above the minted floor, never resurrecting it', async () => {
-    await mk('cor:dmo:060:03', minted);
+  it('skips a soft-deleted loc above a live sibling, never resurrecting it', async () => {
+    await mk('cor:dmo:060:03');
     const draft = await mk('cor:dmo:060:04', { content: 'old draft', deletedAt: new Date() });
-    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:05');
+    expect((await allocate('cor:dmo:060', { after: 2 })).loc).toBe('cor:dmo:060:05');
     expect(await db.node.findUniqueOrThrow({ where: { id: draft.id } })).toMatchObject({ content: 'old draft', deletedAt: expect.any(Date) });
   });
 
-  it('never produces the number of a live placeholder or live unminted node', async () => {
-    await mk('cor:dmo:060:03', minted);
+  it('never produces the number of a live placeholder or live node', async () => {
+    await mk('cor:dmo:060:03');
     await mk('cor:dmo:060:04', { content: 'draft' });
     await mk('cor:dmo:060:05', { isPlaceholder: true });
-    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:06');
+    expect((await allocate('cor:dmo:060', { after: 2 })).loc).toBe('cor:dmo:060:06');
+  });
+
+  it('#6252 defaults to the lowest free number, skips historical aliases and may reuse an archived number', async () => {
+    await mk('cor:dmo:060:01__deleted-abc123', { deletedAt: new Date() });
+    const moved = await mk('cor:dmo:070:01');
+    await db.urnAlias.create({ data: {
+      id: generateId(), urn: safeNodeUrnV2(mem.urn, 'cor:dmo:060:02').slice('hrn:node:'.length),
+      entityType: 'NODE', entityId: moved.id, reason: 'RENAME',
+    } });
+    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:01');
+    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:03');
+    const purged = await mk('cor:dmo:060:04');
+    await db.node.delete({ where: { id: purged.id } });
+    expect((await allocate('cor:dmo:060')).loc).toBe('cor:dmo:060:04');
   });
 
   it('honours the after floor strictly, the feature grid and the rule-00 exclusion', async () => {
@@ -118,9 +131,9 @@ describe('allocateSpecNode (#1178)', () => {
   });
 
   it('refuses SPEC_NUMBER_SPACE_EXHAUSTED and writes nothing', async () => {
-    await mk('cor:dmo:060:99', minted);
+    await mk('cor:dmo:060:99');
     const before = await db.node.count({ where: { memoryId: mem.id } });
-    expect(await codeOf(allocate('cor:dmo:060'))).toBe('SPEC_NUMBER_SPACE_EXHAUSTED');
+    expect(await codeOf(allocate('cor:dmo:060', { after: 98 }))).toBe('SPEC_NUMBER_SPACE_EXHAUSTED');
     expect(await db.node.count({ where: { memoryId: mem.id } })).toBe(before);
   });
 

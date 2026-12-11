@@ -16,7 +16,7 @@ import { decryptBytesAad } from '../../../../shared/lib/tokenCrypto.js';
 import { unwrapAppKey, stagedValueAad } from './appKeys.js';
 import { changeSnapshotFor, type ChangeRequest } from './changeRequests.js';
 import { signingSurfacePolicy } from '../../../auth/lib/signing/surface.js';
-import { emitEntityUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
 
 export class SecretCeremonyRefused extends Error { constructor() { super('Secret ceremony refused.'); } }

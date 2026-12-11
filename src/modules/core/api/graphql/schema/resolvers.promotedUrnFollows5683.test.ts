@@ -12,7 +12,7 @@ import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { propagateOrgUrnRename } from '../../../../platform/lib/org/propagateOrgUrnRename.js';
 import { renameOwnerNamespacedUrns } from '../../../../platform/lib/ownerUrnRename.js';
 import { mergeUsers } from '../../../../auth/controller/operations/mergeUsers.js';
-import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 
 const ORG = 'follow5683.test';
 const NEW_ORG = 'renamed5683.test';

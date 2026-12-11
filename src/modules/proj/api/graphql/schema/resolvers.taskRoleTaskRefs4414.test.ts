@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { ROLE_TASK_REFS_MAX } from '../../../lib/agentTasks/roleTaskRefs.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';

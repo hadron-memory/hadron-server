@@ -41,8 +41,8 @@ import {
   cleanDb,
   createDbAgentSubscription,
   createDbAppAgent,
-  createDbAppWithKey,
 } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';

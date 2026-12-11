@@ -9,7 +9,7 @@
  * - scope: the #1591 guards stay disabled, and `restoreNode` / `restoreNodeRevision` stay outside the rule (ruling
  *   0220 names only the snapshot restore; cor:spc:010:02's stated limit).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Observe-only: the real functions run. `lockSetCalls` records each acquireLockSet call's keys; `lockOrder` records,
 // in call order, every loc-key helper the resolver imports, so "nothing took a loc key before the union" is checkable.
@@ -37,8 +37,6 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { isMintedSpecPermanenceEnforced } from '../../../../specs/lib/mintedSpecPermanence.js';
-import { setRestorePauseBeforeRetirementCheckForTests } from '../../../../platform/api/graphql/schema/resolvers.mutation.session.js';
 import { ancestorLocs } from '../../../lib/nodeSubtreeLock.js';
 
 const M = resolvers.Mutation as any;
@@ -47,8 +45,6 @@ let orgId: string;
 let agentId: string;
 let memoryId: string;
 
-const MINT = new Date('2026-01-01T00:00:00Z');
-const mintedFields = { mintedAt: MINT, mintedByInfo: 'backfill' };
 const mk = (loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'system', content: `c ${loc}`, tags: [], ...extra } as any });
 const rowOf = (loc: string) => db.node.findFirstOrThrow({ where: { memoryId, loc } });
@@ -89,7 +85,7 @@ describe('#3587 P8 — concealment for a readable, non-ADMIN caller', () => {
     // Precondition: the reader passes the Agent read gate (it is not refused as absent).
     expect((await (resolvers.Query as any).agent({}, { ref: agentId }, rctx))?.id).toBe(agentId);
 
-    await mk('specs:z', mintedFields);
+    await mk('specs:z');
     await mk('notes:plain');
     const rev = await save();
     // Harmless first: nothing in the snapshot would un-retire anything.
@@ -106,86 +102,7 @@ describe('#3587 P8 — concealment for a readable, non-ADMIN caller', () => {
   });
 });
 
-describe('#3587 P2s — a retirement that lands after the auto-save and before the check (leaf, seam-driven)', () => {
-  // Proofs inside the restore, not endpoint proofs: the pause is a test-only seam in restoreRevision between the
-  // auto-save write and the row-locked check. The endpoint races are P2b and P3b in resolvers.restoreUnretire3587.test.ts.
-  afterEach(() => { setRestorePauseBeforeRetirementCheckForTests(null); });
 
-  it('ordering: a retirement COMMITTED in that window is seen (the check reads after the auto-save), and the restore refuses with no auto-save', async () => {
-    const spec = await mk('specs:l', mintedFields); // a leaf: no snapshot loc lies under it, so A never holds key(specs:l)
-    await mk('notes:other');
-    const rev = await save();
-    const revs = await revCount();
-    let reached!: () => void;
-    const atPause = new Promise<void>((r) => { reached = r; });
-    let release!: () => void;
-    const resume = new Promise<void>((r) => { release = r; });
-    setRestorePauseBeforeRetirementCheckForTests(async () => { reached(); await resume; });
-    const a = restore(rev).then(() => null, (e: any) => e);
-    let bCommitted = false;
-    try {
-      await atPause;
-      // B: a real retirement through updateNode, which commits while A is paused (A holds no key or row it needs).
-      // Bounded: if A already holds specs:l's row at the pause (the check ran early), B waits on A, and this fails
-      // fast instead of deadlocking until the test timeout; the finally drains both.
-      const b = M.updateNode({}, { input: { ref: spec.id, tags: ['superseded'] } }, ctx).then(() => { bCommitted = true; });
-      await Promise.race([b, new Promise((r) => setTimeout(r, 5_000))]);
-      expect(bCommitted, 'the retirement committed while the restore was paused (A held no lock it needs)').toBe(true);
-      // Observed before A resumes: a fresh read sees the committed tag.
-      expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).tags).toEqual(['superseded']);
-    } finally {
-      release();
-    }
-    const e = await a;
-    expect(e?.extensions?.code).toBe('RESTORE_WOULD_UNRETIRE_SPEC');
-    expect(e?.extensions?.locs).toEqual(['specs:l']);
-    expect(await revCount()).toBe(revs);
-    expect((await rowOf('specs:l')).tags).toEqual(['superseded']);
-  }, 30_000);
-
-  it('row lock: a retirement HELD OPEN in that window makes the check wait for it, then refuse (a non-locking read would see the old tags and restore)', async () => {
-    const spec = await mk('specs:w', mintedFields);
-    await mk('notes:other');
-    const rev = await save();
-    const revs = await revCount();
-    let reached!: () => void;
-    const atPause = new Promise<void>((r) => { reached = r; });
-    let resumeA!: () => void;
-    const resume = new Promise<void>((r) => { resumeA = r; });
-    setRestorePauseBeforeRetirementCheckForTests(async () => { reached(); await resume; });
-    const a = restore(rev).then(() => null, (e: any) => e);
-    let releaseB!: () => void;
-    const hold = new Promise<void>((r) => { releaseB = r; });
-    let bPid = 0;
-    let b: Promise<unknown> = Promise.resolve();
-    try {
-      await atPause;
-      // B: the retirement's row write, held open on a second connection (an UPDATE takes the row's NO KEY UPDATE lock).
-      b = db.$transaction(async (tx) => {
-        bPid = (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`)[0].pid;
-        await tx.$executeRaw`UPDATE nodes SET tags = ARRAY['superseded']::text[] WHERE id = ${spec.id}`;
-        await hold;
-      }, { timeout: 20_000 });
-      await waitFor(async () => bPid > 0 && (await db.$queryRaw<Array<{ n: bigint }>>`
-        SELECT count(*) AS n FROM pg_locks WHERE pid = ${bPid}::int AND locktype = 'transactionid' AND granted`)[0].n > 0n, 'B to hold its update');
-      resumeA();
-      // A waits on B. Without the check's row lock A would still wait, at a later locked write, but its check would
-      // already have read the old tags and the restore would succeed: the refusal below is what pins the lock.
-      await waitFor(async () => (await db.$queryRaw<Array<{ n: bigint }>>`
-        SELECT count(*) AS n FROM pg_stat_activity WHERE ${bPid}::int = ANY(pg_blocking_pids(pid)) AND query ILIKE '%FOR NO KEY UPDATE%'`)[0].n > 0n,
-        'the retirement check to wait on B');
-    } finally {
-      resumeA();
-      releaseB();
-      await b;
-    }
-    const e = await a;
-    expect(e?.extensions?.code).toBe('RESTORE_WOULD_UNRETIRE_SPEC');
-    expect(e?.extensions?.locs).toEqual(['specs:w']);
-    expect(await revCount()).toBe(revs);
-    expect((await rowOf('specs:w')).tags).toEqual(['superseded']);
-  }, 30_000);
-});
 
 describe('#3587 D2 — standalone createRevision reads outside its transaction', () => {
   it('the snapshot node and edge reads go through the pool, not the transaction client', async () => {
@@ -291,20 +208,18 @@ describe('#3587 D5 — a competing `revisions` insert that takes no `revisions` 
 });
 
 describe('#3587 scope — what the rule leaves alone', () => {
-  it('the two #1591 guards stay disabled', () => {
-    expect(isMintedSpecPermanenceEnforced()).toBe(false);
-  });
 
-  it('restoreNode revives a tombstoned minted retired spec as it is, still retired (not a door of this rule)', async () => {
-    const spec = await mk('specs:t', { ...mintedFields, tags: ['superseded'], deletedAt: new Date() });
+
+  it('restoreNode revives a tombstoned retired spec as it is, still retired (not a door of this rule)', async () => {
+    const spec = await mk('specs:t', { tags: ['superseded'], deletedAt: new Date() });
     await (resolvers.Mutation as any).restoreNode({}, { nodeRef: spec.id }, ctx);
     const row = await rowOf('specs:t');
     expect(row.deletedAt).toBeNull();
     expect(row.tags).toEqual(['superseded']);
   });
 
-  it('restoreNodeRevision may still put back a minted spec\'s pre-retirement tags (cor:spc:010:02 stated limit, ruling 0220 Q5)', async () => {
-    const spec = await mk('specs:h', mintedFields);
+  it('restoreNodeRevision may still put back a spec\'s pre-retirement tags (cor:spc:010:02 stated limit, ruling 0220 Q5)', async () => {
+    const spec = await mk('specs:h');
     await M.updateNode({}, { input: { ref: spec.id, content: 'second' } }, ctx);
     const first = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: spec.id }, orderBy: { revNo: 'asc' } });
     await M.updateNode({}, { input: { ref: spec.id, tags: ['superseded'] } }, ctx);

@@ -4,8 +4,8 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and connections are `platform`'s.
  */
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import type { ToolCalendarEvent } from '../../../lib/emailClient.js';
+import { type Context, requireEmailConnection } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { runEmailOperation, type ToolCalendarEvent, type ToolDriveFile } from '../../../lib/emailClient.js';
 import { requireOrgRole } from '../../../lib/auth/appParticipantRead.js';
 
 /**
@@ -49,4 +49,35 @@ export function mapToolCalendarEvent(e: ToolCalendarEvent) {
     attendees: e.attendees.map((a) => ({ ...a, response: a.response.toUpperCase() })),
     myResponse: e.myResponse ? e.myResponse.toUpperCase() : null,
   };
+}
+
+/**
+ * The one way a resolver runs a mail operation: owner-only gate, then the
+ * spec-002 operation on the provider tool with the TOOL's connection id (a
+ * copy-paste that passed core's row id instead would 404 only in prod —
+ * tests mock the client). Extra input fields (messageId, bodyHtml,
+ * idempotencyKey, …) merge over the routed connectionId.
+ */
+export async function runOwnedEmailOperation<T = Record<string, unknown>>(
+  ctx: Context,
+  connectionRef: string,
+  operation: string,
+  input: Record<string, unknown> = {},
+): Promise<T> {
+  const connection = await requireEmailConnection(ctx, connectionRef, operation);
+  // connectionId is set AFTER the spread so no input field can override the
+  // routed tool connection id (PR-573 Copilot review).
+  return runEmailOperation<T>(connection.provider, operation, {
+    ...input,
+    connectionId: connection.toolConnectionId,
+  });
+}
+
+/**
+ * Map a tool DriveFile (lowercase kind vocabulary on the wire) to the
+ * GraphQL shape (DriveFileKind enum values are uppercase). The ONE mapper
+ * every drive surface uses — the calendar-event mapper's sibling (#749).
+ */
+export function mapToolDriveFile(f: ToolDriveFile) {
+  return { ...f, kind: f.kind.toUpperCase() };
 }

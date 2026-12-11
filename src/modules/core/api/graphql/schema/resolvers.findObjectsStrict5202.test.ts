@@ -9,7 +9,8 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WHERE_MAX_DEPTH, WHERE_MAX_LEAVES } from '../../../lib/retrieval/nodeWhere.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';

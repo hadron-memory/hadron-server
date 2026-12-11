@@ -417,7 +417,7 @@ describe('#4715 the judge takes its agents in ONE pass across all Apps, in the d
   it('two Apps whose named agents sort opposite to the Apps lock the agents in the database\'s order, not App by App', async () => {
     const app2 = (await db.app.create({ data: { id: generateId(), name: 'F App 2', urn: 'f4715.example:app2', organizationId: orgId } })).id;
     // ids that sort differently in the database (en_US collation ignores punctuation first) and in JavaScript (code units).
-    // PRECONDITION: the test database uses that collation (the shared host and CI do, see CLAUDE.md, test-database collation). Under a
+    // PRECONDITION: the test database uses that collation (the shared host and CI do, see AGENTS.md, test-database collation). Under a
     // C collation the two orders agree and this pin cannot tell a database-ordered pass from a JavaScript-ordered one.
     const x = (await db.agent.create({ data: { id: 'ag-2', name: 'x', urn: 'f4715.example:ag-2', organizationId: orgId } })).id;
     const y = (await db.agent.create({ data: { id: 'ag1', name: 'y', urn: 'f4715.example:ag1', organizationId: orgId } })).id;

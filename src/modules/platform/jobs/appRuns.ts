@@ -32,7 +32,7 @@ import { evaluatePolicyChain, parsePolicyLink, type PolicyAction } from '@hadron
 import { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 export { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
-import { emitNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { NoAiConfigAvailableError } from '../lib/aiConfig.js';
 import { recordLlmUsage } from '../../billing/lib/metering/index.js';
 import { CreditsExhaustedError, gateCredit } from '../../billing/lib/metering/gate.js';

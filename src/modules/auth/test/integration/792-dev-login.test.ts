@@ -17,7 +17,7 @@ import { createServer as createHttpServer, request as httpRequest, type Server }
 import { isLocalhostRequest } from '../../auth/devLogin.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;

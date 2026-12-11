@@ -101,10 +101,6 @@ const INHERITED_PROJECTION: Record<string, (value: () => Promise<any>, parent: a
     const s = await value();
     return { state: s.state, approval: null };
   },
-  mintStatus: async (value) => {
-    const s = await value();
-    return { ...s, mintedBy: null, mintedByInfo: null };
-  },
   signatureStatus: async (value) => {
     const s = await value();
     return { state: s.state, signatures: [], integrityProblems: s.integrityProblems };

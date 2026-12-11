@@ -18,7 +18,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { getAppMemoryAccess } from '../../../../core/mcp/access-control.js';
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
-import { emitEntityUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({

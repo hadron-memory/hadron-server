@@ -15,13 +15,14 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createServer } from '../../../../composition/server.js';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../../../core/mcp/access-control.js';
 import { sharedChatKnowledgeMemoryIds } from '../../api/graphql/schema/chat-scope.js';
 import { sessionScopedMemoryIds } from '../../lib/auth/sessionScopedMemoryIds.js';
-import { resolveAssetTargetMemoryId } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { resolveAssetTargetMemoryId } from '../../api/graphql/schema/resolvers.helpers.agentAsset.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { serveAgentBootPrompt } from '../servedBootPrompt.js';
 

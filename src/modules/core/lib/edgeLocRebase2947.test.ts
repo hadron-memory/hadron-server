@@ -8,7 +8,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolveEdgeRef } from './entityRef/edgeRef.js';
 import { EdgeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
-import { safeEdgeUrnV2 } from './urnEmit.js';
+import { safeEdgeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
@@ -19,7 +19,7 @@ let mem: { id: string; urn: string };
 let other: { id: string; urn: string };
 const ctx = (): Context => ({ db, userId: mover.id, roles: ['ADMIN'] });
 const node = (memoryId: string, loc: string) => db.node.create({
-  data: { id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}`, mintedAt: new Date(), mintedByInfo: 'test' },
+  data: { id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}` },
 });
 const nodeUrn = (m: { urn: string }, loc: string) => `hrn:node:${m.urn}:${loc}`;
 const edgeUrn = (m: { urn: string }, loc: string) => safeEdgeUrnV2(m.urn, loc);

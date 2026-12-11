@@ -9,7 +9,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../test/mergeConsent.js';
 import {
   ensureUserPrincipal,
   mintPrincipal,

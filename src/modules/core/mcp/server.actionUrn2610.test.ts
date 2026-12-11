@@ -39,9 +39,10 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppAgent, createDbAppMember, createDbAppWithKey } from '../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { emitNodeUrnV2 } from '../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
@@ -401,13 +402,12 @@ describe('#2711 delta review — D-1 impersonation, D-2 pins', () => {
   });
 
   it('D-2: a globally-ambiguous historical code stays a LOUD refusal (the rethrow)', async () => {
-    // Two minted entries renamed away from the same code leave two aliases
+    // Two entries renamed away from the same code leave two aliases
     // from one address (#697 ambiguity). The arm's contract: the ambiguity
     // escapes rather than folding into the uniform not-found.
     const amb = 'task.amb.duplicated';
     for (const renamed of ['task.amb.first', 'task.amb.second']) {
       const entry = await registerEntry(teamMemoryId, amb);
-      await db.node.update({ where: { id: entry.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
       await M.moveNode(
         {},
         { sourceRef: entry.id, targetUrn: emitNodeUrnV2(teamMemoryUrn, `register:${renamed}`) },

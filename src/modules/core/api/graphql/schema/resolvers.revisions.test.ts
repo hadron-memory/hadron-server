@@ -3,18 +3,15 @@
  */
 import { describe, it, expect, beforeEach, vi, beforeAll, afterAll } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { archivedTombstoneLoc } from '../../../lib/tombstoneArchive.js';
 import { MAX_REVISION_SLOT } from '../../../lib/revisionSlot.js';
 import { revisionStateHashRefreshMarker } from '../../../lib/nodeRevisionSnapshot.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../specs/lib/mintedSpecPermanence.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -499,35 +496,6 @@ describe('Editor lock', () => {
 // #1468 (Codex on #1475) — createAgent may promote an existing memory into an
 // agent's system memory, so a system memory can hold a minted corpus.
 describe('#1468 — minted specs in an agent system memory', () => {
-  const permanent = (e: unknown) =>
-    (e as { extensions?: { code?: string } }).extensions?.code === 'SPEC_MINTED_PERMANENT';
-  /** The mint record the re-keyed guard reads (#5063): a tombstoned, non-spec marker node. */
-  const stamp = () => {
-    const mintedAt = new Date();
-    return createMintMarker(db, systemMemory.id, { mintedAt });
-  };
-
-  it('restoreRevision refuses a snapshot that would drop a live minted spec', async () => {
-    await resolvers.Mutation.createRevision({}, { agentRef: agent.id, description: 'before the spec' }, adminCtx());
-    const spec = await db.node.create({
-      data: { id: generateId(), memoryId: systemMemory.id, loc: 'pas:010', name: 'pas:010', tags: ['spec'] },
-    });
-    await stamp();
-    await expect(resolvers.Mutation.restoreRevision({}, { agentRef: agent.id, revisionLoc: 'revisions:rev-1' }, adminCtx()))
-      .rejects.toSatisfy(permanent);
-    expect(await db.node.findUniqueOrThrow({ where: { id: spec.id } })).toMatchObject({ deletedAt: null });
-  });
-
-  it('restoreRevision refuses restoring a minted spec from a snapshot without its marker', async () => {
-    const n = await db.node.create({ data: { id: generateId(), memoryId: systemMemory.id, loc: 'pas:020', name: 'pas:020' } });
-    await resolvers.Mutation.createRevision({}, { agentRef: agent.id, description: 'unmarked' }, adminCtx());
-    await db.node.update({ where: { id: n.id }, data: { tags: ['spec'], revisionContentHash: revisionStateHashRefreshMarker() } });
-    await stamp();
-    await expect(resolvers.Mutation.restoreRevision({}, { agentRef: agent.id, revisionLoc: 'revisions:rev-1' }, adminCtx()))
-      .rejects.toSatisfy(permanent);
-    expect(await db.node.findUniqueOrThrow({ where: { id: n.id } })).toMatchObject({ tags: ['spec'], deletedAt: null });
-  });
-
   it('control: restoreRevision still restores over an unstamped system memory holding a spec', async () => {
     await resolvers.Mutation.createRevision({}, { agentRef: agent.id, description: 'before the spec' }, adminCtx());
     const spec = await db.node.create({
@@ -537,13 +505,7 @@ describe('#1468 — minted specs in an agent system memory', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).deletedAt).not.toBeNull();
   });
 
-  it('deleteAgent refuses while its system memory holds a minted spec, deleting nothing', async () => {
-    await db.node.create({ data: { id: generateId(), memoryId: systemMemory.id, loc: 'pas:040', name: 'pas:040', role: 'spec' } });
-    await stamp();
-    await expect(resolvers.Mutation.deleteAgent({}, { ref: agent.id }, adminCtx())).rejects.toSatisfy(permanent);
-    expect(await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).toMatchObject({ deletedAt: null });
-    expect(await db.memory.findUniqueOrThrow({ where: { id: systemMemory.id } })).toMatchObject({ deletedAt: null });
-  });
+
 
   it('control: deleteAgent still deletes an agent whose system memory holds no minted spec', async () => {
     expect(await resolvers.Mutation.deleteAgent({}, { ref: agent.id }, adminCtx())).toBe(true);

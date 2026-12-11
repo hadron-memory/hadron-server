@@ -16,12 +16,12 @@ import { handleMcpRequest, createTestableMcpServer } from '../../../../../compos
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import type { Request } from 'express';
 import { GraphQLError } from 'graphql';
-import { internalFaultErrorHandler } from '../../../../../shared/lib/internalFault.js';
+import { internalFaultErrorHandler } from '../../../../../composition/lib/internalFaultErrorHandler.js';
 import { refuseSupersededSession } from '../../../lib/sessionSuperseded.js';
-import { resolveAuthContext, validateSessionBinding } from '../../../../auth/middleware/auth.js';
+import { resolveAuthContext, validateSessionBinding } from '../../../lib/requestSessionBinding.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn() }));

@@ -10,12 +10,13 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { type AuthContext, validateSessionBinding } from '../../auth/middleware/auth.js';
+import { type AuthContext } from '../../auth/middleware/auth.js';
+import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';

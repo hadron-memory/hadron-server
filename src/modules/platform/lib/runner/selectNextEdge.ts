@@ -27,7 +27,7 @@ import {
   type MemoryLayerHandle,
 } from '../../../core/lib/edge-conditions/index.js';
 import { buildPrismaMemoryLayer } from '../../../core/lib/edge-conditions/prisma-memory-layer.js';
-import { emitNodeUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
 export interface FlowSourceNode {
   id: string;

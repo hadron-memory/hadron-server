@@ -16,7 +16,7 @@
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';

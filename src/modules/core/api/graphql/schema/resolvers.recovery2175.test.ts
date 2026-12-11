@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { MemoryNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { encryptNodeFieldsWithKey } from '../../../lib/nodeCrypto.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';
@@ -12,7 +12,7 @@ import { writeNodeToGit } from '../../../../../tools/gh/integrations/github/writ
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { lockMemoryConfigExclusive } from '../../../lib/governedRole.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { acquireLockSet } from '../../../lib/nodeSubtreeLock.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
@@ -328,7 +328,7 @@ describe('single-node restore', () => {
     const holding = new Promise<void>((resolve) => { held = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const blocker = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memoryId);
+      await lockMemoryStructure(tx, memoryId);
       held(); await gate;
     }, { timeout: 15_000 });
     await holding;

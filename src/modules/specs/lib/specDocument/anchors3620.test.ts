@@ -16,7 +16,6 @@ const part = (loc: string, name: string, kind: Kind): DocPart => ({
   superseded: kind === 'superseded',
   supersededBy: kind === 'superseded' ? ['fx:110:replacement'] : [],
   approval: { state: 'NOT_APPROVED' },
-  minted: false,
 });
 
 /** The colliding parts carry no links; an ordinary `fx:110:zz-linker` part, the feature body and its tail link to each. */
@@ -106,7 +105,7 @@ describe('#3620 placeholder and superseded parts together with an ordinary part'
 
   it('a superseded part still shows its anchor and state line; a placeholder shows Placeholder.', () => {
     const rendered = expectAnchors([{ loc: 'fx:110:a-b', kind: 'superseded' }, { loc: 'fx:110:a:b', kind: 'placeholder' }], ['fx-110-a-b', 'fx-110-a-b-2']);
-    expect(rendered).toContain('<a id="fx-110-a-b"></a>\n\n## Rule: Entry [fx:110:a-b]\nApproval: NOT_APPROVED · Mint: unminted\n\nSuperseded by fx:110:replacement.');
-    expect(rendered).toContain('<a id="fx-110-a-b-2"></a>\n\n## Rule: Entry [fx:110:a:b]\nApproval: NOT_APPROVED · Mint: unminted\n\nPlaceholder.');
+    expect(rendered).toContain('<a id="fx-110-a-b"></a>\n\n## Rule: Entry [fx:110:a-b]\nApproval: NOT_APPROVED\n\nSuperseded by fx:110:replacement.');
+    expect(rendered).toContain('<a id="fx-110-a-b-2"></a>\n\n## Rule: Entry [fx:110:a:b]\nApproval: NOT_APPROVED\n\nPlaceholder.');
   });
 });

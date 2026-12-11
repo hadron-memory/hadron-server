@@ -2,41 +2,29 @@ import { GraphQLError } from 'graphql';
 import type { ApprovalHashFields } from '../../../lib/approvalHash.js';
 import type { Context } from './resolvers.helpers.js';
 import {
-  requireCallerIdentity,
-  concealUnreadableDenial,
-  isMemoryHiddenForWrite,
   isMemoryReadableCached,
   requireMemoryWriteAccess,
 } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { resolveNodeUrnField, resolveRevisionEditor, typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
-import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { memoryAuthorityAnchors } from '../../../../platform/api/graphql/schema/installMemory.js';
-import { inMintScopeSql } from '../../../../specs/lib/mintScope.js';
+import { resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
+import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import type { EncryptionKey } from '../../../../../shared/lib/crypto.js';
-import { editorFromAuth } from '../../../lib/nodeRevisionSnapshot.js';
 import { COMMENT_NODE_TYPE } from '../../../lib/comments/index.js';
-import { QUESTION_FAMILY_WHERE, QUESTION_ROLE } from '../../../../platform/lib/questions/index.js';
-import { unresolvedFeedbackOf } from '../../../lib/comments/summary.js';
 import {
   approvalFieldsOf,
   approvalRecordOf,
   approvalStateOf,
-  approveNodeInTransaction,
   checkNodeIntegrity,
   loadApprovedSnapshots,
   NODE_APPROVAL_ROW_SELECT,
-  NodeApprovalRefusal,
   type NodeApprovalRecord,
   type NodeApprovalRow,
   type NodeIntegrityResult,
 } from '../../../lib/nodeApproval.js';
-import { bootPromptApprovalGate } from '../../../../platform/lib/bootPromptApproval.js';
-import { questionApprovalGate } from '../../../../platform/api/graphql/schema/resolvers.questions.js';
 
 /**
  * #1591 — the approval policy: may this caller approve nodes of this memory?
@@ -48,50 +36,19 @@ export async function mayApproveNodes(ctx: Context, memoryId: string): Promise<v
   await requireMemoryWriteAccess(ctx, memoryId);
 }
 
-/**
- * #2043 — the pooled pre-check before an approval's fenced transaction. An
- * install memory's write decision on the pooled client is honoured only as a
- * pre-flight for a door that rechecks inside its own fenced transaction (#2064);
- * both approval doors recheck {@link mayApproveNodes} under
- * `withAuthorizedMemoryTx`, so they may opt in. Without it no App manager could
- * approve anything in an install memory.
- */
-function mayApproveNodesPreflight(ctx: Context, memoryId: string): Promise<void> {
-  return mayApproveNodes({ ...ctx, installWritePreflight: true }, memoryId);
-}
-
-function bootPromptRefusalToGraphQL(error: NodeApprovalRefusal): GraphQLError {
-  return new GraphQLError(error.message, { extensions: { code: error.code, op: 'approve' } });
-}
-
-const BOOT_PROMPT_REFUSALS = new Set<string>(['BOOT_PROMPT_WORKER_SESSION_REFUSED', 'BOOT_PROMPT_APPROVAL_FORBIDDEN']);
-
-/**
- * #1591 — the mint policy: may this caller mint the nodes of this memory?
- * Holger's ruling (#1447 round 3, question 2a): any writer of the memory. The
- * ONE place that decides it, for a later MemoryConfig setting.
- */
-export async function mayMintNodes(ctx: Context, memoryId: string): Promise<void> {
-  await requireMemoryWriteAccess(ctx, memoryId);
-}
-
 /** E1: no approval-derived hashes for encrypted memories, even with a cached key. */
-async function requirePlainApprovalMemory(ctx: Context, memoryId: string): Promise<null> {
+export async function requirePlainApprovalMemory(ctx: Context, memoryId: string): Promise<null> {
   const memory = await ctx.db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { isEncrypted: true } });
   if (!memory.isEncrypted) return null;
   throw new GraphQLError('Approval and integrity verification are not applicable to encrypted memories.', { extensions: { code: 'ENCRYPTED_MEMORY_NOT_APPLICABLE', memoryId } });
 }
 
-function nodeNotFound(_nodeRef: string): GraphQLError {
+export function nodeNotFound(_nodeRef: string): GraphQLError {
   return new GraphQLError('Node not found', { extensions: { code: 'NODE_NOT_FOUND' } });
 }
 
-function refusalToGraphQL(error: NodeApprovalRefusal, nodeRef: string): GraphQLError {
-  return new GraphQLError(error.message, { extensions: { code: error.code, nodeRef, ...error.details } });
-}
-
 /** Resolve a node ref to its live id + memory, answering every miss as NODE_NOT_FOUND. */
-async function resolveLiveNode(ctx: Context, nodeRef: string): Promise<{ id: string; memoryId: string }> {
+export async function resolveLiveNode(ctx: Context, nodeRef: string): Promise<{ id: string; memoryId: string }> {
   let id: string;
   try {
     ({ id } = await resolveNodeRefForCaller(ctx, nodeRef));
@@ -105,7 +62,7 @@ async function resolveLiveNode(ctx: Context, nodeRef: string): Promise<{ id: str
 }
 
 /** A receipt row: the node's identity plus its approval. */
-async function receiptOf(ctx: Context, node: NodeApprovalRow) {
+export async function receiptOf(ctx: Context, node: NodeApprovalRow) {
   return {
     nodeId: node.id,
     loc: node.loc,
@@ -197,165 +154,6 @@ export const nodeApprovalQueries = {
   },
 };
 
-export const nodeApprovalMutations = {
-  /**
-   * #1591 — approve a node's CURRENT revision. `revision`, when given, must
-   * still be current (`REVISION_MISMATCH` otherwise), so an approver approves
-   * the text they read. Idempotent: an approved revision keeps its approval.
-   * Gated by {@link mayApproveNodes} under the memory's authority anchors.
-   */
-  approveNode: async (
-    _: unknown,
-    { nodeRef, revision }: { nodeRef: string; revision?: number | null },
-    ctx: Context,
-  ) => {
-    requireCallerIdentity(ctx);
-    const { id, memoryId } = await resolveLiveNode(ctx, nodeRef);
-    if (await isMemoryHiddenForWrite(ctx, memoryId, 'node')) throw nodeNotFound(nodeRef);
-    // Authorize before looking at key availability, so a reader of an
-    // encrypted memory meets FORBIDDEN whether or not a key is cached
-    // (@copilot, PR #1592). Re-checked inside the fenced transaction below.
-    await mayApproveNodesPreflight(ctx, memoryId);
-    await requirePlainApprovalMemory(ctx, memoryId);
-    // E1 intentionally never supplies a decryption key to the approval writer.
-    const key = null;
-    // #2043 (Dara P2-1): an install memory's App/Agent authority in the opening ordered anchor set.
-    const authorityAnchors = await memoryAuthorityAnchors(ctx.db, ctx, memoryId);
-    try {
-      const { node } = await withAuthorizedMemoryTx(
-        ctx, memoryId, authorityAnchors,
-        async (txCtx) => { await mayApproveNodes(txCtx, memoryId); await requirePlainApprovalMemory(txCtx, memoryId); },
-        async (tx, txCtx) => approveNodeInTransaction(tx, id, {
-          memoryId, approver: editorFromAuth(ctx), key, expectedRevision: revision,
-          bootPromptGate: await bootPromptApprovalGate(txCtx, memoryId),
-          workerSessionMayUseBatch: !!ctx.userId && !ctx.appKeyId,
-          questionGate: questionApprovalGate(txCtx),
-        }),
-      );
-      return receiptOf(ctx, node);
-    } catch (error) {
-      if (error instanceof NodeApprovalRefusal) {
-        if (BOOT_PROMPT_REFUSALS.has(error.code)) throw bootPromptRefusalToGraphQL(error);
-        throw error.code === 'NODE_NOT_FOUND' ? nodeNotFound(nodeRef) : refusalToGraphQL(error, nodeRef);
-      }
-      throw error;
-    }
-  },
-
-  /**
-   * #1591 — approve the current revision of every live node of a memory in
-   * the mint scope (unminted, or minted and changed since, #1612) that isn't
-   * approved yet, in one transaction. Placeholders are skipped and reported.
-   */
-  approveMemoryNodes: async (_: unknown, { memoryRef }: { memoryRef: string }, ctx: Context) => {
-    requireCallerIdentity(ctx);
-    const { id: memoryId } = await resolveMemoryRef(ctx.db, memoryRef);
-    await concealUnreadableDenial(ctx, memoryId, memoryRef, () => mayApproveNodesPreflight(ctx, memoryId));
-    await requirePlainApprovalMemory(ctx, memoryId);
-    // E1 intentionally never supplies a decryption key to the approval writer.
-    const key = null;
-    // #2043 (Dara P2-1): an install memory's App/Agent authority in the opening ordered anchor set.
-    const authorityAnchors = await memoryAuthorityAnchors(ctx.db, ctx, memoryId);
-    const outcome = await withAuthorizedMemoryTx(
-      ctx, memoryId, authorityAnchors,
-      async (txCtx) => { await mayApproveNodes(txCtx, memoryId); await requirePlainApprovalMemory(txCtx, memoryId); },
-      async (tx, txCtx) => {
-        // #2043 — decided once for the memory, inside this transaction, and applied to each locked row.
-        const bootPromptGate = await bootPromptApprovalGate(txCtx, memoryId);
-        // Lock in id order, so two bulk approvals cannot deadlock each other.
-        // #1591, #1612: the nodes the next mint would stamp (unminted, or minted
-        // and edited since / with no recorded revision) are approved in bulk.
-        const ids = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM nodes WHERE memory_id = ${memoryId} AND deleted_at IS NULL AND ${inMintScopeSql}
-            AND node_type <> ${COMMENT_NODE_TYPE}
-            AND NOT (role IS NOT NULL AND (role = ${QUESTION_ROLE} OR role LIKE ${`${QUESTION_ROLE}.%`}))
-          ORDER BY id FOR UPDATE`;
-        // #1641 §6.1a — bulk approval never approves a question or a log: each
-        // question approval is an individual act by one of its deciders. They
-        // are skipped and reported (bounded), and never locked here.
-        const skippedQuestionCount = await tx.node.count({ where: { memoryId, deletedAt: null, ...QUESTION_FAMILY_WHERE } });
-        const skippedQuestions = skippedQuestionCount === 0 ? [] : (await tx.node.findMany({
-          where: { memoryId, deletedAt: null, ...QUESTION_FAMILY_WHERE },
-          select: { loc: true },
-          orderBy: { loc: 'asc' },
-          take: 50,
-        })).map((n) => n.loc);
-        const approved: NodeApprovalRow[] = [];
-        const skippedPlaceholders: string[] = [];
-        // #2043 (R30) — placed boot prompts this caller may not approve are skipped and reported.
-        const skippedBootPrompts: string[] = [];
-        let alreadyApprovedCount = 0;
-        const now = new Date();
-        for (const { id } of ids) {
-          try {
-            const result = await approveNodeInTransaction(tx, id, {
-              memoryId, approver: editorFromAuth(ctx), key, now, bootPromptGate, workerSessionMayUseBatch: !!ctx.userId && !ctx.appKeyId,
-            });
-            if (result.approvedNow) approved.push(result.node);
-            else alreadyApprovedCount += 1;
-          } catch (error) {
-            if (!(error instanceof NodeApprovalRefusal)) throw error;
-            if (error.code === 'NODE_IS_PLACEHOLDER') {
-              const { loc } = await tx.node.findUniqueOrThrow({ where: { id }, select: { loc: true } });
-              skippedPlaceholders.push(loc);
-            } else if (BOOT_PROMPT_REFUSALS.has(error.code)) {
-              const { loc } = await tx.node.findUniqueOrThrow({ where: { id }, select: { loc: true } });
-              skippedBootPrompts.push(loc);
-            } else {
-              throw error;
-            }
-          }
-        }
-        // #1607 (cor:dmo:110:07) — open discussion on the nodes in bulk scope,
-        // as a warning. Read under the same lock as the approvals it annotates.
-        const scoped = await tx.node.findMany({ where: { id: { in: ids.map((r) => r.id) } }, select: { id: true, loc: true } });
-        const unresolvedFeedback = (await unresolvedFeedbackOf(tx, scoped)).map((f) => ({ ...f, memoryId }));
-        return { approved, skippedPlaceholders, skippedBootPrompts, alreadyApprovedCount, unresolvedFeedback, skippedQuestionCount, skippedQuestions };
-      },
-      { timeout: 120_000 },
-    );
-    const byLoc = (a: { loc: string }, b: { loc: string }) => (a.loc < b.loc ? -1 : a.loc > b.loc ? 1 : 0);
-    return {
-      approvedCount: outcome.approved.length,
-      approved: await Promise.all([...outcome.approved].sort(byLoc).map((n) => receiptOf(ctx, n))),
-      alreadyApprovedCount: outcome.alreadyApprovedCount,
-      skippedPlaceholders: outcome.skippedPlaceholders.sort(),
-      skippedQuestionCount: outcome.skippedQuestionCount,
-      skippedQuestions: outcome.skippedQuestions,
-      skippedBootPromptCount: outcome.skippedBootPrompts.length,
-      skippedBootPrompts: outcome.skippedBootPrompts.sort().slice(0, 50),
-      unresolvedFeedback: outcome.unresolvedFeedback,
-    };
-  },
-};
-
-const MINT_SELECT = {
-  mintedAt: true, mintedBy: true, mintedByInfo: true, mintedRevNo: true, mintedHash: true,
-} as const;
-
-type MintParent = { id: string } & Partial<{
-  mintedAt: Date | null;
-  mintedBy: string | null;
-  mintedByInfo: string | null;
-  mintedRevNo: number | null;
-  mintedHash: string | null;
-}>;
-
-/** The NodeMintStatus projection of a node's mint columns. */
-function mintStatusOf(row: Required<Omit<MintParent, 'id'>> | null) {
-  if (!row?.mintedAt) {
-    return { minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null };
-  }
-  return {
-    minted: true,
-    mintedAt: row.mintedAt,
-    mintedBy: row.mintedBy,
-    mintedByInfo: row.mintedByInfo,
-    revision: row.mintedRevNo,
-    hash: row.mintedHash,
-  };
-}
-
 type ApprovalParent = { id: string; revSeq: number; memoryId?: string } & Partial<Pick<NodeApprovalRow,
   'approvedRevNo' | 'contentRevSeq' | 'approvedBy' | 'approvedByInfo' | 'approvedAt' | 'approvalHash'>>;
 
@@ -363,7 +161,7 @@ const APPROVAL_SELECT = {
   approvedRevNo: true, contentRevSeq: true, approvedBy: true, approvedByInfo: true, approvedAt: true, approvalHash: true,
 } as const;
 
-type StatusColumns = 'approval' | 'mint';
+type StatusColumns = 'approval';
 type ColumnRow = Record<string, unknown> & { id: string; memoryId: string };
 type ColumnBatch = { pending: Map<string, Array<(row: ColumnRow | null) => void>>; failures: Array<(e: unknown) => void> };
 const columnBatches = new WeakMap<Context, Map<StatusColumns, ColumnBatch>>();
@@ -413,7 +211,7 @@ async function flushStatusColumns(ctx: Context, kind: StatusColumns, batch: Colu
   try {
     const rows = await ctx.db.node.findMany({
       where: { id: { in: [...batch.pending.keys()] } },
-      select: { id: true, memoryId: true, ...(kind === 'approval' ? APPROVAL_SELECT : MINT_SELECT) },
+      select: { id: true, memoryId: true, ...APPROVAL_SELECT },
     });
     const byId = new Map(rows.map((r) => [r.id, r as ColumnRow]));
     for (const [id, waiters] of batch.pending) for (const resolve of waiters) resolve(byId.get(id) ?? null);
@@ -535,21 +333,9 @@ export const nodeApprovalFieldResolvers = {
         approval: currentApproval,
       };
     },
-    /** #1591 — whether the node is minted, and the record of it. */
-    mintStatus: async (n: MintParent & { memoryId?: string }, _: unknown, ctx: Context) => {
-      if (await encryptedStatusParent(ctx, n)) return mintStatusOf(null);
-      const row = n.mintedAt !== undefined
-        ? n
-        : await loadStatusColumns(ctx, 'mint', n.id, n.memoryId);
-      return mintStatusOf(row as Required<Omit<MintParent, 'id'>> | null);
-    },
   },
   NodeApproval: {
     approvedBy: (a: NodeApprovalRecord, _: unknown, ctx: Context) =>
       a.approvedBy ? resolveRevisionEditor(ctx, [a.approvedBy]) : null,
-  },
-  NodeMintStatus: {
-    mintedBy: (m: { mintedBy: string | null }, _: unknown, ctx: Context) =>
-      m.mintedBy ? resolveRevisionEditor(ctx, [m.mintedBy]) : null,
   },
 };

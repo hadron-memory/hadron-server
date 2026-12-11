@@ -176,7 +176,6 @@ describe('raw-SQL Node writers: the covered and the intentionally exempt (#2176 
     'src/modules/core/services/embedding/obligation.ts': 'internal4 batch reset changes embedding obligation metadata only, never authored fields or attribution',
     'src/modules/core/services/embedding/vectors.ts': '#887 vector replacement/purges update truncation/work-token metadata only, never authored fields or attribution',
     'src/modules/platform/lib/channels.ts': 'wake-stamp strip on adopting a pre-Channel row (server repair) and the soft-delete tombstone move: no authored edit',
-    'src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts': 'mint columns only: operational, already stamps minted_by',
     'src/modules/core/jobs/backfillNodeBytes.ts': '#5018 the hand-run size backfill writes stored_bytes and revision_bytes only (derived figures), never an authored field or attribution, and not updated_at',
     'src/modules/platform/jobs/purgeRawChatVectors.ts': '#5643 the hand-run raw-chat vector purge clears the six embedding markers only (obligation metadata), never an authored field or attribution, and not updated_at',
     'src/modules/auth/controller/operations/mergeUsers.ts': '#1336 a user merge retargets the HUMAN stamp person (authored_by_human) to the survivor: an identity rewrite, no authored field or edit attribution changes (the updated_by actor columns follow in the audit loop)',

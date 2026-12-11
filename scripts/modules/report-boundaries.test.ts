@@ -121,7 +121,7 @@ describe('#6153 module boundary report', () => {
   });
 
   it('places a path by its folder and nothing else', () => {
-    expect(folderOf('src/modules/core/lib/urnEmit.ts')).toBe('core');
+    expect(folderOf('src/modules/core/lib/urnAlias.ts')).toBe('core');
     expect(folderOf('src/shared/lib/id.ts')).toBe('shared');
     expect(folderOf('src/composition/index.ts')).toBe('composition');
     expect(folderOf('src/tools/gh/lib/gitSync.ts')).toBe('tools/gh');

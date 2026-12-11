@@ -25,7 +25,7 @@ import { addEdge } from '../../../composition/mcp/server.js';
 import { deriveEdgeLoc } from '../lib/edgeLoc.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { lockMemoryForChannelChange } from '../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../lib/memoryStructureLock.js';
 import { canReadMemory, canWriteToMemory } from './access-control.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
@@ -113,6 +113,22 @@ describe('addEdge — happy path', () => {
     })).toBe(1);
   });
 
+  // #6153: the MCP edge write records one `write` use on the SOURCE node, like the GraphQL createEdge.
+  it('records one write use on the source node (#6153)', async () => {
+    const result = await addEdge({
+      sourceUrn: `urn:node:${memory.urn}:${source.loc}`,
+      targetUrn: `urn:node:${memory.urn}:${topLevel.loc}`,
+      name: 'used',
+      auth: adminAuth(),
+    });
+
+    expect(result).not.toHaveProperty('error');
+    await vi.waitFor(async () => {
+      expect(await db.usageEvent.findMany({ where: { userId: admin.id }, select: { type: true, nodeId: true, nodeLoc: true, memoryId: true } }))
+        .toEqual([{ type: 'write', nodeId: source.id, nodeLoc: source.loc, memoryId: memory.id }]);
+    });
+  });
+
   it('returns canonical-form URNs in the success payload regardless of input form', async () => {
     // Input uses legacy `:` hierarchy; success message should always
     // surface canonical `::` URNs so callers can copy/paste them back.
@@ -134,7 +150,7 @@ describe('addEdge — happy path', () => {
     const mayRelease = new Promise<void>((resolve) => { release = resolve; });
     const lockHeld = new Promise<void>((resolve) => { held = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, memory.id);
+      await lockMemoryStructure(tx, memory.id);
       held();
       await mayRelease;
     }, { timeout: 20_000 });
@@ -191,7 +207,7 @@ describe('addEdge — happy path', () => {
     const mayRelease = new Promise<void>((resolve) => { release = resolve; });
     const lockHeld = new Promise<void>((resolve) => { held = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, owned.id);
+      await lockMemoryStructure(tx, owned.id);
       held();
       await mayRelease;
     }, { timeout: 20_000 });

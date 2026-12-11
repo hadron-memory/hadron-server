@@ -5,7 +5,8 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { impersonationReadOnlyPlugin } from '../../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbOrgAndGraph, createDbNode, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbOrgAndGraph, createDbNode, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as any;
@@ -256,18 +257,17 @@ describe('planNodeMove #3424', () => {
     expect(plan.linkWarnings).toEqual(moved.moveLinkWarnings);
   });
 
-  it('projects a newly created alias reachable through a historical destination prefix', async () => {
+  it('does not project a new node alias through a historical destination prefix', async () => {
     const dest = (await createDbOrgAndGraph(db, { orgName: 'dest3424', graphName: 'dest', visibility: 'PUBLIC' })).graph;
     await db.urnAlias.create({ data: { entityType: 'MEMORY', entityId: dest.id, urn: memory.urn, reason: 'RENAME' } });
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a', content: '[[a]]' });
-    await db.node.update({ where: { id: root.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
     const args = { sourceRef: root.id, targetUrn: `hrn:node:${dest.urn}:z` };
     const plan = await M.planNodeMove(null, args, context());
     expect(await db.urnAlias.count({ where: { entityType: 'NODE', entityId: root.id } })).toBe(0);
     const moved = await M.moveNode(null, args, context());
-    expect(moved.moveLinkWarnings).toEqual([]);
+    expect(moved.moveLinkWarnings).toEqual([expect.objectContaining({ status: 'MISSING' })]);
     expect(plan.linkWarnings).toEqual(moved.moveLinkWarnings);
-    expect(await db.urnAlias.count({ where: { entityType: 'NODE', entityId: root.id } })).toBe(1);
+    expect(await db.urnAlias.count({ where: { entityType: 'NODE', entityId: root.id } })).toBe(0);
   });
 
   it.each(['key', 'sign-in'] as const)('plans install moves with a live %s credential and refuses its revocation', async credential => {

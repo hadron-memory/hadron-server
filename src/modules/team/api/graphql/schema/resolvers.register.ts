@@ -24,7 +24,7 @@ import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
 import {
   canReadRegisterEntry,

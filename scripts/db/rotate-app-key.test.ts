@@ -3,7 +3,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../src/shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey } from '../../src/shared/test/helpers.js';
+import { cleanDb } from '../../src/shared/test/helpers.js';
+import { createDbAppWithKey } from '../../src/modules/platform/test/appWithKey.js';
 import { generateId } from '../../src/shared/lib/id.js';
 import { appKeyCache, ensureAppKey } from '../../src/modules/platform/lib/secrets/appKeys.js';
 import { addAppSecretVersion } from '../../src/modules/platform/lib/secrets/appSecrets.js';

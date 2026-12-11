@@ -10,14 +10,15 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../test/appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { canReadMemory, canWriteToMemory, getMemoryAccess, getAccessibleMemoryIds as mcpAccessible } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import {
   canReadMemoryRecord, getAccessibleMemoryIds, requireMemoryWriteAccess, type Context,
 } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { computeEffectiveAccess } from '../../../core/lib/auth/effectiveAccess.js';
+import { computeEffectiveAccess } from './effectiveAccess.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { installMemoryAudience } from './installMemory.js';
 

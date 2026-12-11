@@ -5,10 +5,10 @@
  * `src/modules/platform/lib/chatToolTeardown.ts`; this file only schedules it. Nothing here is a second path: a pass with nothing to do does nothing.
  *
  * Skipped under NODE_ENV=test (the tests drive `chatToolTeardownSweepTick(db, now)` with a controllable clock) and when
- * DISABLE_CHAT_TOOL_TEARDOWN_SWEEP=true. Hand-run: `pnpm tsx src/jobs/sweepChatToolTeardown.ts`.
+ * DISABLE_CHAT_TOOL_TEARDOWN_SWEEP=true. Hand-run: `pnpm tsx scripts/jobs/sweepChatToolTeardown.ts`.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 import { chatToolTeardownSweepTick } from '../lib/chatToolTeardown.js';
 
 /** Start the recurring pass (every 5 minutes, first run after 60 s). Overlapping passes are skipped. Returns the initial timer. */
@@ -43,8 +43,4 @@ export function startChatToolTeardownSweepLoop(
   return initial;
 }
 
-if (isProcessEntry(import.meta.url)) {
-  const { db } = await import('../../../shared/integrations/db/client.js');
-  console.log(JSON.stringify(await chatToolTeardownSweepTick(db)));
-  await db.$disconnect();
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/sweepChatToolTeardown.ts');

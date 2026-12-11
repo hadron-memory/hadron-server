@@ -1,9 +1,8 @@
-import { lockMemoriesForChannelChange } from '../../../platform/lib/channels.js';
-import { NOT_COMPILED_BOOT_PROMPT_WHERE } from '../../../platform/lib/bootPrompt.js';
+import { lockMemoryStructures } from '../../lib/memoryStructureLock.js';
+import { notKeptRecordWhere, notOwnerWrittenWhere } from '../../lib/ownedNodeFamilies.js';
 import { assertCopiedIncludesWritable, resyncDerivedIncludesForNodes, type ReadableMemoryIds } from '../../lib/includes/writeIncludes.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
-import { NOT_QUESTION_FAMILY_WHERE } from '../../../platform/lib/questions/index.js';
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { mapChatSeqConflict } from '../../../../shared/lib/prismaErrors.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -200,7 +199,7 @@ function copyableNodeWhere(memoryId: string): Prisma.NodeWhereInput {
     // #1641 §3.2 — nor questions or their logs: a copy would mint questions
     // no question operation wrote, under codes that belong to the source log.
     // #2043 / #5453 — nor a compiled boot prompt (by role): only a compile writes one.
-    AND: [NOT_QUESTION_FAMILY_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE],
+    AND: [...notKeptRecordWhere(), ...notOwnerWrittenWhere()],
   };
 }
 
@@ -243,7 +242,7 @@ export async function cloneMemoryGraphInTx(
   args: CloneMemoryArgs,
 ): Promise<CloneMemoryInTxResult> {
   // #1213: cloneAgent predeclares this key before its rows; standalone clones take it here at entry.
-  await lockMemoriesForChannelChange(tx, [args.sourceMemoryId]);
+  await lockMemoryStructures(tx, [args.sourceMemoryId]);
   const source = await tx.memory.findUniqueOrThrow({
     where: { id: args.sourceMemoryId },
   });

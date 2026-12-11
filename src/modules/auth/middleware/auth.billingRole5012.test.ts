@@ -13,6 +13,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { Role } from '../../../generated/prisma/index.js';
 import * as auth from './auth.js';
+import { credentialContextOf } from '../test/credentialContext.js';
 import { orgRoleAtLeast } from '../lib/auth/orgRole.js';
 import { canSeeUserPersonalFields } from '../lib/auth/userVisibility.js';
 
@@ -32,7 +33,7 @@ describe('R3: the middleware carries BILLING', () => {
     const { rawKey } = await auth.mintUserApiKey(db, {
       userId: billingUser, label: 'billing-service', createdBy: billingUser, issuedVia: 'admin',
     });
-    const ctx = await auth.resolveAuthContext(makeReq(`Bearer ${rawKey}`), db);
+    const ctx = await credentialContextOf(makeReq(`Bearer ${rawKey}`), db);
     expect(ctx.userId).toBe(billingUser);
     expect(ctx.roles).toEqual(['BILLING']);
   });
@@ -45,7 +46,7 @@ describe('R3: the middleware carries BILLING', () => {
       .setAudience('hadron')
       .setExpirationTime('1h')
       .sign(new TextEncoder().encode(process.env.JWT_SECRET!));
-    const ctx = await auth.resolveAuthContext(makeReq(`Bearer ${token}`), db);
+    const ctx = await credentialContextOf(makeReq(`Bearer ${token}`), db);
     expect(ctx.userId).toBe(billingUser);
     expect(ctx.roles).toEqual(['BILLING']);
   });

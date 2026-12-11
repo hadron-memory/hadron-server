@@ -52,7 +52,7 @@ import { isRunPrincipal, RUN_CLIENT_PREFIX } from '../../auth/lib/auth/runPrinci
 import { currentActor, currentActorAmbiguity } from '../../../shared/lib/requestActor.js';
 import { lockMemoryConfigShared, resolveNodeRoleRule } from './governedRole.js';
 import { ruleKeysOf } from './nodeRoleWriters.js';
-import { safeNodeUrnV2 } from './urnEmit.js';
+import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
 /** The server-derived reporter (cor:dmo:160:01 refusal 5). */
 export type ContentValidationReporter =

@@ -6,28 +6,43 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbAppWithKey, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { mergeUsers } from '../../../../auth/controller/operations/mergeUsers.js';
 import { detachAppOwnerMemories } from '../../../controller/operations/detachAppOwnerMemories.js';
-import { approvedMergeProof } from '../../../../../shared/test/mergeConsent.js';
+import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 import { appUserMemorySlug } from '../../../lib/appUserMemoryName.js';
+import { coreNeeds } from '../../../../core/needs.js';
+import { assertMemoryMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
+import { questionsBeforeMemoryRemoved } from '../../../lib/questions/memoryContainment.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';
 
-const reclaimFault = vi.hoisted(() => ({ code: null as string | null }));
-vi.mock('../../../../specs/lib/mintedSpecPermanence.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../../specs/lib/mintedSpecPermanence.js')>();
-  return {
-    ...real,
-    reclaimTombstonedMemory: (tx: never, id: string, reclaimers: ReadonlyArray<string | null | undefined>) => {
-      if (reclaimFault.code) throw new GraphQLError('fault', { extensions: { code: reclaimFault.code } });
-      return real.reclaimTombstonedMemory(tx, id, reclaimers);
-    },
-  };
-});
+/**
+ * Make the tombstone reclaim fail with `code`, for the run of `fn` only (#6153). The reclaim asks `core`'s slot
+ * `beforeMemoryRemoved` before it removes the tombstone (`core/lib/memoryRemoval.ts`), so the fault is raised there:
+ * the slot's filler is replaced by one that throws on the reclaim's ask and answers every other removal as
+ * `platform` does. No module is mocked. Returns how often the fault was raised, so a test can prove it got there.
+ * Emptying the register empties `core`'s other slots too (the node families the doors ask about, and the ask before a
+ * memory is mirrored or encrypted), so those are put back as they were: the create under test writes nodes.
+ */
+async function withReclaimFault(code: string, fn: () => Promise<void>): Promise<number> {
+  let raised = 0;
+  const families = coreNeeds.use('ownedNodeFamilies');
+  const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
+  const restore = coreNeeds.clearForTests();
+  coreNeeds.provide('ownedNodeFamilies', 'platform', families);
+  coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
+  coreNeeds.provide('beforeMemoryRemoved', 'test-reclaim-fault', async (tx, removal) => {
+    if (removal.op.startsWith('reclaim the address')) { raised++; throw new GraphQLError('fault', { extensions: { code } }); }
+    await questionsBeforeMemoryRemoved(tx, removal);
+  });
+  try { await fn(); } finally { restore(); }
+  return raised;
+}
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
@@ -281,24 +296,29 @@ describe('collisions: numeric tail, aliases, tombstones', () => {
     expect(await db.memory.findUnique({ where: { id: held.id } })).not.toBeNull();
   });
 
-  it('a SPEC_MINTED_PERMANENT refusal of the reclaim keeps the tombstone and takes the next tail', async () => {
-    const t = await db.memory.create({ data: {
-      id: generateId(), ownerUserId: alice.id, userId: alice.id, appId: app.id, userMemoryOfAgentId: agent.id,
-      urn: 'alice:tutor-alice-private', name: 'minted', class: 'private', tags: [], deletedAt: new Date(),
-    } as never });
-    reclaimFault.code = 'SPEC_MINTED_PERMANENT';
-    try { expect((await mk(alice, 'private')).urn).toBe('alice:tutor-alice-private-2'); } finally { reclaimFault.code = null; }
-    expect(await db.memory.findUnique({ where: { id: t.id } })).not.toBeNull();
-  });
+
 
   it('any other error from the reclaim is NOT swallowed: the create fails with it and nothing is created', async () => {
     await db.memory.create({ data: {
       id: generateId(), ownerUserId: alice.id, userId: alice.id, appId: app.id, userMemoryOfAgentId: agent.id,
       urn: 'alice:tutor-alice-private', name: 'x', class: 'private', tags: [], deletedAt: new Date(),
     } as never });
-    reclaimFault.code = 'SOMETHING_ELSE';
-    try { await expect(mk(alice, 'private')).rejects.toSatisfy((e) => code(e) === 'SOMETHING_ELSE'); } finally { reclaimFault.code = null; }
+    const live = await db.memory.create({ data: { id: generateId(), ownerUserId: alice.id, urn: 'alice:bystander', name: 'b', class: 'knowledge', tags: [] } as never });
+    const providersBefore = coreNeeds.providers();
+    expect(providersBefore.beforeMemoryRemoved).toEqual(['platform']);
+    const raised = await withReclaimFault('SOMETHING_ELSE', async () => {
+      await expect(mk(alice, 'private')).rejects.toSatisfy((e) => code(e) === 'SOMETHING_ELSE');
+      // The fault is the reclaim's alone: any other removal asked meanwhile is answered as `platform` answers it.
+      await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${live.id} FOR UPDATE`;
+        await assertMemoryMayBeRemoved(tx, live.id, 'delete the corpus');
+      });
+    });
+    expect(raised).toBe(1);
     expect(await db.memory.count({ where: { userId: alice.id, class: 'private', deletedAt: null } })).toBe(0);
+    // And it ends with its test: the same create now reclaims the tombstone and succeeds.
+    expect(coreNeeds.providers()).toEqual(providersBefore);
+    expect((await mk(alice, 'private')).urn).toBe('alice:tutor-alice-private');
   });
 
   it("the caller's own tombstone of another class is never reclaimed", async () => {

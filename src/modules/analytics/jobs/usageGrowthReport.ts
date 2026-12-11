@@ -27,12 +27,12 @@
  *
  * Run one report by hand (Sentry is initialised only through `src/composition/instrument.ts`, so a bare hand run logs the line
  * and sends no alarm):
- *   tsx src/jobs/usageGrowthReport.ts
+ *   tsx scripts/jobs/usageGrowthReport.ts
  */
 
 import * as Sentry from '@sentry/node';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 export const USAGE_GROWTH_TAG = 'usage.growth';
 export const USAGE_GROWTH_ALARM_ENV = 'USAGE_GROWTH_ALARM_DB_BYTES';
@@ -229,13 +229,4 @@ export function startUsageGrowthReportLoop(
   }, initialDelayMs).unref();
 }
 
-if (isProcessEntry(import.meta.url)) {
-  const { db } = await import('../../../shared/integrations/db/client.js');
-  try {
-    await runUsageGrowthReport(db, newUsageGrowthState());
-  } finally {
-    // Deliver a queued alarm before exit (a no-op when Sentry is not initialised), then release the pool (#5699).
-    await Sentry.flush(2000).catch(() => false);
-    await db.$disconnect();
-  }
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/usageGrowthReport.ts');

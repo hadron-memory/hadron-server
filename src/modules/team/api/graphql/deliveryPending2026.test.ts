@@ -20,7 +20,7 @@ import { deliveryPending, appendDeliveryPending } from '../../lib/tickers/delive
 import { FOOTER_MAX_CONCURRENT } from '../../lib/tickers/deliveryPendingSlots.js';
 import { loadDeliveryBatches } from '../../lib/tickers/deliveryBatch.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));

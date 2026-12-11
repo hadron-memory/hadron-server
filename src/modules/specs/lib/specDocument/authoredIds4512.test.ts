@@ -17,7 +17,7 @@ const live = (t: string): boolean => /\bid[\s>]*=[\s>]*["']?fx-110-a(?![\w-])/i.
 const liveBefore = (t: string): boolean => /\bid[\s>]*=[\s>]*["']?fx-110-a(?![\w-])/i.test(decodeAll(t));
 
 const part = (loc: string, body: string | null, name = 'Rule: Entry'): DocPart => ({
-  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' }, minted: false,
+  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' },
 });
 const doc = (parts: DocPart[], feature: DocPart = part('fx:110', 'Feature body.', 'Feature: F')): DocInput =>
   ({ memory: 'synthetic:specs', renderedAt: new Date('2026-11-06T00:00:00Z'), feature, parts, links: new Map() });
@@ -48,7 +48,7 @@ describe('#4512 the renamed attribute, in a rendered document', () => {
   it('a body with no collision renders byte for byte as before, HTML, code and CRLF included', () => {
     const rich = 'a <b>x</b>  <div  class = "c"\tdata-x=\'1\'>t</div>\r\n\r\n`code <a id="other">` ~ <br/> data-id="fx-110-a" ?id=fx-110-a';
     expect(renderSpecDocument(doc([part('fx:110:a', rich)]))).toContain(rich);
-    expect(renderSpecDocument(doc([part('fx:110:a', 'Rule body.')]))).toBe('# Feature: F [fx:110]\n\nsynthetic:specs · rendered 2026-11-06T00:00Z\n\nReadiness: 2 specs · 0 approved · 0 minted · 0 superseded · no open questions\n\nFeature body.\n\n# Rules\n\n<a id="fx-110-a"></a>\n\n## Rule: Entry [fx:110:a]\nApproval: NOT_APPROVED · Mint: unminted\n\nRule body.\n');
+    expect(renderSpecDocument(doc([part('fx:110:a', 'Rule body.')]))).toBe('# Feature: F [fx:110]\n\nsynthetic:specs · rendered 2026-11-06T00:00Z\n\nReadiness: 2 specs · 0 approved · 0 superseded · no open questions\n\nFeature body.\n\n# Rules\n\n<a id="fx-110-a"></a>\n\n## Rule: Entry [fx:110:a]\nApproval: NOT_APPROVED\n\nRule body.\n');
   });
   it('a very long body (150k lines) renders', () => {
     const body = 'a\n'.repeat(150000) + '<a id="fx-110-a"></a>';

@@ -10,6 +10,10 @@ export function teamTagsEnabled(value = process.env.TEAM_TAGS_ENABLED): boolean 
 export function reservedTeamPrefix(name: string, enabled = teamTagsEnabled()): boolean {
   return enabled && (mentionTokenOf(name)?.startsWith('team.') ?? false);
 }
+/** Fills `auth`'s slot `refuseReservedHandle` (`auth/needs.ts`): a user's handle may not start with the team tag prefix. */
+export function refuseReservedTeamHandle(handle: string): void {
+  if (reservedTeamPrefix(handle)) throw new GraphQLError('Handle mention tokens starting with team. are reserved.', { extensions: { code: 'USER_HANDLE_RESERVED_TEAM_PREFIX' } });
+}
 export function teamHeadInvalid(): GraphQLError {
   return new GraphQLError('Team broadcast target is unavailable in this Channel.', { extensions: { code: 'TEAM_CHAT_TEAM_HEAD_INVALID' } });
 }

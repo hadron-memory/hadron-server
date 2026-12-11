@@ -15,7 +15,7 @@ let user: { id: string };
 let mem: { id: string; urn: string };
 const ctx = (): Context => ({ db, userId: user.id, roles: ['ADMIN'] });
 const node = (loc: string) => db.node.create({
-  data: { id: generateId(), memoryId: mem.id, loc, name: loc, content: `body of ${loc}`, mintedAt: new Date(), mintedByInfo: 'test' },
+  data: { id: generateId(), memoryId: mem.id, loc, name: loc, content: `body of ${loc}` },
 });
 const urn = (loc: string) => `hrn:node:${mem.urn}:${loc}`;
 const M = resolvers.Mutation as any;

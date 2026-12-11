@@ -1,5 +1,5 @@
 /**
- * #3748 item 4 (#3737 §10 P3): the pre-anchor read in `spendSigningCeremony` (`signingCeremony.ts`, the
+ * #3748 item 4 (#3737 §10 P3): the pre-anchor read in `spendSigningCeremonyInTransaction` (`auth`'s `signingCeremony.ts`, the
  * `if (!peek?.user_id) throw new CeremonyRefused()` line) only NAMES the signer anchor; when it finds no SIGN ceremony it
  * must refuse BEFORE any anchor is taken. At the route that refusal is indistinguishable from the later one (the same
  * uniform 403), so it is pinned here, at function level, through the exported callers `completeSigning` and
@@ -27,7 +27,8 @@ vi.mock('../../../auth/lib/auth/authorityAnchors.js', async (orig) => {
   };
 });
 // Imported after the mock is registered, so the module under test sees the spied anchor lock.
-const { CeremonyRefused, completeSigning, declineSigning, openProofCeremony } = await import('../../../auth/lib/signing/signingCeremony.js');
+const { CeremonyRefused, openProofCeremony } = await import('../../../auth/lib/signing/signingCeremony.js');
+const { completeSigning, declineSigning } = await import('./requestCeremony.js');
 
 const sha256Hex = (v: Buffer | string) => createHash('sha256').update(v).digest('hex');
 const browser = sha256Hex('peek-null-3748-browser');

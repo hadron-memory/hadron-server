@@ -27,7 +27,7 @@
 import { GraphQLError } from 'graphql';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { recordUrnRename } from '../../core/lib/urnAlias.js';
-import { reclaimTombstonedMemory } from '../../specs/lib/mintedSpecPermanence.js';
+import { reclaimTombstonedMemory } from '../../core/lib/memoryRemoval.js';
 
 /** The owner columns every tenanted row carries (exactly one is non-null). */
 export interface OwnerColumns {
@@ -268,8 +268,7 @@ export async function repairAgentSystemMemoryOwner(
         where: { urn: derivedUrn },
         select: { id: true, deletedAt: true },
       });
-      // #1468 — reclaim through the shared guard: a deleted mint-stamped
-      // corpus holding a protected spec refuses. A holder revived since the
+      // Reclaim refuses a question-bearing memory. A holder revived since the
       // read above stays, and is reported like any live holder.
       const reclaimed = !!holder?.deletedAt && await reclaimTombstonedMemory(tx, holder.id, [actor]);
       if (holder && !reclaimed) {

@@ -1,5 +1,5 @@
-import { GraphQLError } from 'graphql';
-import { reservedTeamPrefix } from '../../platform/lib/teamTagSnapshot.js';
+import { authNeeds } from '../needs.js';
+import { NeedsNotComposedError } from '../../../shared/lib/needs.js';
 /**
  * User-handle normalization (issue #325).
  *
@@ -62,7 +62,8 @@ export async function userHandleRoot(
  */
 export function normalizeHandle(input: string): string {
   const handle = input.trim().toLowerCase();
-  if (reservedTeamPrefix(handle)) throw new GraphQLError('Handle mention tokens starting with team. are reserved.', { extensions: { code: 'USER_HANDLE_RESERVED_TEAM_PREFIX' } });
+  // A module above may reserve a handle (`platform`: the team tag prefix); it throws its own refusal (`auth/needs.ts`).
+  authNeeds.use('refuseReservedHandle')(handle);
   // #692: a NEW/changed handle must be dot-free (validateUserHandle) so it stays
   // charset-disjoint from a dotted org root in the shared principal pool.
   validateUserHandle(handle); // throws on charset / reserved-word / dot violation
@@ -117,7 +118,9 @@ export function sanitizeHandleSeed(input: string | null | undefined): string | n
     .replace(/[^a-z0-9]+$/, ''); // re-trim a trailing sep exposed by the slice
   try {
     return normalizeHandle(base);
-  } catch {
+  } catch (e) {
+    // "Not a legal handle" is the answer null stands for. A process that never loaded the composition is not that.
+    if (e instanceof NeedsNotComposedError) throw e;
     return null;
   }
 }
@@ -182,7 +185,8 @@ export async function generateUniqueHandle(
     let legal: string | null;
     try {
       legal = normalizeHandle(candidate);
-    } catch {
+    } catch (e) {
+      if (e instanceof NeedsNotComposedError) throw e;
       legal = null;
     }
     if (legal && !(await isHandleTaken(db, legal))) return legal;

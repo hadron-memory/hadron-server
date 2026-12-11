@@ -7,7 +7,7 @@
 import { beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { mergeUsers } from '../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { inFreshRolledBackSession, shadowTable } from '../../test/freshSession5089.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
 import { dropTestActions, insertEvent, insertGrant, insertGrantUnguarded, seedWorld, type World } from './grantFixtures3668.js';

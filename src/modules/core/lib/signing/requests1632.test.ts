@@ -5,12 +5,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createDbNode, createDbOrgAndGraph, createDbWorkerAttribution } from '../../../../shared/test/helpers.js';
+import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { createDbWorkerAttribution } from '../../../platform/test/workerAttribution.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
 import { computeApprovalHash } from '../approvalHash.js';
 import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from './payload.js';
 import { SigningNotConfiguredError } from '../../../auth/lib/signing/config.js';
-import { clearSignatureVerifyCache, signatureRecordVerifies } from '../../../auth/lib/signing/verify.js';
+import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
+import { signatureRecordVerifies } from './recordVerify.js';
 import { loadSignatureStatuses } from './status.js';
 import {
   completeSigningRequestInTransaction, createSigningRequestInTransaction, declineSigningRequestInTransaction,

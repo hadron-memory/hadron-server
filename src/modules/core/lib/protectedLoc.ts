@@ -337,7 +337,7 @@ function ancestorsOf(loc: string): string[] {
 export function protectedDeletionFilter(protectedLocs: ProtectedLoc[]): {
   notClauses: Array<{ loc: string } | { loc: { startsWith: string } } | { loc: { in: string[] } }>;
 } {
-  // Callers MUST hold `lockMemoryForChannelChange` from before they read
+  // Callers MUST hold `lockMemoryStructure` from before they read
   // `protectedLocs` through the delete: otherwise a dead Channel can be
   // resurrected after this filter releases its descendants and before the
   // write consumes the stale verdict (#1257 review).

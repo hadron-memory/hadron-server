@@ -8,7 +8,7 @@ import { createReadiness } from './api/health.js';
 import { stoppingDrainWindowMs } from '../shared/lib/stoppingDrainWindow.js';
 import { applyHttpTimeouts } from '../shared/lib/httpTimeouts.js';
 import { clearPortFile, portFilePath, writePortFile } from '../shared/lib/portFile.js';
-import { closeHttpListenerOutcome } from '../shared/lib/httpShutdown.js';
+import { closeHttpListenerOutcome } from './lib/httpShutdown.js';
 import { errorToken, logFailedShutdownSteps, type EmbeddingStopOutcomes, type StepOutcome } from '../shared/lib/shutdownSteps.js';
 
 const port = Number(process.env.PORT ?? 4000);

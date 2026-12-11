@@ -183,11 +183,7 @@ function refusalCodeOf(e: unknown): string | null {
  * `opts.countOf`, `withReadableTask`'s `countOf`), because only the door knows which of its fields are the rows. Before
  * #5988 this guessed from a fixed list of array names, so a page under any other name counted as 1.
  */
-export function countListOrOne(answer: unknown): number {
-  if (answer === null || answer === undefined) return 0;
-  if (Array.isArray(answer)) return answer.length;
-  return 1;
-}
+export { countListOrOne } from '../../../core/lib/keyCallUse.js';
 
 /**
  * #5810: record ONE use of an App key for the call `fn` makes, apart from the call's own transaction, from the OUTER

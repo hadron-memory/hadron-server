@@ -1,9 +1,9 @@
 import { GraphQLError } from 'graphql';
 import type { Memory, Prisma } from '../../../../../generated/prisma/index.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
-import { isInstallMemoryRow } from '../../../../platform/lib/auth/installMemory.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
-import { assertNoMintedCorpusRemoval } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
+import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
+import { assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
 import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
 import type { Context } from './resolvers.helpers.js';
 
@@ -13,8 +13,8 @@ import type { Context } from './resolvers.helpers.js';
  * exactly the resolver's path and takes exactly what it takes, nothing more:
  *   - the memory row's `deleted_at` (a soft delete; a re-delete changes nothing, FR-014 idempotency);
  *   - the memory's live assets' `deleted_at`, at the same instant (#5124), so the asset janitor purges their bytes after its window.
- * It refuses, writing nothing, while the memory hosts a live Channel (`MEMORY_HOSTS_CHANNEL`, spec 049 §8.5) or holds a minted spec or a
- * question (`assertNoMintedCorpusRemoval`, #1468). Nodes, edges, chat roots and messages, subscriptions and member rows are not touched:
+ * It refuses, writing nothing, while the memory hosts a live Channel (`MEMORY_HOSTS_CHANNEL`, spec 049 §8.5) or holds a
+ * question (`assertMemoryMayBeRemoved`). Nodes, edges, chat roots and messages, subscriptions and member rows are not touched:
  * they stay behind the tombstoned memory, as for every deleteMemory.
  *
  * `authorize` re-judges the caller against the row read under its `FOR UPDATE` lock (a transfer may commit between the outer check and
@@ -33,9 +33,9 @@ export async function deleteMemoryInTx(
   // Spec 049 §8.5: a memory hosting a live Channel is not deleted around
   // the Channel — delete the Channel through its own operation first.
   // Checked and tombstoned under the memory-level lock Channel creation
-  // also takes (`lockMemoryForChannelChange`), so a Channel cannot land
+  // also takes (`lockMemoryStructure`), so a Channel cannot land
   // between the check and the tombstone (Copilot on PR #1165, round 2).
-  await lockMemoryForChannelChange(tx, memoryId);
+  await lockMemoryStructure(tx, memoryId);
   // A transfer can commit after the first authorization and before this
   // transaction starts. Lock and recheck the current owner before the
   // tombstone write; the pre-transfer caller must not delete the new
@@ -62,17 +62,11 @@ export async function deleteMemoryInTx(
   // set once. Secrets are org/user-owned only (#696), so there are no
   // memory-scoped secrets to sweep here anymore.
   //
-  // #1468 — deleting a mint-stamped corpus removes every spec in it.
-  // FOR UPDATE, not the update's own NO KEY UPDATE (Codex on #1475):
-  // it conflicts with the FK KEY SHARE every node insert or move-in
-  // takes and with the FOR SHARE a write takes when it marks a spec
-  // (lockMintedSpecUnmarks), so no spec can appear between the scan
-  // below and the tombstone. The guard's FOR SHARE re-enters. A
-  // re-delete removes nothing, so it stays idempotent and unguarded.
+  // Lock the memory before checking question containment and tombstoning it.
   const [row] = await tx.$queryRaw<Array<{ deleted_at: Date | null }>>`
     SELECT deleted_at FROM memories WHERE id = ${memoryId} FOR UPDATE`;
   if (row && row.deleted_at === null) {
-    await assertNoMintedCorpusRemoval(tx, memoryId, 'delete the corpus', { includeTombstones: false });
+    await assertMemoryMayBeRemoved(tx, memoryId, 'delete the corpus');
   }
   const deletedAt = new Date();
   const { count } = await tx.memory.updateMany({

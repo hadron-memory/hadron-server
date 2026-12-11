@@ -28,7 +28,8 @@ import { AppNotFoundError } from '../../../../../shared/lib/entityRef/errors.js'
 import { managesApp } from '../../../lib/auth/appManagement.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
-import { NO_INSTALL_AUDIENCE, installMemoryAudience, isInstallMemoryRow } from '../../../lib/auth/installMemory.js';
+import { NO_INSTALL_AUDIENCE, installMemoryAudience } from '../../../lib/auth/installMemory.js';
+import { isInstallMemoryRow } from '../../../../core/lib/auth/installMemoryRow.js';
 import { lockAgentDefinitionAuthority } from '../../../lib/auth/managedSystemMemory.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { isWriteBeyondRead } from '../../../../core/mcp/access-control.js';
@@ -442,7 +443,6 @@ const CONCEALED_FIELDS: Record<string, (args?: any) => unknown> = {
   incomingEdges: () => [],
   commentSummary: () => ({ openThreads: 0, resolvedThreads: 0, comments: 0, viewerOpenThreadId: null, oldestOpenThreadAt: null }),
   approvalStatus: () => ({ state: 'NOT_APPLICABLE', approval: null }),
-  mintStatus: () => ({ minted: false, mintedAt: null, mintedBy: null, mintedByInfo: null, revision: null, hash: null }),
   signatureStatus: () => ({ state: null, signatures: [], integrityProblems: 0 }),
   contentValidation: () => ({ state: 'UNVALIDATED', latestReport: null }),
   validationTasks: () => null,

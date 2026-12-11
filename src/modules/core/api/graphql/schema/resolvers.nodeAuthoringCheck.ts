@@ -25,7 +25,7 @@ import {
   judgeAuthoring,
   type AuthoredWith,
 } from '../../../lib/authoringAttestation.js';
-import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import type { Context } from './resolvers.helpers.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';

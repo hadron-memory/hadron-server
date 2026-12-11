@@ -1,4 +1,4 @@
-# Frozen portal NodeFind and NodeFields, a8874b86; #2372 compatibility fixture. #5080: the one input-field name that moved (NodeFilter.memoryIds -> memoryRefs) follows the schema.
+# Frozen portal NodeFind and NodeFields, a8874b86; #2372 compatibility fixture. #5080: the one input-field name that moved (NodeFilter.memoryIds -> memoryRefs) follows the schema. #6253: the `minted` filter variable left with the field (the portal stopped sending it in hadron-portal#3061).
 
   
   fragment NodeFields on Node {
@@ -52,7 +52,6 @@
     $objectType: String
     $where: NodeWhereInput
     $approvalState: NodeApprovalState
-    $minted: Boolean
     $contentScope: NodeContentScope
     $sortProperty: NodePropertySort
     $limit: Int
@@ -74,7 +73,6 @@
         objectType: $objectType
         where: $where
         approvalState: $approvalState
-        minted: $minted
         contentScope: $contentScope
       }
     ) {

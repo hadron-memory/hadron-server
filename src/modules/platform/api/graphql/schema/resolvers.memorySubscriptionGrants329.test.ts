@@ -26,7 +26,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { requireMemoryWriteAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getOrgReadableMemoryIds } from '../../../../core/lib/auth/orgReadableMemory.js';
-import { computeEffectiveAccess } from '../../../../core/lib/auth/effectiveAccess.js';
+import { computeEffectiveAccess } from '../../../lib/auth/effectiveAccess.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

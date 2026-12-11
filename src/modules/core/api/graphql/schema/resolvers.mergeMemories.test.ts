@@ -11,7 +11,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, seedRootNode } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { mergeMemoryGraph } from '../../../controller/operations/mergeMemories.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
@@ -241,7 +241,7 @@ describe('mergeMemories — source disposition', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const mayRelease = new Promise<void>((resolve) => { release = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, srcMem.id);
+      await lockMemoryStructure(tx, srcMem.id);
       signalHeld();
       await mayRelease;
     }, { timeout: 20_000 });

@@ -20,7 +20,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { buildNodeFrontmatter } from './nodeFrontmatter.js';
+import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { writeNodeFile } from './writeNodeToGit.js';
 import { loadNodeFromFs } from '../localFs/loadNodeFromFs.js';
 

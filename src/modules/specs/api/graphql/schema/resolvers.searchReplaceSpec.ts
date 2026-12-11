@@ -12,7 +12,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { NodeNotFoundError, NodeAbstractTooLongError } from '../../../../../shared/lib/entityRef/errors.js';
 import { governedKindsOf } from '../../../../core/lib/governedRole.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../../core/lib/memoryStructureLock.js';
 import { protectedLocsIn, protectedLocCovers } from '../../../../core/lib/protectedLoc.js';
 import {
   buildReplacer,
@@ -210,25 +210,13 @@ export async function searchReplaceInSpecNodes(
       orderBy: { id: 'asc' },
       select: {
         id: true, memoryId: true, deletedAt: true, loc: true,
-        role: true, isRunnable: true, revSeq: true, revisionContentHash: true, mintedAt: true,
+        role: true, isRunnable: true, revSeq: true, revisionContentHash: true,
       },
     });
     if (meta.length !== selectedIds.length ||
         meta.some((row) => row.deletedAt || row.memoryId !== memoryId)) {
       throw applying ? stale() : error('Selected nodes changed or left the chosen memory.', 'SEARCH_REPLACE_MIXED_CORPUS');
     }
-    // #1591: bulk replacement is a draft right, so every target must be
-    // unminted. Read under the snapshot's own transaction, so a mint that
-    // commits after the dry run makes the apply stale rather than rewrite it.
-    const minted = meta.filter((row) => row.mintedAt !== null).map((row) => row.loc).sort();
-    if (minted.length > 0) {
-      throw applying ? stale() : error(
-        `Spec bulk replacement applies only to unminted nodes; minted: ${minted.slice(0, 10).join(', ')}` +
-          `${minted.length > 10 ? ` (and ${minted.length - 10} more)` : ''}.`,
-        'SEARCH_REPLACE_NOT_DRAFT',
-      );
-    }
-
     const protectedLocs = await protectedLocsIn(tx, memoryId);
     const skips: Snapshot['result']['skips'] = [];
     const changed: ChangedNode[] = [];
@@ -391,7 +379,7 @@ export async function searchReplaceInSpecNodes(
     // Channel creation takes this memory key. Lock every selected Node before
     // the Memory row: ordinary node writers take Node then Memory FOR SHARE.
     // Minting and memory deletion update the Memory row after these locks.
-    await lockMemoryForChannelChange(tx, memoryId);
+    await lockMemoryStructure(tx, memoryId);
     await tx.$queryRaw`SELECT id FROM nodes WHERE id = ANY(${selectedIds}::text[]) ORDER BY id FOR UPDATE`;
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR NO KEY UPDATE`;
 
@@ -487,3 +475,9 @@ export async function searchReplaceInSpecNodes(
   }
   return applied.result;
 }
+
+/**
+ * #6153: the map the composed `Mutation` map spreads. The field was listed in `core`'s `nodeMutations`, which made
+ * `core` import `specs`, a module above it; the field, its gates and its answers are unchanged.
+ */
+export const searchReplaceSpecMutations = { searchReplaceInSpecNodes };

@@ -26,7 +26,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { mintUserApiKey, type AuthContext } from '../../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
@@ -34,7 +34,7 @@ import { upsertPlatformActions } from '../../../../platform/lib/grants/actions.j
 import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { isConcealedMemoryRefAmbiguity } from '../../../lib/entityRef/memoryRef.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 

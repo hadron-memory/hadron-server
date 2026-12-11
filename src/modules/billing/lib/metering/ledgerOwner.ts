@@ -99,3 +99,15 @@ export async function assertLedgerSnapshotFresh(
     throw new AuthoritySnapshotStale();
   }
 }
+
+/**
+ * `auth`'s slot `detachOwnerFromLedger` (#6153): an erased person's, or a deleted organization's, credit ledger entries
+ * are kept without the owner (#5302, hrn:node:hadronmemory.com:specs:cor:dmo:170:08). Only the owner column changes.
+ * The append-only trigger admits exactly this, and only once the owner has no live row, so the caller asks AFTER its
+ * soft delete, in the same transaction. Unconditional: a repeat clears nothing new. A merge never comes here
+ * (mergeUsers re-points instead, #5014).
+ */
+export async function detachOwnerFromLedger(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, owner: OwnerRef): Promise<void> {
+  if ('userId' in owner) await tx.$executeRaw`UPDATE credit_ledger_entries SET owner_user_id = NULL WHERE owner_user_id = ${owner.userId}`;
+  else await tx.$executeRaw`UPDATE credit_ledger_entries SET organization_id = NULL WHERE organization_id = ${owner.organizationId}`;
+}

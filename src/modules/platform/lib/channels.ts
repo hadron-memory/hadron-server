@@ -48,12 +48,12 @@ import type { InputJsonValue } from '../../../generated/prisma/runtime/library.j
 import { generateId } from '../../../shared/lib/id.js';
 import { escapePrismaLikePattern } from '../../core/lib/literalLocPrefix.js';
 import { ancestorLocs, lockAncestorsForCreateMany } from '../../core/lib/nodeSubtreeLock.js';
+import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { getMemoryEncryptionInfo, decryptNodeFields, encryptNodeFields, type MemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { locsOverlap } from '../../core/lib/protectedLoc.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
 import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { pendingAtForRevival } from '../../core/services/embedding/enqueue.js';
-import { assertNoMintedSpecRemoval } from '../../specs/lib/mintedSpecPermanence.js';
 import { archivedTombstoneLoc } from '../../core/lib/tombstoneArchive.js';
 import { memoryIsVectorIndexed } from '../../core/lib/embedding/indexing.js';
 
@@ -83,42 +83,6 @@ export function translateSessionExpired<T>(memoryId: string, fn: () => T): T {
       );
     }
     throw e;
-  }
-}
-
-/**
- * The memory-level advisory lock Channel creation and `deleteMemory` share,
- * so "is this memory live?" / "does this memory host a Channel?" cannot be
- * answered on both sides at once (Copilot on PR #1165, round 2). The
- * one-argument form keys a different space from the (memory, loc) pairs the
- * subtree locks use, so it never contends with them.
- */
-export async function lockMemoryForChannelChange(tx: Prisma.TransactionClient, memoryId: string): Promise<void> {
-  await lockMemoriesForChannelChange(tx, [memoryId]);
-}
-
-/**
- * Acquire a complete memory set before loc or row locks. Order the resolved
- * signed PostgreSQL keys, not memory IDs: hash collisions can invert ID order
- * (#1213). Preserve the existing one-argument advisory namespace.
- */
-export async function lockMemoriesForChannelChange(
-  tx: Prisma.TransactionClient,
-  memoryIds: readonly string[],
-): Promise<void> {
-  const ids = [...new Set(memoryIds)];
-  if (ids.length === 0) return;
-  if (ids.length === 1) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'channel-host:' + ids[0]}))`;
-    return;
-  }
-  const rows = await tx.$queryRaw<Array<{ key: number }>>`
-    SELECT hashtext('channel-host:' || m.id) AS key
-    FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb) AS m(id)
-  `;
-  const keys = [...new Set(rows.map((row) => row.key))].sort((a, b) => a - b);
-  for (const key of keys) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key}::bigint)`;
   }
 }
 
@@ -343,17 +307,13 @@ async function resetReusedChannel(
   // must leave atomically with the payload reset.
   await tx.nodeEmbedding.deleteMany({ where: { nodeId: args.rootId } });
   await tx.node.updateMany({ where: { id: args.rootId }, data: { embeddingTruncatedChunks: null } });
-  // #1468 (Codex on #1475) — a node under `:messages:` is an ordinary node
-  // until this reset tombstones it, and one can carry the spec marker in a
-  // minted corpus (written before the Channel existed, or before the mint).
-  // Lock and check the live descendants first; the tombstone below takes
-  // only these rows, so nothing unchecked is removed.
+  // Identify live descendants before tombstoning the old messages subtree.
   const doomed = (await tx.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM nodes
     WHERE memory_id = ${args.memoryId}
       AND deleted_at IS NULL
       AND starts_with(loc, ${`${args.messagesLoc}:`})`).map((r) => r.id);
-  await assertNoMintedSpecRemoval(tx, args.memoryId, doomed, 'reuse the Channel address over');
+
   // Reply edges are first-class rows with their own liveness. Tombstoning
   // only the endpoint nodes is insufficient: edge reads can still resolve
   // deleted endpoints by stable id and expose the old message payload.
@@ -398,7 +358,7 @@ async function archiveChannelStructuralRow(
   // Re-stamping a protected spec would make its permanent citation name a
   // blank successor. The old row is still a tombstone, but its address is
   // part of the minted contract (#1475); check before moving it (#1519).
-  await assertNoMintedSpecRemoval(tx, row.memoryId, [row.id], 'reuse the Channel address over');
+
   // Re-stamp first: the row UPDATE waits for any earlier edge insert's FK
   // KEY SHARE lock. A fresh READ COMMITTED edge listing then includes it.
   await tx.node.update({
@@ -481,7 +441,7 @@ export async function ensureChannelWithRoot(
     // `:messages` child's parent), so a concurrent generic write of the root
     // and a concurrent Channel create on an overlapping address both queue
     // here and re-check after the grant.
-    await lockMemoryForChannelChange(tx, args.memoryId);
+    await lockMemoryStructure(tx, args.memoryId);
     // Transfer takes FOR UPDATE on this row. FOR SHARE fences it through
     // Channel create/restore while allowing concurrent posts to take the FK's
     // KEY SHARE lock after their path lock (FOR UPDATE deadlocks with that path).

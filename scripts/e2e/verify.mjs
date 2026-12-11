@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+// Loads the composition first: catalog.ts reaches a reader of a module's register (scripts/modules/README.md).
+import '../../src/composition/hooks.js';
 const base = process.env.E2E_VERIFY_URL || 'http://127.0.0.1:4100';
 const keys = JSON.parse(readFileSync('/fixtures/credentials.json', 'utf8'));
 const principals = JSON.parse(readFileSync('/fixtures/principals.json', 'utf8'));

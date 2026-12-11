@@ -317,3 +317,59 @@ describe('allocator paths still assign seq', () => {
     expect(await db.node.count({ where: { memoryId: memory.id, loc: { contains: '-x-user' }, seq: out.seq } })).toBe(1);
   });
 });
+
+describe('#6153: the re-checks under the row lock (a node retyped into a message after the unlocked read)', () => {
+  /**
+   * Retype `nodeId` into a chat message once, just before the door opens its first transaction: after the door's
+   * unlocked read of the row and before its locked one, the interleaving each re-check exists for.
+   */
+  function retypeBeforeTheLock(nodeId: string) {
+    const transact = db.$transaction.bind(db);
+    let armed = true;
+    const spy = vi.spyOn(db, '$transaction').mockImplementation((async (work: any, options: any) => {
+      if (armed && typeof work === 'function') {
+        armed = false;
+        await db.node.update({ where: { id: nodeId }, data: { nodeType: 'chat-message' } });
+      }
+      return transact(work, options);
+    }) as never);
+    return { fired: () => !armed, restore: () => spy.mockRestore() };
+  }
+
+  it('updateNode: the seq of a node that became a message after the unlocked read is refused under the lock', async () => {
+    const row = await mk('notes:retyped', 'info', 4);
+    const race = retypeBeforeTheLock(row.id);
+    try {
+      expect((await errorOf(M.updateNode(null, { input: { ref: row.id, seq: 9 } }, as()))).extensions).toEqual({ code: 'SEQ_PROTECTED', op: 'update' });
+      expect(race.fired()).toBe(true);
+    } finally { race.restore(); }
+    const after = await db.node.findUniqueOrThrow({ where: { id: row.id } });
+    expect([after.nodeType, after.seq]).toEqual(['chat-message', 4]);
+  });
+
+  it('restoreNodeRevision: a revision seq restored onto a node that became a message after the unlocked read is refused under the lock', async () => {
+    const row = await mk('notes:restored', 'info', 4);
+    await createNodeRevision(db, buildNodeRevisionSnapshot(row, editorFromAuth({ userId: member.id }), { revLabel: 'edit', changes: ['content'] }));
+    await db.node.update({ where: { id: row.id }, data: { seq: 9 } });
+    const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: row.id } });
+    expect([rev.nodeType, rev.seq]).toEqual(['info', 4]);
+    const race = retypeBeforeTheLock(row.id);
+    try {
+      expect((await errorOf(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as()))).extensions).toEqual({ code: 'SEQ_PROTECTED', op: 'restore' });
+      expect(race.fired()).toBe(true);
+    } finally { race.restore(); }
+    const after = await db.node.findUniqueOrThrow({ where: { id: row.id } });
+    expect([after.nodeType, after.seq]).toEqual(['chat-message', 9]);
+  });
+});
+
+describe('#6153: the order of the restore refusals', () => {
+  it('restoreNodeRevision: the seq refusal comes before the governed-node refusal, on the unlocked read', async () => {
+    const row = await mk('chats:legacy:messages:004', 'chat-message', 4, { isRunnable: true });
+    await createNodeRevision(db, buildNodeRevisionSnapshot(row, editorFromAuth({ userId: member.id }), { revLabel: 'edit', changes: ['content'] }));
+    await db.node.update({ where: { id: row.id }, data: { seq: 41 } });
+    const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: row.id } });
+    expect((await errorOf(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as()))).extensions).toEqual({ code: 'SEQ_PROTECTED', op: 'restore' });
+    expect((await db.node.findUniqueOrThrow({ where: { id: row.id } })).seq).toBe(41);
+  });
+});

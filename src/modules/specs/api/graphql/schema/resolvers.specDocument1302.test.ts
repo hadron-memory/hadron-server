@@ -30,7 +30,6 @@ const M = resolvers.Mutation as unknown as Record<string, (p: null, a: Record<st
 type Entry = {
   loc: string; urn: string; name: string; revision: number; content: string | null; isPlaceholder: boolean;
   approvalStatus: { state: string; approval: { revision: number } | null };
-  mintStatus: { minted: boolean; revision: number | null; hash: string | null };
 };
 type Doc = { markdown: string; entries: Entry[]; loc: string; memoryId: string };
 const read = (loc: string, ctx = as(), memoryRef = draft.id) =>
@@ -109,7 +108,6 @@ async function buildFixture() {
   await approve('fx:110:04');
   const retired = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: 'fx:110:04' } });
   const successor = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: 'fx:110:03' } });
-  await db.node.update({ where: { id: retired.id }, data: { mintedAt: new Date('2026-11-01T00:00:00Z'), mintedRevNo: 1, mintedHash: 'h', mintedByInfo: 't' } });
   await db.edge.create({ data: { memoryId: draft.id, sourceId: retired.id, targetId: successor.id, loc: `${retired.id}:superseded-by:fx:110:03`, name: 'superseded-by' } });
   return { secret };
 }
@@ -138,7 +136,6 @@ describe('the document (acceptance 1, 1a-1e, 2)', () => {
     expect(byLoc.get('fx:110:03')!.approvalStatus).toMatchObject({ state: 'SUPERSEDED', approval: { revision: 1 } });
     expect(byLoc.get('fx:110:03')!.revision).toBeGreaterThan(1);
     expect(byLoc.get('fx:110:04')!.approvalStatus).toMatchObject({ state: 'APPROVED', approval: { revision: 1 } });
-    expect(byLoc.get('fx:110:04')!.mintStatus).toMatchObject({ minted: true, revision: 1 });
     expect(byLoc.get('fx:110:01')!.approvalStatus.state).toBe('NOT_APPROVED');
     expect(byLoc.get('fx:110:05')).toMatchObject({ isPlaceholder: true, content: null });
   });
@@ -373,16 +370,16 @@ describe('includes (acceptance 6)', () => {
 });
 
 describe('approval and mint records (acceptance 7)', () => {
-  it('carry the record, and a backfilled mint reads minted with no revision or hash', async () => {
+  it('keeps approval, and no mint status reaches the entries or the text (#6253)', async () => {
     await spec('rec:1', 'Feature: Records', 'root');
     await spec('rec:1:01', 'Rule: Backfilled', body('Rule: Backfilled', 'b'));
     await approve('rec:1:01');
-    await db.node.updateMany({ where: { memoryId: draft.id, loc: 'rec:1:01' }, data: { mintedAt: new Date('2026-10-01T00:00:00Z'), mintedByInfo: 'backfill', mintedRevNo: null, mintedHash: null } });
     const doc = await read('rec:1');
     const e = doc.entries.find((x) => x.loc === 'rec:1:01')!;
     expect(e.approvalStatus).toMatchObject({ state: 'APPROVED', approval: { revision: 1 } });
-    expect(e.mintStatus).toMatchObject({ minted: true, revision: null, hash: null });
-    expect(doc.markdown).toContain('Approval: APPROVED (rev 1) · Mint: minted');
+    expect(e).not.toHaveProperty('mintStatus');
+    expect(doc.markdown).not.toContain('Mint:');
+    expect(doc.markdown).toContain('Approval: APPROVED (rev 1)');
   });
 });
 
@@ -401,7 +398,7 @@ function GOLDEN(memoryUrn: string, foreignUrn: string): string {
 
 ${mem} · rendered 2026-11-04T10:12Z
 
-Readiness: 11 specs · 1 approved · 1 minted · 1 superseded · open questions in fx:110:01
+Readiness: 11 specs · 1 approved · 1 superseded · open questions in fx:110:01
 
 - **Status:** Proposed
 - **Built:** Not built
@@ -415,7 +412,7 @@ See [a code](#fx-110-01), [Rule: Which worker acts](#fx-110-03), [outside](https
 <a id="fx-110-01"></a>
 
 ## Definition: A code [fx:110:01]
-Approval: NOT_APPROVED · Mint: unminted
+Approval: NOT_APPROVED
 
 - **Status:** Proposed
 - **Built:** Not built
@@ -433,7 +430,7 @@ A code is a name.
 <a id="fx-110-05"></a>
 
 ## Entity: Reserved [fx:110:05]
-Approval: NOT_APPROVED · Mint: unminted
+Approval: NOT_APPROVED
 
 Placeholder.
 
@@ -442,7 +439,7 @@ Placeholder.
 <a id="fx-110-09"></a>
 
 ## Rule: Positioned last by loc [fx:110:09]
-Approval: NOT_APPROVED · Mint: unminted
+Approval: NOT_APPROVED
 
 - **Status:** Proposed
 - **Built:** Not built
@@ -452,7 +449,7 @@ Positioned.
 <a id="fx-110-02"></a>
 
 ## Rule: A warning never changes a call [fx:110:02]
-Approval: NOT_APPROVED · Mint: unminted
+Approval: NOT_APPROVED
 
 - **Status:** Proposed
 - **Built:** Not built
@@ -464,7 +461,7 @@ Never.
 <a id="fx-110-03"></a>
 
 ## Rule: Which worker acts [fx:110:03]
-Approval: CHANGED SINCE APPROVAL (rev 1) · Mint: unminted
+Approval: CHANGED SINCE APPROVAL (rev 1)
 
 - **Status:** Proposed
 - **Built:** Not built
@@ -474,14 +471,14 @@ Changed text.
 <a id="fx-110-04"></a>
 
 ## Rule: An earlier routing rule [fx:110:04]
-Approval: APPROVED (rev 1) · Mint: minted
+Approval: APPROVED (rev 1)
 
 Superseded by fx:110:03.
 
 <a id="fx-110-a"></a>
 
 ## Rule: Lowercase sibling [fx:110:a]
-Approval: NOT_APPROVED · Mint: unminted
+Approval: NOT_APPROVED
 
 - **Status:** Proposed
 - **Built:** Not built
@@ -491,7 +488,7 @@ a
 <a id="fx-110-B"></a>
 
 ## Rule: Uppercase sibling [fx:110:B]
-Approval: NOT_APPROVED · Mint: unminted
+Approval: NOT_APPROVED
 
 - **Status:** Proposed
 - **Built:** Not built
@@ -503,7 +500,7 @@ B
 <a id="fx-110-02-01"></a>
 
 ## Operation: Nested operation [fx:110:02:01]
-Approval: NOT_APPROVED · Mint: unminted
+Approval: NOT_APPROVED
 
 - **Status:** Proposed
 - **Built:** Not built
@@ -515,7 +512,7 @@ Nested body.
 <a id="fx-110-06"></a>
 
 ## fx:110:06 — An older name
-Approval: NOT_APPROVED · Mint: unminted
+Approval: NOT_APPROVED
 
 - **Status:** Proposed
 - **Built:** Not built

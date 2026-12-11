@@ -14,13 +14,14 @@ import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.j
 import { chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
 import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usageRecorder.js';
 import { excludeTeamChat, excludeChannelRoots } from '../../../lib/teamChatLoc.js';
-import { appsTenantRowFilter, teamSpaceAudienceFilter } from '../../../lib/auth/teamSpace.js';
+import { teamSpaceAudienceFilter } from '../../../lib/auth/teamSpace.js';
+import { appsTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { groupMemberMemoryWhere } from '../../../../core/lib/auth/groupMemberMemory.js';
 import { type Context, isMemoryReadableCached, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { deriveChatTitle } from './resolvers.helpers.chat.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { chatServedPromptsById } from './resolvers.servedPrompt.js';
-import { safeEntityUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**

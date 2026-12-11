@@ -4,7 +4,7 @@
  *
  * One projection (handle + URN, the revision-editor shape), never a raw id; an identity is named only to a
  * caller who may read the memory the ROW lives in (an Edge's memoryId is its source side, so a cross-memory edge
- * reached from the other side stays anonymous: the nested-field rule, hadron-server CLAUDE.md #552).
+ * reached from the other side stays anonymous: the nested-field rule, hadron-server AGENTS.md #552).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';

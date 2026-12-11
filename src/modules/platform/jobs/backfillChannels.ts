@@ -1,5 +1,5 @@
 import { legacyMessageCount } from '../lib/chatRootCounters.js';
-import { appTenantRowFilter } from '../lib/auth/teamSpace.js';
+import { appTenantRowFilter } from '../../core/lib/auth/appIdTenant.js';
 import { listAppInstallations } from '../lib/appInstallations.js';
 /**
  * Spec 049 Phase 4 — the one-shot Channel backfill (plan §8.7, closes the
@@ -33,17 +33,19 @@ import { listAppInstallations } from '../lib/appInstallations.js';
  * watermark, never lowered — atomically (`lastSeq < computed`), so a post
  * landing mid-run cannot be regressed. Dry run by default; `--apply` writes.
  *
- *   pnpm tsx src/jobs/backfillChannels.ts [--apply]
+ *   pnpm tsx scripts/jobs/backfillChannels.ts [--apply]
  */
 
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveAppTeamSpaceMemoryIds } from '../api/graphql/schema/resolvers.helpers.app.js';
 import { locateTeamAgent } from '../api/graphql/schema/resolvers.worker.js';
-import { DEFAULT_CHANNEL_NAME, ensureChannelRow, ensureChannelWithRoot, lockMemoryForChannelChange } from '../lib/channels.js';
+import { DEFAULT_CHANNEL_NAME, ensureChannelRow, ensureChannelWithRoot } from '../lib/channels.js';
+import { lockMemoryStructure } from '../../core/lib/memoryStructureLock.js';
 import { ensureInstallRegisterRows } from '../../team/lib/registerInstall.js';
 import { TEAM_CHAT_LOC } from '../lib/teamChatLoc.js';
 import { escapePrismaLikePattern, maxMessageSeqAtLiteralLocPrefix } from '../../core/lib/literalLocPrefix.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 /** The message nodeTypes the allocator counts — mirrors chatRoot.ts. */
 const MESSAGE_NODE_TYPES = ['chat-message', 'record'];
@@ -164,7 +166,7 @@ export async function backfillChannels(db: PrismaClient, opts: { apply: boolean 
       // Creation/reuse and backfill share this lock. All root state and the
       // transcript watermark are re-read after the grant, so an old snapshot
       // cannot tombstone or regress a newly reused Channel incarnation.
-      await lockMemoryForChannelChange(tx, root.memoryId);
+      await lockMemoryStructure(tx, root.memoryId);
       const fresh = await tx.node.findUnique({
         where: { id: root.id },
         select: {
@@ -290,12 +292,4 @@ export async function backfillChannels(db: PrismaClient, opts: { apply: boolean 
   return report;
 }
 
-// Hand-run entry point.
-if (process.argv[1] && process.argv[1].endsWith('backfillChannels.ts')) {
-  const { db: prisma } = await import('../../../shared/integrations/db/client.js');
-  const apply = process.argv.includes('--apply');
-  const report = await backfillChannels(prisma, { apply });
-  console.log(JSON.stringify(report, null, 2));
-  if (!apply) console.log('\nDry run — re-run with --apply to write.');
-  await prisma.$disconnect();
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/backfillChannels.ts');

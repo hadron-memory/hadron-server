@@ -3,7 +3,7 @@ import { beforeAll, afterAll, beforeEach, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { McpServer } from '@modelcontextprotocol/server';
-import { withPositionalTool } from '../../../../../composition/mcp/hadronMcpServer.js';
+import { withPositionalTool } from '../../../../../shared/mcp/hadronMcpServer.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';

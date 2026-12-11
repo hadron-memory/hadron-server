@@ -11,7 +11,7 @@
  * read are the memories a link or include points at, and those never name themselves (see `linkFor`).
  *
  * Every per-part value is read through the SAME field resolvers `node(...)` uses (`Node.content`,
- * `Node.revision`, `approvalStatus`, `mintStatus`), so a section reports what the node reports, including
+ * `Node.revision`, `approvalStatus`), so a section reports what the node reports, including
  * the reconcile of an out-of-band change. This module adds no call site of `withReconciledNodeRead`.
  */
 import { GraphQLError } from 'graphql';
@@ -28,7 +28,8 @@ import {
   type ApprovalLine, type DocPart, type LinkResolution,
 } from '../../../lib/specDocument/render.js';
 import { SPEC_DOCUMENT_MAX_NODES, SPEC_DOCUMENT_MAX_BYTES, SPEC_DOCUMENT_MAX_LINK_TARGETS, SPEC_DOCUMENT_TOO_LARGE } from '../../../lib/specDocument/limits.js';
-import { resolveNodeUrnField, typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
+import { typeResolvers } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
 import { nodeApprovalFieldResolvers } from '../../../../core/api/graphql/schema/resolvers.nodeApproval.js';
 import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/resolvers.nodeRefAccess.js';
 
@@ -48,7 +49,6 @@ type NodeRow = {
 } & Record<string, unknown>;
 
 type ApprovalOut = { state: string; approval: { revision?: number | null } | null };
-type MintOut = { minted: boolean };
 
 const asField = <R>(fn: unknown) => fn as (p: unknown, a: unknown, c: Context) => Promise<R>;
 
@@ -135,13 +135,12 @@ export async function specDocumentOf(ctx: Context, memoryRef: string, loc: strin
   // Per-part reads, as `node(...)` would answer this caller.
   let served = 0;
   const reads = await inChunks(ordered, async (n) => {
-    const [revision, approval, mint, content] = await Promise.all([
+    const [revision, approval, content] = await Promise.all([
       asField<number>(typeResolvers.Node.revision)(n, {}, ctx),
       asField<ApprovalOut>(nodeApprovalFieldResolvers.Node.approvalStatus)(n, {}, ctx),
-      asField<MintOut & Record<string, unknown>>(nodeApprovalFieldResolvers.Node.mintStatus)(n, {}, ctx),
       n.isPlaceholder ? Promise.resolve(null) : asField<string | null>(typeResolvers.Node.content)(n, {}, ctx),
     ]);
-    return { n, revision, approval, mint, content, urn: await resolveNodeUrnField(n, ctx) };
+    return { n, revision, approval, content, urn: await resolveNodeUrnField(n, ctx) };
   }, (chunk) => {
     // What `entries[].content` serves, includes resolved: counted as each chunk returns, before the next read.
     for (const r of chunk) served += bytesOf(r.content);
@@ -176,7 +175,6 @@ export async function specDocumentOf(ctx: Context, memoryRef: string, loc: strin
     superseded: retired.includes(r),
     supersededBy: supersededBy.get(r.n.id) ?? [],
     approval: approvalLineOf(r.approval),
-    minted: r.mint.minted,
   }));
 
   // Links: every wikilink target, once, resolved as this caller.
@@ -212,7 +210,6 @@ export async function specDocumentOf(ctx: Context, memoryRef: string, loc: strin
       content: r.content,
       isPlaceholder: r.n.isPlaceholder,
       approvalStatus: r.approval,
-      mintStatus: r.mint,
     })),
   };
 }

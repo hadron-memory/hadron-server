@@ -25,16 +25,13 @@ import { subscribedMemoryWhere } from '../../../lib/auth/memorySubscriptionAcces
 import { validateMemoryNodes, checkNodeSchemaById } from '../../../lib/memoryValidation.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { grantReadReachFor } from '../../../../platform/lib/grants/readGrant.js';
 import { ownAppMemoryIds } from '../../../../platform/lib/appOwnMemory.js';
 import { activeAgentInstallLicenseIds, isGrantedAgentMemoryRole } from '../../../../platform/lib/appAgent.js';
-import { findInstallMemory, resolveInstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
 import { listableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
-import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
-import { attachableMemoriesPage } from '../../../../platform/api/graphql/schema/resolvers.mutation.appMemory.js';
 
 /** Compose a node URN, tolerating a memory urn the flat v2 shape can't express. */
 function safeCanonicalNodeUrn(memoryUrn: string, loc: string): string | null {
@@ -196,25 +193,6 @@ export const memoryQueries = {
       return rows.map((r) => ({ nodeLoc: r.node_loc, type: r.type, count: Number(r.n) }));
     },
 
-    // #2044 (cor:agt:040:06): the App's install memory for an Agent. Creates nothing; a
-    // customisation that does not exist and one the record gate does not open are the same null.
-    installMemory: async (_: unknown, args: { appRef: string; agentRef: string }, ctx: Context) => {
-      let target: { appId: string; agentId: string };
-      try {
-        target = await resolveInstallTarget(ctx.db, { appRef: args.appRef, agentRef: args.agentRef });
-      } catch (e) {
-        // #2044/#4893: a name-resolution failure on either arm — typed miss, malformed or
-        // ambiguous ref — is the same null; a database fault propagates.
-        if (refNamesNothing(e, { ambiguousNamesNothing: true })) return null;
-        throw e;
-      }
-      const row = await findInstallMemory(ctx.db, target.appId, target.agentId);
-      if (!row) return null;
-      const memory = await ctx.db.memory.findUnique({ where: { id: row.id }, include: MEMORY_INCLUDE });
-      if (!memory || memory.deletedAt) return null;
-      return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
-    },
-
     memory: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
       // 007-entity-id-or-urn: ref may be an ID or a URN. A raw ID needs no
       // resolution (skip the extra lookup); a URN is resolved to its id. Only a
@@ -252,13 +230,6 @@ export const memoryQueries = {
       if (!(await canReadMemoryRecord(ctx, memory))) return null;
       return memory;
     },
-
-    /** #5393 (cor:dmo:060:22): the attachable-memory picker's search door; judged in `attachableMemoriesPage`. */
-    attachableMemories: (
-      _: unknown,
-      args: { appRef: string; query?: string | null; limit?: number | null; offset?: number | null },
-      ctx: Context,
-    ) => attachableMemoriesPage(ctx, args),
 
     // #473 — the uniform paginated memory list. Replaces myMemories (the
     // caller's union), publicMemories (filter.visibility: PUBLIC), and

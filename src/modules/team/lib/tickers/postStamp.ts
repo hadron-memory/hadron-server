@@ -22,7 +22,7 @@ import { managesApp } from '../../../platform/lib/auth/appManagement.js';
 import { mayStillDriveWorkerApp } from '../../../platform/lib/ownWorkerSessions.js';
 import { BROADCAST_MENTION_TOKENS } from '../../../platform/lib/mentionToken.js';
 import { GRANT_SUBSCRIBE_WORKERS } from './bounds.js';
-import { liveCaller } from './liveCaller.js';
+import { liveCaller } from '../../../auth/lib/auth/liveCaller.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 
 /**

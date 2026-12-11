@@ -7,7 +7,7 @@
  * nobody ships.
  *
  * The local dev and test databases are managed by `prisma db push` and carry no
- * migration history (CLAUDE.md), so nothing else in this repo ever runs this
+ * migration history (AGENTS.md), so nothing else in this repo ever runs this
  * file. Production does, on every restart, via `migrate deploy` — which makes
  * this the only place it is exercised before it reaches 421 rows of the
  * platform's oldest corpus.

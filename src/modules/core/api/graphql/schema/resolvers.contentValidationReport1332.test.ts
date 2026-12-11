@@ -14,7 +14,7 @@ import { publishAmbiguousActor, runAsActor } from '../../../../../shared/lib/req
 import { Client } from 'pg';
 import { runContext } from '../../../../platform/jobs/appRunDeps.js';
 import { DIRECT_USER_REFERENCES } from '../../../../auth/controller/operations/mergeUsers.js';
-import { mergeUsers } from '../../../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import {
@@ -233,7 +233,7 @@ describe('#1332 state and history', () => {
     expect(late.state).toBe('PASS');
     expect(await reportCount()).toBe(2);
     const cur = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
-    const { resolveContentValidation } = await import('../../../../../composition/api/graphql/schema/resolvers.types.js');
+    const { resolveContentValidation } = await import('./resolvers.typeFields.js');
     expect((await resolveContentValidation(cur, person(mia))).state).toBe('PASS');
     expect(cur.revSeq).toBe(2);
   });
@@ -246,7 +246,7 @@ describe('#1332 state and history', () => {
     expect(fail.state).toBe('FAIL');
     await M.updateNode({}, { input: { memoryRef: memoryId, loc: 'doc', content: 'edited' } }, person(leo));
     const cur = await db.node.findUniqueOrThrow({ where: { id: nodeId }, select: { revSeq: true } });
-    const { resolveContentValidation } = await import('../../../../../composition/api/graphql/schema/resolvers.types.js');
+    const { resolveContentValidation } = await import('./resolvers.typeFields.js');
     expect((await resolveContentValidation({ nodeId, memoryId, revSeq: cur.revSeq }, person(mia))).state).toBe('STALE');
     // The report never edited the node.
     expect(cur.revSeq).toBe(2);

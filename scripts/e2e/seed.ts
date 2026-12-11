@@ -7,7 +7,7 @@ import { MEMORY_WRITE_ACTION, parseWriteGrantValues } from '../../src/modules/pl
 import { computeApprovalHash } from '../../src/modules/core/lib/approvalHash.js';
 import { ensureCurrentNodeRevisionInTransaction } from '../../src/modules/core/lib/nodeRevisionSnapshot.js';
 import { resolveServedBootPrompt } from '../../src/modules/platform/lib/bootPrompt/serve.js';
-import { seedE2eScriptFlowIfEnabled, e2eFlowFixturesEnabled, e2eFlowNodeUrn, E2E_SCRIPT_GRANT_PREFIX, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY } from '../../src/shared/test/e2eScriptFlow.js';
+import { seedE2eScriptFlowIfEnabled, e2eFlowFixturesEnabled, e2eFlowNodeUrn, E2E_SCRIPT_GRANT_PREFIX, E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY } from '../../src/modules/platform/test/e2eScriptFlow.js';
 import { seedE2eStockAgents, seedE2eInstallRegister, e2eRegisterGaps, E2E_BOOT_PROMPT, E2E_STOCK_ROLES } from '../../src/modules/platform/test/e2eBootPrompt.js';
 
 // Separate from the narrative dev seed: every principal has global READER
@@ -110,11 +110,10 @@ async function seed() {
       role: 'spec.rule', writers: 'ADMIN', locked: true } });
     for (const loc of ['rule:001', 'rule:002']) {
       const name = `Rule: Synthetic fixture [${loc}]`;
-      const content = `# Rule Spec: ${loc}\n\nSynthetic fixture for comments on approved and minted knowledge.`;
+      const content = `# Rule Spec: ${loc}\n\nSynthetic fixture for comments on approved knowledge.`;
       const approvalHash = computeApprovalHash({ title: name, abstract: null, content });
       const n = await node(specsId, loc, { name, content, role: 'spec.rule', revSeq: 1,
-        approvedRevNo: 1, approvedBy: owner, approvedAt: date, approvalHash,
-        mintedAt: date, mintedBy: owner, mintedRevNo: 1, mintedHash: approvalHash });
+        approvedRevNo: 1, approvedBy: owner, approvedAt: date, approvalHash });
       await db.$transaction(tx => ensureCurrentNodeRevisionInTransaction(tx, n.id, { expectedMemoryId: specsId }));
     }
   }
@@ -178,9 +177,7 @@ async function check() {
     assert.equal(specs.length, 2);
     for (const n of specs) {
       assert.equal(n.approvedRevNo, n.revSeq);
-      assert(n.mintedAt);
-      assert.equal(n.mintedHash, computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content }));
-      assert.equal(n.approvalHash, n.mintedHash);
+      assert.equal(n.approvalHash, computeApprovalHash({ title: n.name, abstract: n.abstract, content: n.content }));
     }
     assert.equal(await db.nodeRoleRule.count({ where: { configId: id(`${org}:config`), writers: 'ADMIN', locked: true } }), 1);
     // #4624: on a worker stack both script entry flows exist and the App holds exactly one live write grant, on the one

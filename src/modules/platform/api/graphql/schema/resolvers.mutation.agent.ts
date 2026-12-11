@@ -81,25 +81,25 @@ import {
   resolveReadableAgentRef,
   requireReadableAgent,
   requireOwnerOrOrgRole,
-  aiConfigOwnerOf,
-  requireAiConfigOwnerAdmin,
   resolveRequiredUserRef,
   getAccessibleMemoryIds,
   requireMemoryWriteAccess,
   AGENT_INCLUDE,
   suppliedSlug,
   assertNameNotBlank,
-  readAiServiceConfigByUrn,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRefArg } from './resolvers.helpers.agentInstall.js';
-import { toGqlAiServiceConfig, rethrowAiConfigTyped, assertAiConfigAppOwnerInstalled, lockAiConfigAppOwnerInstalled } from './resolvers.helpers.aiConfig.js';
+import {
+  toGqlAiServiceConfig, rethrowAiConfigTyped, assertAiConfigAppOwnerInstalled, lockAiConfigAppOwnerInstalled,
+  aiConfigOwnerOf, requireAiConfigOwnerAdmin, readAiServiceConfigByUrn,
+} from './resolvers.helpers.aiConfig.js';
 import { recordUrnRename } from '../../../../core/lib/urnAlias.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { backfillMemoryEmbeddings } from '../../../../core/services/embedding/enqueue.js';
 import { assertNoLiveAgentReferences } from '../../../lib/agentLiveReferences.js';
-import { assertNoMintedCorpusRemoval, reclaimTombstonedMemory } from '../../../../specs/lib/mintedSpecPermanence.js';
+import { assertMemoryMayBeRemoved, reclaimTombstonedMemory } from '../../../../core/lib/memoryRemoval.js';
 import { DEFAULT_MEMBER_ROLES, normalizeMemberRoles } from '../../../lib/memberRoles.js';
 
 /**
@@ -520,9 +520,8 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
       // hard-delete it first — mirrors createMemory's URN-reclaim path.
       const systemMemoryUrn = `${agentUrn}-system`;
       const staleHolder = await tx.memory.findUnique({ where: { urn: systemMemoryUrn } });
-      // #1468 — reclaim through the shared guard: a deleted mint-stamped
-      // corpus holding a protected spec refuses. A holder revived since the
-      // read above is live, the same slot-occupied case as below.
+      // Reclaim refuses a question-bearing memory. A revived holder remains
+      // live and is treated as an occupied slot.
       const reclaimed = !!staleHolder?.deletedAt && await reclaimTombstonedMemory(tx, staleHolder.id, [ctx.userId]);
       if (staleHolder && !reclaimed) {
         // #935: typed — under racing creates of the same name, the loser
@@ -1363,10 +1362,7 @@ export const agentMutations = {
       // same pass. System memories are owned by the agent and cannot be
       // detached, so deleting the agent is the only way they get cleaned up.
       //
-      // #1468 (Codex on #1475) — a system memory can hold a minted corpus
-      // (createAgent may promote an existing memory into it), and deleting
-      // the agent would take the corpus with it. Refused in the same
-      // transaction as both soft-deletes, under the memory row lock.
+      // Question containment is checked in the same transaction.
       await withAuthorizedTx(ctx, [
         { kind: 'agent', id },
         ...(agent.organizationId ? [{ kind: 'org' as const, id: agent.organizationId }] : []),
@@ -1382,10 +1378,7 @@ export const agentMutations = {
       }, async tx => {
         await assertNoLiveAgentReferences(tx, id);
         if (agent.systemMemoryId) {
-          await assertNoMintedCorpusRemoval(tx, agent.systemMemoryId, 'delete the agent whose system memory holds', {
-            includeTombstones: false,
-            remedy: 'Deleting the agent would delete its minted corpus; keep the agent.',
-          });
+          await assertMemoryMayBeRemoved(tx, agent.systemMemoryId, 'delete the agent whose system memory holds');
         }
         const deletedAt = new Date();
         // #4172 D4 is vacuous on main: assertNoLiveAgentReferences (above) refuses deleting an agent installed in a live App, so a

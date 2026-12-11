@@ -1,6 +1,6 @@
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../auth/liveOrgMembership.js';
-import { acquireLockSet } from '../../../core/lib/nodeSubtreeLock.js';
+import { acquireAdvisoryKeySet } from '../../../../shared/lib/lockSet.js';
 import { ownerId, ownerType, type OwnerRef } from '../owner.js';
 import { ownerDefaultLimit } from './defaults.js';
 import { OwnerLimitReachedError } from './errors.js';
@@ -25,11 +25,11 @@ async function readLimit(tx: Pick<Prisma.TransactionClient, 'ownerLimit'>, owner
 /**
  * Serialize on (owner, key) until the transaction ends. Several keys are locked in the order of their RESOLVED hash pairs, not of their
  * names: name order does not order hashed advisory keys, and two sets could deadlock (#1214). The prefix keeps these keys apart from the
- * `(memoryId, loc)` pairs of the same two-argument lock space; a hash collision only delays.
+ * `(memoryId, loc)` pairs `core` locks in the same two-argument lock space (`shared/lib/lockSet.ts`); a hash collision only delays.
  */
 export async function lockOwnerLimitKeys(tx: Prisma.TransactionClient, owner: OwnerRef, keys: readonly OwnerLimitKey[]): Promise<void> {
   const domain = `owner-limit:${ownerType(owner)}:${ownerId(owner)}`;
-  await acquireLockSet(tx, keys.map((key) => ({ memoryId: domain, loc: key })));
+  await acquireAdvisoryKeySet(tx, keys.map((key) => ({ domain, key })));
 }
 
 /**

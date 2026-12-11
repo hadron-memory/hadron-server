@@ -29,7 +29,7 @@
  * cadence WITHOUT burning a scan attempt.
  *
  * Run via:
- *   tsx src/jobs/scanPendingAssets.ts
+ *   tsx scripts/jobs/scanPendingAssets.ts
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
@@ -39,7 +39,7 @@ import { scanAssetRow, purgeBlockedObject } from '../lib/asset/scan.js';
 import { decryptStorageKey } from '../lib/asset/encryption.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { logAssetEvent } from '../lib/asset/audit.js';
-import { isProcessEntry } from '../../../shared/jobs/isProcessEntry.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 /** Recheck cadence for rows the sweep cannot decrypt (encrypted memory,
  * no cached session key). Short and constant: a session key can appear
@@ -190,17 +190,4 @@ export function startAssetScanSweepLoop(
   return initial;
 }
 
-// Allow `tsx src/jobs/scanPendingAssets.ts` to run one sweep directly.
-if (isProcessEntry(import.meta.url)) {
-  runAssetScanSweep()
-    .then((o) => {
-      // eslint-disable-next-line no-console
-      console.log(JSON.stringify({ ...o, ranAt: new Date().toISOString() }));
-      process.exit(0);
-    })
-    .catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error(err);
-      process.exit(1);
-    });
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/scanPendingAssets.ts');

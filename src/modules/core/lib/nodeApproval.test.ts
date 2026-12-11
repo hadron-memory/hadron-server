@@ -382,18 +382,11 @@ describe('approvals on an encrypted memory (#1591)', () => {
         expect(await codeOf(approve(n.id))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
         expect(await codeOf(resolvers.Mutation.approveMemoryNodes(null, {memoryRef: enc.id}, as()))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
         expect(await codeOf(verify(n.id))).toBe('ENCRYPTED_MEMORY_NOT_APPLICABLE');
-        for (const operation of ['mintMemoryNodes', 'mintSpecCorpus'] as const) {
-          for (const dryRun of [false, true]) {
-            expect(await codeOf(resolvers.Mutation[operation](null, {memoryRef: enc.id, dryRun}, as()))).toBe('SPEC_CORPUS_ENCRYPTED_UNSUPPORTED');
-          }
-        }
         expect(await db.node.findUniqueOrThrow({where: {id: n.id}})).toEqual(stored);
         expect(await resolvers.Node.approvalStatus(stored, {}, as())).toEqual({state: 'NOT_APPLICABLE', approval: null});
-        expect((await resolvers.Node.mintStatus(stored, {}, as())).minted).toBe(false);
         const mcp = createTestableMcpServer({userId:admin.id,roles:[],clientId:`user:${admin.id}`});
         const text = await mcp.callToolText('hadron_get_node',{urn:`hrn:node:${enc.urn}:e:1`});
         expect(text).toContain('Approval: not applicable (encrypted memory)');
-        expect(text).toContain('Minted: not applicable (encrypted memory)');
 
       }
     } finally { sessionKeyCache.clear(); }
@@ -451,23 +444,15 @@ describe('approvals on an encrypted memory (#1591)', () => {
   it('ignores retained records in encrypted status and both approval filter paths', async () => {
     const n = await node('retained');
     await approve(n.id);
-    await db.node.update({where:{id:n.id},data:{mintedAt:new Date(),mintedHash:'retained',mintedRevNo:1,mintedBy:admin.id}});
     await db.node.update({where:{id:n.id},data:{properties:{marker:'yes'}}});
     await db.memory.update({where:{id:memory.id},data:{isEncrypted:true,vectorIndexEnabled:false}});
     const row = await db.node.findUniqueOrThrow({where:{id:n.id}});
     expect(await resolvers.Node.approvalStatus(row, {}, as())).toEqual({state:'NOT_APPLICABLE',approval:null});
-    expect((await resolvers.Node.mintStatus(row, {}, as())).hash).toBeNull();
     const mcp = createTestableMcpServer({userId:admin.id,roles:[],clientId:`user:${admin.id}`});
     const text = await mcp.callToolText('hadron_get_node', {urn:`hrn:node:${memory.urn}:retained`});
     expect(text).toContain('Approval: not applicable (encrypted memory)');
-    expect(text).toContain('Minted: not applicable (encrypted memory)');
 
     for (const viaSql of [false,true]) {
-      for (const minted of [false,true]) {
-        const result = await resolvers.Query.findNodes(null,{filter:{memoryRefs:[memory.id],minted,...(viaSql?{where:{path:['marker'],eq:'yes'}}:{})}},as());
-        expect(result.hits.some((h:{node:{id:string}})=>h.node.id===n.id)).toBe(!minted);
-      }
-
       for (const state of ['APPROVED','SUPERSEDED','NOT_APPROVED','NOT_APPLICABLE'] as NodeApprovalState[]) {
         const result = await resolvers.Query.findNodes(null, {filter:{memoryRefs:[memory.id],approvalState:state,...(viaSql?{where:{path:['marker'],eq:'yes'}}:{})}}, as());
         expect(result.hits.some((h: {node:{id:string}})=>h.node.id===n.id)).toBe(state==='NOT_APPLICABLE');
@@ -515,7 +500,6 @@ describe('approve authorizes before checking the session key (@copilot, PR #1592
 
 describe('status reads on a list page (#1596)', () => {
   const APPROVAL_COLUMNS = ['approvedRevNo', 'approvedBy', 'approvedByInfo', 'approvedAt', 'approvalHash'];
-  const MINT_COLUMNS = ['mintedAt', 'mintedBy', 'mintedByInfo', 'mintedRevNo', 'mintedHash'];
   /** A parent selected the way a slim list projection would: everything but `columns`. */
   const slimParent = async (id: string, columns: string[]) => {
     const row: Record<string, unknown> = { ...(await db.node.findUniqueOrThrow({ where: { id } })) };
@@ -569,37 +553,21 @@ describe('status reads on a list page (#1596)', () => {
     expect((await resolvers.Node.approvalStatus(parent, {}, as())).state).toBe('SUPERSEDED');
   });
 
-  it('loads the mint columns of a whole page in one query', async () => {
-    const nodes = await Promise.all(['m:1', 'm:2', 'm:3'].map((loc) => node(loc)));
-    await db.node.update({
-      where: { id: nodes[1].id },
-      data: { mintedAt: new Date(), mintedBy: admin.id, mintedRevNo: 1, mintedHash: 'h' },
-    });
-    const parents = await Promise.all(nodes.map((n) => slimParent(n.id, MINT_COLUMNS)));
-    const findMany = vi.spyOn(db.node, 'findMany');
-    const findUnique = vi.spyOn(db.node, 'findUnique');
+  it('rejects every approval batch waiter when its query fails', async () => {
+    const nodes = await Promise.all(['failure:1', 'failure:2'].map((loc) => node(loc)));
+    const parents = await Promise.all(nodes.map((n) => slimParent(n.id, APPROVAL_COLUMNS)));
+    const findMany = vi.spyOn(db.node, 'findMany').mockRejectedValueOnce(new Error('db down'));
     try {
       const ctx = as();
-      const statuses = await Promise.all(parents.map((p) => resolvers.Node.mintStatus(p, {}, ctx)));
-      expect(statuses.map((s) => s.minted)).toEqual([false, true, false]);
-      expect(statuses[1]).toMatchObject({ revision: 1, hash: 'h' });
-      expect(selects(findMany, 'mintedAt')).toBe(1);
-      expect(selects(findUnique, 'mintedAt')).toBe(0);
-    } finally {
-      findMany.mockRestore();
-      findUnique.mockRestore();
-    }
+      const outcomes = await Promise.allSettled(parents.map((p) => resolvers.Node.approvalStatus(p, {}, ctx)));
+      expect(outcomes.map((o) => o.status)).toEqual(['rejected', 'rejected']);
+    } finally { findMany.mockRestore(); }
   });
 
   it('pins the fallback to the parent memory: a node moved after the page was read discloses no record', async () => {
     const n = await node('p:1');
     await approve(n.id);
-    await db.node.update({
-      where: { id: n.id },
-      data: { mintedAt: new Date(), mintedBy: admin.id, mintedRevNo: 1, mintedHash: 'h' },
-    });
     const approvalParent = await slimParent(n.id, APPROVAL_COLUMNS);
-    const mintParent = await slimParent(n.id, MINT_COLUMNS);
     const elsewhere = await db.memory.create({
       data: { id: generateId(), urn: 'approve.example:elsewhere', name: 'elsewhere', class: 'private', userId: outsider.id, ownerUserId: outsider.id },
     });
@@ -607,7 +575,6 @@ describe('status reads on a list page (#1596)', () => {
     const ctx = as();
     const status = await resolvers.Node.approvalStatus(approvalParent, {}, ctx);
     expect(status).toEqual({ state: 'NOT_APPROVED', approval: null });
-    expect((await resolvers.Node.mintStatus(mintParent, {}, ctx)).minted).toBe(false);
   });
 
   it('opens a new batch in a later tick instead of joining a flushed one', async () => {
@@ -649,16 +616,5 @@ describe('status reads on a list page (#1596)', () => {
     }
   });
 
-  it('rejects every waiter of a batch when its query fails, rather than hanging', async () => {
-    const nodes = await Promise.all(['f:1', 'f:2'].map((loc) => node(loc)));
-    const parents = await Promise.all(nodes.map((n) => slimParent(n.id, MINT_COLUMNS)));
-    const findMany = vi.spyOn(db.node, 'findMany').mockRejectedValueOnce(new Error('db down'));
-    try {
-      const ctx = as();
-      const outcomes = await Promise.allSettled(parents.map((p) => resolvers.Node.mintStatus(p, {}, ctx)));
-      expect(outcomes.map((o) => o.status)).toEqual(['rejected', 'rejected']);
-    } finally {
-      findMany.mockRestore();
-    }
-  });
+
 });

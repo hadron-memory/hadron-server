@@ -84,4 +84,23 @@ describe('resolveOrgRef', () => {
     await expect(resolveOrgRef(db, org.id)).rejects.toBeInstanceOf(OrganizationNotFoundError);
     await expect(resolveOrgRef(db, org.id, { includeDeleted: true })).resolves.toEqual({ id: org.id });
   });
+
+  // #6153: the old names of organizations are `core`'s alias map, which `auth` asks for through a slot
+  // (`auth/needs.ts`). This file loads no composition, so what answers here is what the test setup provides
+  // (`composition/test/registerHooks.ts`), as it does for every test of an `auth` door.
+  it('resolves an old name through the slot the test setup fills', async () => {
+    const stamp = Date.now();
+    const org = await db.organization.create({
+      data: { name: 'orgref-test-org-renamed', urn: `orgref-test-org-renamed-${stamp}` },
+    });
+    const before = `orgref-test-org-before-${stamp}`;
+    await db.urnAlias.create({ data: { urn: before, entityType: 'ORGANIZATION', entityId: org.id, reason: 'RENAME' } });
+    try {
+      expect(await resolveOrgRef(db, before)).toEqual({ id: org.id });
+      expect(await resolveOrgRef(db, `hrn:org:${before}`)).toEqual({ id: org.id });
+    } finally {
+      await db.urnAlias.deleteMany({ where: { urn: before } });
+      await db.organization.delete({ where: { id: org.id } });
+    }
+  });
 });

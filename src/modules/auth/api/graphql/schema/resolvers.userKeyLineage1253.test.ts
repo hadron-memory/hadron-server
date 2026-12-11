@@ -4,12 +4,13 @@ import type { Request } from 'express';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { mintUserApiKey, resolveAuthContext } from '../../../middleware/auth.js';
+import { mintUserApiKey } from '../../../middleware/auth.js';
+import { credentialContextOf } from '../../../test/credentialContext.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 let userId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });
-const authenticate = (rawKey: string) => resolveAuthContext({
+const authenticate = (rawKey: string) => credentialContextOf({
   headers: { authorization: `Bearer ${rawKey}` },
 } as Request, db);
 async function root(issuedVia = 'portal') {

@@ -3,21 +3,22 @@ import { GraphQLError } from 'graphql';
 import { Prisma, type Node } from '../../../../../generated/prisma/index.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
-import { NodeNotFoundError, MemoryNotFoundError, EdgeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { NodeNotFoundError, EdgeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveEdgeRef } from '../../../lib/entityRef/edgeRef.js';
 import { isId as isIdShape } from '../../../../../shared/lib/entityRef/shape.js';
-import { emitNodeUrnV2 } from '../../../lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { decryptNodeFields } from '../../../lib/nodeCrypto.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { acquireLockSet, ancestorLocs } from '../../../lib/nodeSubtreeLock.js';
 import { assertLocWritable } from '../../../lib/protectedLoc.js';
-import { lockMemoryForChannelChange } from '../../../../platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { lockRemovalRows } from '../../../lib/governedRemoval.js';
 import { assertGovernedWrite } from '../../../lib/governedRole.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite } from '../../../lib/comments/index.js';
 import { restoreThreadsOfTargets } from '../../../lib/comments/lifecycle.js';
-import { assertBootPromptWriteAllowed } from '../../../../platform/lib/bootPrompt.js';
+import { assertGenericNodeWriteAllowed } from '../../../lib/ownedNodeFamilies.js';
 import { assertRoleWritersForNodes } from '../../../lib/nodeRoleWriters.js';
 import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
 import { isDeadlockVictim } from '../../../lib/memoryLockConflict.js';
@@ -336,7 +337,7 @@ export const recoveryMutations = {
     const result = await ctx.db.$transaction(async (tx) => {
       await lockInstallAuthorityFirst(tx, ctx, memory.id);
       await lockAuthorityAnchors(tx, anchors, 'shared');
-      await lockMemoryForChannelChange(tx, memory.id);
+      await lockMemoryStructure(tx, memory.id);
       const ancestors = ancestorLocs(candidate.loc);
       await acquireLockSet(tx, [...ancestors, candidate.loc].map((loc) => ({ memoryId: memory.id, loc })));
       // Owner rows precede Memory, which precedes Node rows (promotion/update/merge order).
@@ -381,7 +382,7 @@ export const recoveryMutations = {
       }
       await assertLocWritable(tx, memory.id, current.loc, 'restore');
       assertNotCommentWrite(current.nodeType, current.nodeType, 'restore');
-      assertBootPromptWriteAllowed(current, current, 'restore');
+      assertGenericNodeWriteAllowed(current, current, 'restore');
       assertGovernedWrite(current, current, 'update', undefined, { context: 'node-restore' });
       // The final rulebook fence must follow every row and address lock.
       await assertRoleWritersForNodes(tx, txCtx, [current], { from: memory.id });

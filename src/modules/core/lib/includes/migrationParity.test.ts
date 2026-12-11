@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
+import { withoutHistoricalMintClause } from '../../../../shared/test/helpers.js';
 
-const sql = readFileSync(fileURLToPath(new URL('../../../../../prisma/migrations/20261018230100_include_edges_lifecycle/migration.sql', import.meta.url)), 'utf8');
+// #6254: the copied comment invariant's mint clause reads columns that are gone; replay the rest.
+const sql = withoutHistoricalMintClause(readFileSync(fileURLToPath(new URL('../../../../../prisma/migrations/20261018230100_include_edges_lifecycle/migration.sql', import.meta.url)), 'utf8'));
 
 // #5096: a post-push-built database ends with every function's search_path pinned (prisma/guard-search-path-invariants.sql, applied last),
 // and the migration's CREATE OR REPLACE FUNCTION (no SET clause) resets it, so the pinned line is left out of the comparison. In a

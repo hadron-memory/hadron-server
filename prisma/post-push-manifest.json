@@ -88,12 +88,6 @@
   ],
   "post-push-owned": [
     {
-      "name": "chat_tool_teardown_intents_pending_uniq",
-      "kind": "unique-index",
-      "file": "post-push.sql",
-      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
-    },
-    {
       "name": "chk_actions_shape",
       "kind": "check-constraint",
       "file": "grant-invariants.sql",
@@ -677,12 +671,6 @@
     },
     {
       "name": "chk_node_content_validation_revisions_positive",
-      "kind": "check-constraint",
-      "file": "post-push.sql",
-      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
-    },
-    {
-      "name": "chk_node_mint_complete",
       "kind": "check-constraint",
       "file": "post-push.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
@@ -3629,6 +3617,12 @@
     },
     {
       "name": "channel_read_states_worker_channel_uniq",
+      "kind": "unique-index",
+      "file": "post-push.sql",
+      "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."
+    },
+    {
+      "name": "chat_tool_teardown_intents_pending_uniq",
       "kind": "unique-index",
       "file": "post-push.sql",
       "why": "Unique index declared in the raw-SQL corpus; its exact shape is retained there, including idempotent declarations of Prisma-modeled indexes."

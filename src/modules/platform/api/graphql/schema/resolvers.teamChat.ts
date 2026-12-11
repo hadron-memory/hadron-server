@@ -70,13 +70,14 @@ import { recordCheckMiss } from '../../../lib/channelReadState.js';
 import {
   TEAM_CHAT_SEARCH_SCAN_CAP, assertSearchQuery, decodeSearchCursor, encodeSearchCursor, searchBinding, searchCallerKey, searchPageSize,
 } from '../../../lib/teamChatSearch.js';
-import { appTenantRowFilter, isTeamSpaceRow, teamSpaceAudienceFilter, teamSpaceOwnerFilter } from '../../../lib/auth/teamSpace.js';
+import { isTeamSpaceRow, teamSpaceAudienceFilter, teamSpaceOwnerFilter } from '../../../lib/auth/teamSpace.js';
+import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 // Spec 049 Phase 4 — the Channel row the team chat became.
 import { DEFAULT_CHANNEL_NAME, ensureChannelWithRoot } from '../../../lib/channels.js';
 import { locateTeamAgent, appNotFound, resolveAppRefConcealed, isAppGateRefusal } from '../../../lib/auth/workerRead.js';
 import { attributedRequestActivity, recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
-import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';

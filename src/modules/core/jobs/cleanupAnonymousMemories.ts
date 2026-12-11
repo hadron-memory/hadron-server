@@ -1,5 +1,5 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { QUESTION_FAMILY_WHERE } from '../../platform/lib/questions/index.js';
+import { keptRecordWhere } from '../lib/ownedNodeFamilies.js';
 import { withSweepLock, type SweepLockResult } from '../../../shared/lib/sweepLock.js';
 
 /**
@@ -18,7 +18,7 @@ export async function cleanupAnonymousMemories(db: PrismaClient): Promise<number
       // protects nothing at the memory level, and a mint-record guard on a
       // bulk delete is exactly what it warns against.
       // #1641 §3.2 — nor one holding a question or a question log (Q17).
-      nodes: { none: QUESTION_FAMILY_WHERE },
+      AND: keptRecordWhere().map((record) => ({ nodes: { none: record } })),
     },
   });
   return result.count;

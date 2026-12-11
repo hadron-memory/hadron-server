@@ -23,12 +23,12 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { clearNodeAuthorship } from './nodeAuthorship.js';
 import { normalizeRole } from './enforceNodeSchema.js';
-import { modernBootPromptKind } from '../../platform/lib/bootPrompt.js';
-import { isTaskRole, modernTaskKind } from '../../platform/lib/instructionRoles.js';
-import { isQuestionFamilyRole } from '../../platform/lib/questions/index.js';
+import { isTaskRole, modernTaskKind } from './instructionRoles.js';
+import { broughtForwardByFamily, isKeptRecordRole } from './ownedNodeFamilies.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
+import { TRACKED_NODE_FIELDS } from './nodeTrackedFields.js';
 
 /**
  * The curated subset of Node fields every snapshot captures. On encrypted
@@ -405,7 +405,7 @@ export async function createNodeRevision(
   const role = data.role !== undefined
     ? data.role
     : (await db.node.findUnique({ where: { id: data.nodeId }, select: { role: true } }))?.role;
-  if (isQuestionFamilyRole(role)) return;
+  if (isKeptRecordRole(role)) return;
 
   const max =
     (
@@ -522,61 +522,8 @@ export async function revisionsExemptFromPruning(
   return out;
 }
 
-/**
- * Node fields eligible for the `changes` array — the versioned content
- * fields plus the addressing fields a move touches. Deliberately excludes
- * operational/derived columns (embedding*, tokens, contentHash) and audit
- * stamps, matching what the snapshot itself carries.
- */
-export const TRACKED_NODE_FIELDS = [
-  'memoryId',
-  'loc',
-  'name',
-  'alias',
-  'description',
-  'abstract',
-  'content',
-  'tags',
-  'nodeType',
-  // #725's collection discriminator. It was captured by the snapshot and
-  // restored by restorableNodeFields, but missing here — so an overwrite that
-  // changed ONLY objectType recorded an empty `changes` (PR #977 review,
-  // Copilot). Every diff caller already passes it.
-  'objectType',
-  // Spec 032's staleness fingerprint. Same defect as objectType above, found
-  // the same way (PR #1127 review, Codex): captured by the snapshot and
-  // restored by restorableNodeFields, but absent here — so an update that
-  // changed ONLY the hash recorded an empty `changes`. #1126's
-  // `abstractStillAccurate` is exactly such an update, and it SUPPRESSES a
-  // correctness check, so a revision that does not name it hides the one
-  // thing a reader of the history would want to see.
-  'abstractOriginHash',
-  'isLink',
-  'properties',
-  'data',
-  'seq',
-  'isRunnable',
-  // #1201 — a role change must show in `changes`, because CLEARING a governed
-  // role is the escalation #1202 exists for and an empty diff would hide it.
-  'role',
-  'llmModel',
-  'aiAgent',
-  'authorshipKind',
-  'authoredByTask',
-  'authoredByRevision',
-  'authoredByHuman',
-  'authoredAt',
-] as const satisfies readonly (keyof SnapshotSourceNode)[];
-
-/**
- * #1610 — the node fields whose write makes an AUTHORED edit, which stamps
- * `updatedByWorkerId` / `updatedByAgentId` (src/integrations/db/client.ts).
- * TRACKED_NODE_FIELDS minus the authorship stamps: the lazy reconcile clears
- * those on a READ, and a reader must never become the node's editor.
- */
-export const ATTRIBUTED_NODE_FIELDS: ReadonlySet<string> = new Set(
-  TRACKED_NODE_FIELDS.filter((field) => field !== 'authorshipKind' && !field.startsWith('authored')),
-);
+// The tracked and the authored node fields live in `nodeTrackedFields.ts`, which imports nothing at run time (#6153).
+export { TRACKED_NODE_FIELDS, ATTRIBUTED_NODE_FIELDS } from './nodeTrackedFields.js';
 
 /**
  * Key-order-insensitive JSON encoding: Postgres JSONB does not preserve
@@ -680,12 +627,12 @@ export function restorableNodeFields(revision: {
     tags: (revision.tags ?? []) as string[],
   };
   if (revision.nodeType == null) return base;
-  // #5453: a revision captured before the definition-node migration holds a source as `info` / `boot-prompt`, a rule
-  // as `info` / `boot-prompt-rule` and a compiled prompt under its retired node type. History rows are left as they
-  // were captured; a restore writes today's kind, so no restore brings the retired type or the bare role back.
+  // #5453: a revision captured before a family a module above owns renamed its node type or roles holds the old
+  // spelling. History rows are left as they were captured; a restore writes today's kind, which the family states
+  // (`broughtForward`, core/needs.ts), so no restore brings a retired type or role back.
   // #5485: and the role `role-task` becomes `task.role`, a runnable node with no role `task`. The node type is not
   // remapped here (no placement is known); a task role never goes onto a row that is not runnable.
-  const mapped = modernTaskKind(modernBootPromptKind({ nodeType: revision.nodeType, role: revision.role }), { isRunnable: revision.isRunnable });
+  const mapped = modernTaskKind(broughtForwardByFamily({ nodeType: revision.nodeType, role: revision.role }), { isRunnable: revision.isRunnable });
   const kind = revision.isRunnable === true || !isTaskRole(mapped.role) ? mapped : { ...mapped, role: null };
   return {
     ...base,

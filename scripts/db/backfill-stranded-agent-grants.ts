@@ -5,7 +5,7 @@
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/backfill-stranded-agent-grants.ts                     # dry run, writes nothing
  *   DATABASE_URL=<owner url> pnpm tsx scripts/db/backfill-stranded-agent-grants.ts --apply <register grant ref>
  *
- * Run as the OWNER under its own register grant, never on the strength of this file or the PR that adds it (CLAUDE.md,
+ * Run as the OWNER under its own register grant, never on the strength of this file or the PR that adds it (AGENTS.md,
  * "Production database"; the issue names the production run and its catalog-and-count read as separate grants). `--apply` therefore
  * needs the grant's reference as its argument and echoes it; the script cannot verify it, it makes running without one a
  * deliberate act. Output is counts only, never an id. A second run ends nothing (the first end stands).

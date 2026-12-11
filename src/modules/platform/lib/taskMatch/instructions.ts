@@ -34,7 +34,7 @@ import { resolveAgentRef } from '../entityRef/agentRef.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { assertQueryLength, MAX_QUERY_CHARS } from '../../../core/lib/retrieval/tsquery.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
-import { emitEntityUrnV2 } from '../../../core/lib/urnEmit.js';
+import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { taskMatchMinScore } from './floor.js';
 
 /** The most candidates (best plus runners-up) and nearest tasks one answer names. */

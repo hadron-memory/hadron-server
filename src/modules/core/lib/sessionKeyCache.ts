@@ -1,7 +1,7 @@
 import type { SessionType } from '../../../generated/prisma/index.js';
 import type { EncryptionKey } from '../../../shared/lib/crypto.js';
 import { getRequestKey } from './requestKeys.js';
-import { idleWindowMsFor, DEFAULT_SESSION_IDLE_WINDOW_MS } from '../../platform/lib/sessionActivity.js';
+import { idleWindowMsFor, DEFAULT_SESSION_IDLE_WINDOW_MS } from '../../../shared/lib/sessionIdleWindow.js';
 
 /** Types the TTL default ranges over — the same set the windows are keyed on. */
 const SESSION_TYPES_FOR_TTL: SessionType[] = ['DEVELOPER', 'CHATBOT', 'AUTOMATION', 'EDGE'];

@@ -17,7 +17,7 @@ import { recordedKeyRead, type Context } from '../../../../core/api/graphql/sche
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { countListOrOne } from '../../../../team/lib/hostOperations/hostKey.js';
 import { loadApp, resolveTaskActor } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
-import { resolveRevisionEditor } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveRevisionEditor } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 
 /**
  * The worker this request is, in the App that worker belongs to, or null. A worker session driven by a person: not an App

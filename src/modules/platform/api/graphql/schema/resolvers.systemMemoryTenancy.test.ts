@@ -16,22 +16,19 @@
  *   - `repairAgentSystemMemory` re-owns it, is idempotent, and is platform-
  *     admin-only.
  */
-import { describe, it, expect, beforeEach, vi, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import {
   sameOwner,
   findSystemMemoryOwnerMismatches,
 } from '../../../lib/agentSystemMemory.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../specs/lib/mintedSpecPermanence.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -275,7 +272,7 @@ describe('#949 — audit + repair of an already-broken row', () => {
     expect(await findSystemMemoryOwnerMismatches(db)).toEqual([]);
   });
 
-  it('#1468 — refuses to reclaim the derived URN from a deleted minted corpus that holds a spec', async () => {
+  it('#6252 reclaims a tombstone holding a spec node', async () => {
     const { agent, foreignSys } = await makeMismatch();
     const corpus = await db.memory.create({
       data: {
@@ -283,15 +280,10 @@ describe('#949 — audit + repair of an already-broken row', () => {
         class: 'knowledge', deletedAt: new Date(),
       },
     });
-    const mintedAt = new Date(Date.now() - 60_000);
-    await createMintMarker(db, corpus.id, { mintedAt });
     await db.node.create({ data: { id: generateId(), memoryId: corpus.id, loc: 'pas:010', name: 'pas:010', tags: ['spec'] } });
-    await expectCode(
-      M.repairAgentSystemMemory(null, { agentRef: agent.id }, ctx(platformAdmin.id, ['ADMIN'])),
-      'SPEC_MINTED_PERMANENT',
-    );
-    expect(await db.memory.findUnique({ where: { id: corpus.id } })).not.toBeNull();
-    expect((await db.memory.findUniqueOrThrow({ where: { id: foreignSys.id } })).organizationId).toBe(orgB.id);
+    await M.repairAgentSystemMemory(null, { agentRef: agent.id }, ctx(platformAdmin.id, ['ADMIN']));
+    expect(await db.memory.findUnique({ where: { id: corpus.id } })).toBeNull();
+    expect((await db.memory.findUniqueOrThrow({ where: { id: foreignSys.id } })).organizationId).toBe(orgA.id);
   });
 
   it('is idempotent — a consistent pair is a no-op', async () => {

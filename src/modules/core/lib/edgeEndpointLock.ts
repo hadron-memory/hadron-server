@@ -1,5 +1,5 @@
 import type { Prisma } from '../../../generated/prisma/index.js';
-import { lockMemoriesForChannelChange } from '../../platform/lib/channels.js';
+import { lockMemoryStructures } from './memoryStructureLock.js';
 
 export interface EdgeEndpointSnapshot {
   id: string;
@@ -52,7 +52,7 @@ export async function lockEdgeEndpointMemories(
   tx: Prisma.TransactionClient,
   memoryIds: readonly string[],
 ): Promise<void> {
-  await lockMemoriesForChannelChange(tx, memoryIds);
+  await lockMemoryStructures(tx, memoryIds);
 }
 
 /** Revalidate endpoint identity and liveness while the caller holds its memory keys. */

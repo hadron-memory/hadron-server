@@ -9,8 +9,9 @@ import { normalizeFindNodesPaging } from '../../../../core/lib/findNodesPaging.j
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
-import { MemoryNotFoundError, AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
-import { emitNodeUrnV2, emitEntityUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
+import { emitNodeUrnV2, emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import type { RunToolContext, RunToolDef } from './types.js';
 import { orgIdOf, ownedBy, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
 

@@ -44,7 +44,6 @@ it('NodeLiveRevisionsMinted does not materialize unselected edge endpoints befor
       id revision authorship{kind authoredAt taskRef taskRevision human{handle urn}}
       contentValidation{state latestReport{outcome nodeRevision reportedAt validationTaskRef validationTaskRevision}}
       approvalStatus{state approval{revision approvedAt approvedBy{handle urn} approvedByInfo hash}}
-      mintStatus{minted mintedAt mintedBy{handle urn} mintedByInfo revision hash}
     }}
   }`, { memory: memoryId });
   expect(response.errors).toBeUndefined();

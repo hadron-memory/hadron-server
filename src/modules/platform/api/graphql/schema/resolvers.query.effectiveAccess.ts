@@ -6,7 +6,7 @@
 import { type Context, canOpenMemoryRecordById, isMemoryReadableCached, requireAppRead } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
 import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { callerCanAudit, computeEffectiveAccess, resolveResource as resolveAccessResource, type ResolvedResource } from '../../../../core/lib/auth/effectiveAccess.js';
+import { callerCanAudit, computeEffectiveAccess, resolveResource as resolveAccessResource, type ResolvedResource } from '../../../lib/auth/effectiveAccess.js';
 import { parseUrnInput } from '../../../../../shared/lib/urn.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';

@@ -13,7 +13,7 @@
 #
 # ── Migration-safety ─────────────────────────────────────────────────────────
 # Local dev DBs are `prisma db push`-managed with NO migration history (see
-# CLAUDE.md "Local Postgres setup"). So this script must NOT import prod's
+# AGENTS.md "Local Postgres setup"). So this script must NOT import prod's
 # migration ledger or pin the local schema to prod's (usually-behind) state:
 #   1. The remote dump excludes `_prisma_migrations` → prod's ledger never lands.
 #   2. After the restore we run scripts/dev-setup.sh, which applies the working

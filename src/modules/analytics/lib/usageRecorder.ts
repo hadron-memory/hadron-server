@@ -328,24 +328,8 @@ export function recordNodeWrite(
 }
 
 /**
- * Narrow an arbitrary row to a {@link UsageNodeRef}, dropping anything that
- * lacks the three attribution fields.
- *
- * List surfaces project nodes with varying `select` sets, and a projection that
- * omits `memoryId` would otherwise record an event with a null memory — a row
- * that counts in the own-activity chart but silently vanishes from the
- * memory-scoped one. Filtering here makes the omission visible as a missing
- * event rather than an inconsistency between two charts.
+ * Narrow an arbitrary row to a {@link UsageNodeRef}, dropping anything that lacks the three attribution fields, and the
+ * same over a list. #6153: moved down to `core` (`toNodeRef`, `toNodeRefs`), whose node doors narrow the rows they
+ * announce; these names stay for the callers above `core`.
  */
-export function toUsageNodeRef(row: unknown): UsageNodeRef | null {
-  if (!row || typeof row !== 'object') return null;
-  const r = row as Record<string, unknown>;
-  if (typeof r.id !== 'string' || typeof r.loc !== 'string') return null;
-  if (typeof r.memoryId !== 'string') return null;
-  return { id: r.id, loc: r.loc, memoryId: r.memoryId };
-}
-
-/** {@link toUsageNodeRef} over a list, dropping rows that don't qualify. */
-export function toUsageNodeRefs(rows: readonly unknown[]): UsageNodeRef[] {
-  return rows.map(toUsageNodeRef).filter((r): r is UsageNodeRef => r !== null);
-}
+export { toNodeRef as toUsageNodeRef, toNodeRefs as toUsageNodeRefs } from '../../core/lib/nodeUse.js';

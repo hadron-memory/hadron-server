@@ -17,7 +17,7 @@ import { COMMENT_NODE_TYPE } from '../../../../modules/core/lib/comments/index.j
 import { isQuestionFamilyRole } from '../../../../modules/platform/lib/questions/index.js';
 import { hardDeleteThreadsOfTargets } from '../../../../modules/core/lib/comments/lifecycle.js';
 import { GraphQLError } from 'graphql';
-import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../modules/specs/lib/specCorpus.js';
+import { assertPlaceholderKeepsSpecRole, placeholderFillPatch } from '../../../../modules/core/lib/placeholder.js';
 import { governedSignalsFromMirror } from '../../../../modules/core/lib/governedSignals.js';
 import { lockMemoryConfigShared, mergedGovernedState, strictParentRefusingRole } from '../../../../modules/core/lib/governedRole.js';
 import { attestedAuthoring, judgeAuthoring, parseMirroredAuthoredWith, type AttestationRefusalCode } from '../../../../modules/core/lib/authoringAttestation.js';
@@ -54,10 +54,7 @@ import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
-import { lockMemoriesForChannelChange } from '../../../../modules/platform/lib/channels.js';
-import { lockMintedSpecsIn, lockMintedSpecUnmarks } from '../../../../modules/specs/lib/mintedSpecPermanence.js';
-import { recordUrnRename } from '../../../../modules/core/lib/urnAlias.js';
-import { safeNodeUrnV2 } from '../../../../modules/core/lib/urnEmit.js';
+import { lockMemoryStructures } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
 import {
@@ -303,24 +300,6 @@ export async function updateNodeFromGitSync(
       if (!(e instanceof GraphQLError) || e.extensions?.code !== 'SPEC_PLACEHOLDER_ROLE_LOCKED') throw e;
       console.warn(`[syncGraphFromGithub] kept role 'spec' on unwritten placeholder ${locked.loc}: ${e.message}`);
       const { role: _kept, ...rest } = update;
-      update = rest;
-    }
-  }
-  // #1468 — a file that drops the spec marker from a minted spec would make
-  // it deletable. Same keep-and-report rule as above: the stored tags and role
-  // are KEPT, the rest of the file applies, and nothing fails the sync.
-  if ('tags' in update || 'role' in update) {
-    const unmarked = await lockMintedSpecUnmarks(tx, expectedMemoryId, [{
-      id: locked.id,
-      tags: 'tags' in update ? (update.tags as string[]) : undefined,
-      role: 'role' in update ? (update.role as string | null) : undefined,
-    }]);
-    if (unmarked.length > 0) {
-      console.warn(
-        `[syncGraphFromGithub] kept the spec marker on minted spec ${locked.loc}: ` +
-          'the file drops it, and a minted spec stays a spec (#1468).',
-      );
-      const { tags: _keptTags, role: _keptRole, ...rest } = update;
       update = rest;
     }
   }
@@ -658,7 +637,7 @@ const syncGraphFromGithubAsSystem = async (
       // Hold every endpoint memory key in one stable order for the ENTIRE
       // snapshot-to-cleanup/edge-write interval. This includes graph.id, so it
       // preserves the cleanup-vs-resurrection serialization added earlier.
-      await lockMemoriesForChannelChange(tx, edgeEndpointMemoryIds);
+      await lockMemoryStructures(tx, edgeEndpointMemoryIds);
       // #664/#752: a git-sync bulk-upserts/moves rows into an EXISTING memory,
       // bypassing the locked create surfaces. Lock the ancestor path of every
       // synced loc (deduped, in resolved-key order) up front so a concurrent non-recursive
@@ -951,9 +930,6 @@ const syncGraphFromGithubAsSystem = async (
         const staying = new Set<string>([
           ...skippedRowIds,
           ...pinned.map((r) => r.id),
-          // Never a row that arrived after #1330's scan: locking it would wait
-          // under the rulebook lock. A move onto one is deferred in the loop.
-          ...(await lockMintedSpecsIn(tx, graph.id, occupants.filter((o) => !isLateRow(o)).map((o) => o.id))).map((m) => m.id),
         ]);
         const refused = new Set<string>();
         for (let changed = true; changed;) {
@@ -1124,12 +1100,10 @@ const syncGraphFromGithubAsSystem = async (
           if (node.isPlaceholder !== true) return {};
           const role = 'role' in node ? node.role : existing?.role;
           const specRole = role === 'spec' || (typeof role === 'string' && role.startsWith('spec.'));
-          // #1591: a placeholder is an unminted node; draft rights are per node.
-          const unminted = existing?.mintedAt == null;
-          if (unminted && specRole && !node.content?.trim()) return { isPlaceholder: true };
+          if (specRole && !node.content?.trim()) return { isPlaceholder: true };
           console.warn(
             `[syncGraphFromGithub] "${graphName}" loc "${loc}": ignored placeholder marker ` +
-            '(requires an unminted node, spec-family role, and blank content)',
+            '(requires a spec-family role and blank content)',
           );
           return {};
         };
@@ -1412,27 +1386,6 @@ const syncGraphFromGithubAsSystem = async (
               incomingEdgesWait();
               continue;
             }
-            if (
-              occupant && occupant.id !== byId.id
-              && (await lockMintedSpecsIn(tx, graph.id, [occupant.id])).length > 0
-            ) {
-              reportEntries.push({ kind: 'held_move', loc, fromLoc: byId.loc, code: 'DESTINATION_PROTECTED' });
-              // #1468 — a minted spec is never parked. Parking hands its
-              // published citation to the incoming node, and whether the
-              // spec's own file re-homes it later this run cannot be known
-              // here: that file may be skipped (protected or invalid path) or
-              // its own move refused, leaving the spec at an invalid address.
-              // Refuse the competing move instead (the #1224 remedy above).
-              // A swap of two minted specs' citations is therefore refused
-              // too: it is a renumbering of published citations.
-              console.warn(
-                `[syncGraphFromGithub] "${graphName}": refusing move of ${byId.id} into "${loc}" — the occupant ${occupant.loc} is a minted spec, and a minted spec keeps its citation (#1468)`,
-              );
-              protectedRowIds.add(byId.id);
-              refusedMoveLocs.add(loc);
-              incomingEdgesWait();
-              continue;
-            }
             if (occupant && occupant.id !== byId.id) {
               await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${occupant.id} FOR UPDATE`;
               await ensureCurrentNodeRevisionInTransaction(tx, occupant.id, { expectedMemoryId: graph.id });
@@ -1571,34 +1524,11 @@ const syncGraphFromGithubAsSystem = async (
         const unreadableLocFilter: Prisma.NodeWhereInput = unreadable.length
           ? { loc: { notIn: unreadable.map((f) => f.loc) } }
           : {};
-        const candidateIds = (await tx.node.findMany({
-          where: {
-            ownerRepo,
-            memoryId: graph.id,
-            id: {
-              notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds],
-              // Same bound as the cleanup below (#1330): locking a row that
-              // arrived after the scan would wait under the rulebook lock.
-              ...(prelockedIds ? { in: prelockedIds } : {}),
-            },
-            ...(deletionFilter.notClauses.length
-              ? { NOT: { OR: deletionFilter.notClauses as Prisma.NodeWhereInput[] } }
-              : {}),
-            ...unreadableLocFilter,
-          },
-          select: { id: true },
-        })).map((n) => n.id);
-        const keptMintedSpecs = await lockMintedSpecsIn(tx, graph.id, candidateIds);
-        if (keptMintedSpecs.length > 0) {
-          console.warn(
-            `[syncGraphFromGithub] "${graphName}": kept ${keptMintedSpecs.length} minted spec(s) whose file is gone from the repo — minted specs are permanent (restore the file, or supersede the spec): ${keptMintedSpecs.map((k) => k.loc).join(', ')}`,
-          );
-        }
         const cleanupWhere: Prisma.NodeWhereInput = {
           ownerRepo,
           memoryId: graph.id,
           id: {
-            notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds, ...keptMintedSpecs.map((k) => k.id)],
+            notIn: [...upsertedIds, ...protectedRowIds, ...skippedRowIds],
             // #1330 — only rows this sync already holds, once it holds the rulebook lock.
             ...(prelockedIds ? { in: prelockedIds } : {}),
           },
@@ -1693,31 +1623,6 @@ const syncGraphFromGithubAsSystem = async (
               await tx.edge.update({ where: { id: edge.id }, data: { loc: rekeyed } });
             }
           }
-        }
-      }
-
-      // cor:urn:030:01 — compare committed pre-sync addresses with surviving
-      // final addresses, after cleanup has removed displaced/deleted rows.
-      // The memory's URN comes from the row fenced above, not the caller's
-      // possibly stale `graph`. An unminted node has no published URN to retain
-      // (#1591, per node); its moves are the rule's sole exception. The mirror root has no
-      // round-trippable v2 node URN to alias *from*, but a published non-root
-      // address still needs an alias when its node moves *into* the root.
-      if (originalLocs.size > 0) {
-        const survivors = await tx.node.findMany({
-          where: { id: { in: [...originalLocs.keys()] }, memoryId: graph.id, deletedAt: null, mintedAt: { not: null } },
-          select: { id: true, loc: true },
-        });
-        for (const row of survivors) {
-          const originalLoc = originalLocs.get(row.id)!;
-          if (!originalLoc || originalLoc === row.loc) continue;
-          await recordUrnRename(tx, {
-            entityType: 'NODE',
-            entityId: row.id,
-            oldUrn: safeNodeUrnV2(memoryState.urn, originalLoc).slice('hrn:node:'.length),
-            newUrn: safeNodeUrnV2(memoryState.urn, row.loc).slice('hrn:node:'.length),
-            createdBy: 'system:github-sync',
-          });
         }
       }
 

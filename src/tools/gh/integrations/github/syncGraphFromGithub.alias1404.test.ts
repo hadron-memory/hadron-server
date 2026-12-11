@@ -33,20 +33,6 @@ const nodeUrn = (loc: string) => `hrn:node:${graph.urn}:${loc}`;
 const aliasesFor = (nodeId: string) => db.urnAlias.findMany({
   where: { entityType: 'NODE', entityId: nodeId },
 });
-/**
- * #1591: only a MINTED node's old address is published, so only its moves
- * leave an alias. In production every pre-#1591 node was backfilled as
- * minted; here, mark what each sync produced minted, so these tests keep
- * pinning how published addresses survive a rewrite.
- */
-async function syncAndPublish(target: MemoryWithOrg) {
-  const result = await syncGraphFromGithub(target);
-  await db.node.updateMany({
-    where: { memoryId: target.id, mintedAt: null },
-    data: { mintedAt: new Date(), mintedByInfo: 'test' },
-  });
-  return result;
-}
 function file(loc: string, id: string): void {
   const dir = join(repoRoot(), ...loc.split(':'));
   mkdirSync(dir, { recursive: true });
@@ -75,49 +61,49 @@ afterEach(() => {
 });
 
 describe('#1404 Git-sync node aliases', () => {
-  it('resolves an old full URN after an id-first file rename', async () => {
+  it('does not publish an old full URN after an id-first file rename', async () => {
     const id = 'aaaa1404000000000000000000000006';
     file('original', id);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     rmSync(join(repoRoot(), 'original'), { recursive: true });
     file('renamed', id);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
 
     expect((await db.node.findUniqueOrThrow({ where: { id } })).loc).toBe('renamed');
-    expect(await resolveNodeRef(db, nodeUrn('original'))).toEqual({ id });
+    await expect(resolveNodeRef(db, nodeUrn('original'))).rejects.toThrow();
   });
 
-  it('records an old address when one file moves with the same node id', async () => {
+  it('does not record an old address when one file moves with the same node id', async () => {
     const id = 'aaaa1404000000000000000000000001';
     file('old', id);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     rmSync(join(repoRoot(), 'old'), { recursive: true });
     file('new', id);
 
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
 
     expect(await db.node.findUniqueOrThrow({ where: { id } })).toMatchObject({ loc: 'new' });
-    expect((await aliasesFor(id)).map((a) => a.urn)).toEqual([`${graph.urn}:old`]);
-    expect(await resolveNodeRef(db, nodeUrn('old'))).toEqual({ id });
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
-    expect(await aliasesFor(id)).toHaveLength(1);
+    expect(await aliasesFor(id)).toEqual([]);
+    await expect(resolveNodeRef(db, nodeUrn('old'))).rejects.toThrow();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await aliasesFor(id)).toHaveLength(0);
   });
 
-  it('records pre-sync addresses in a swap, while each live address names its new occupant', async () => {
+  it('leaves no aliases in a swap, while each live address names its new occupant', async () => {
     const a = 'aaaa1404000000000000000000000002';
     const b = 'bbbb1404000000000000000000000003';
     file('a', a);
     file('b', b);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     rmSync(join(repoRoot(), 'a'), { recursive: true });
     rmSync(join(repoRoot(), 'b'), { recursive: true });
     file('a', b);
     file('b', a);
 
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
 
-    expect((await aliasesFor(a)).map((alias) => alias.urn)).toEqual([`${graph.urn}:a`]);
-    expect((await aliasesFor(b)).map((alias) => alias.urn)).toEqual([`${graph.urn}:b`]);
+    expect(await aliasesFor(a)).toEqual([]);
+    expect(await aliasesFor(b)).toEqual([]);
     expect(await resolveNodeRef(db, nodeUrn('a'))).toEqual({ id: b });
     expect(await resolveNodeRef(db, nodeUrn('b'))).toEqual({ id: a });
   });
@@ -125,9 +111,9 @@ describe('#1404 Git-sync node aliases', () => {
   it('does not alias a deleted occupant or a foreign-id copy to another identity', async () => {
     const deletedId = 'cccc1404000000000000000000000004';
     file('deleted', deletedId);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     rmSync(join(repoRoot(), 'deleted'), { recursive: true });
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await db.node.findUnique({ where: { id: deletedId } })).toBeNull();
     expect(await aliasesFor(deletedId)).toEqual([]);
 
@@ -139,54 +125,54 @@ describe('#1404 Git-sync node aliases', () => {
       id: foreignId, memoryId: foreign.id, loc: 'original', name: 'original',
     } });
     file('copy', foreignId);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     const copy = await db.node.findFirstOrThrow({ where: { memoryId: graph.id, loc: 'copy' } });
     expect(copy.id).not.toBe(foreignId);
     expect(await aliasesFor(foreignId)).toEqual([]);
     expect(await aliasesFor(copy.id)).toEqual([]);
   });
 
-  it('aliases the mover but not an occupant pruned after parking', async () => {
+  it('does not alias the mover or the occupant pruned after parking', async () => {
     const mover = 'aaaa1404000000000000000000000007';
     const occupant = 'bbbb1404000000000000000000000008';
     file('a', mover);
     file('b', occupant);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     rmSync(join(repoRoot(), 'a'), { recursive: true });
     rmSync(join(repoRoot(), 'b'), { recursive: true });
     file('b', mover);
 
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await db.node.findUnique({ where: { id: occupant } })).toBeNull();
-    expect((await aliasesFor(mover)).map((alias) => alias.urn)).toEqual([`${graph.urn}:a`]);
+    expect(await aliasesFor(mover)).toEqual([]);
     expect(await aliasesFor(occupant)).toEqual([]);
   });
 
-  it('uses the locked memory URN even when the caller supplied an older snapshot', async () => {
+  it('does not create aliases when the caller supplied an older snapshot', async () => {
     const id = 'aaaa1404000000000000000000000009';
     file('old', id);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     const currentUrn = 'test-org:renamed';
     await db.memory.update({ where: { id: graph.id }, data: { urn: currentUrn } });
     rmSync(join(repoRoot(), 'old'), { recursive: true });
     file('new', id);
 
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
-    expect((await aliasesFor(id)).map((alias) => alias.urn)).toEqual([`${currentUrn}:old`]);
-    expect(await resolveNodeRef(db, `hrn:node:${currentUrn}:old`)).toEqual({ id });
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await aliasesFor(id)).toEqual([]);
+    await expect(resolveNodeRef(db, `hrn:node:${currentUrn}:old`)).rejects.toThrow();
   });
 
-  it('retains a published old address when its node moves into the mirror root', async () => {
+  it('does not publish an old address when a node moves into the mirror root', async () => {
     const id = 'aaaa1404000000000000000000000015';
     file('old', id);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     rmSync(join(repoRoot(), 'old'), { recursive: true });
     writeFileSync(join(repoRoot(), 'README.md'), `---\nid: ${id}\nname: root\n---\n`);
 
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await db.node.findUniqueOrThrow({ where: { id } })).toMatchObject({ loc: 'test-repo' });
-    expect((await aliasesFor(id)).map((alias) => alias.urn)).toEqual([`${graph.urn}:old`]);
-    expect(await resolveNodeRef(db, nodeUrn('old'))).toEqual({ id });
+    expect(await aliasesFor(id)).toEqual([]);
+    await expect(resolveNodeRef(db, nodeUrn('old'))).rejects.toThrow();
   });
 
   // #1591: "a draft corpus's moves leave no alias" is now per node; see
@@ -197,7 +183,7 @@ describe('#1404 Git-sync node aliases', () => {
     const targetId = 'bbbb1404000000000000000000000012';
     file('old', id);
     file('target', targetId);
-    expect((await syncAndPublish(graph)).error).toBeUndefined();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     const other = await db.node.create({ data: {
       id: 'cccc1404000000000000000000000013', memoryId: graph.id, loc: 'other', name: 'other',
     } });
@@ -210,7 +196,7 @@ describe('#1404 Git-sync node aliases', () => {
     mkdirSync(dir, { recursive: true });
     writeNodeFiles(dir, { id, name: 'new', nodes: [{ id: targetId, rel: 'uses' }] });
 
-    expect((await syncAndPublish(graph)).error).toContain('already occupied');
+    expect((await syncGraphFromGithub(graph)).error).toContain('already occupied');
     expect(await db.node.findUniqueOrThrow({ where: { id } })).toMatchObject({ loc: 'old' });
     expect(await aliasesFor(id)).toEqual([]);
   });

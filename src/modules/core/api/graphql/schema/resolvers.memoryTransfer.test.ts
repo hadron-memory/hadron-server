@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, beforeAll, afterAll } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
@@ -7,12 +7,9 @@ import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../specs/lib/mintedSpecPermanence.js';
 
 // #1591: minted-spec permanence is switched off in production for now; the
 // #1468 guard's own assertions run with it on.
-beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
 
 let owner: { id: string };
 let receiver: { id: string };
@@ -444,13 +441,9 @@ describe('transferMemoryOwnership', () => {
     expect(await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).toMatchObject({ deletedAt: expect.any(Date) });
   });
 
-  it('refuses erasure of a minted corpus until its owner hands it to a surviving org', async () => {
+  it('transfers a memory holding a spec-tagged node before erasure', async () => {
     await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: receiver.id, role: 'OWNER' } });
-    await db.node.update({ where: { id: node.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
     await db.node.update({ where: { id: node.id }, data: { tags: ['spec'] } });
-    await expect(resolvers.Mutation.deleteUser(null, {}, ctx(owner.id))).rejects.toMatchObject({
-      extensions: { code: 'SPEC_MINTED_PERMANENT' },
-    });
     expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).ownerUserId).toBe(owner.id);
 
     const input = { memoryRef: memory.id, orgRef: org.id, targetClass: 'knowledge' };
@@ -462,8 +455,6 @@ describe('transferMemoryOwnership', () => {
       organizationId: org.id, ownerUserId: null,
       urn: preview.newUrn, legacyUrn: memory.urn,
     });
-    expect((await db.node.aggregate({ where: { memoryId: memory.id }, _max: { mintedAt: true } }))._max.mintedAt)
-      .toBeInstanceOf(Date);
     expect((await resolveNodeRef(db, `hrn:node:${memory.urn}:${node.loc}`)).id).toBe(node.id);
   });
 

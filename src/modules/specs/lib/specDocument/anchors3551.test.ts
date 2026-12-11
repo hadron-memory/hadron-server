@@ -1,7 +1,7 @@
 /** #3551 / ruling 0206: expected IDs are literal contract oracles, never produced by the assigner. */
 import { describe, expect, it } from 'vitest';
 import { renderSpecDocument, type DocPart, type DocInput, type LinkResolution } from './render.js';
-const part = (loc: string, name = 'Rule: Entry'): DocPart => ({loc,name,body:'Body.',isPlaceholder:false,superseded:false,supersededBy:[],approval:{state:'NOT_APPROVED'},minted:false});
+const part = (loc: string, name = 'Rule: Entry'): DocPart => ({loc,name,body:'Body.',isPlaceholder:false,superseded:false,supersededBy:[],approval:{state:'NOT_APPROVED'}});
 function input(locs: string[]): DocInput {
  const links = new Map<string,LinkResolution>(locs.map((loc,index)=>[loc,{kind:'part',loc,name:`entry${index}`} ]));
  const body = locs.map((loc,index)=>`[[${loc}|link${index}]]`).join(' ');
@@ -47,6 +47,6 @@ describe('#3551 natural reservations and exact-entry links',()=>{
  });
  it('noncollision full golden stays byte-identical',()=>{
   const doc=input(['fx:110:a']);doc.feature.body='[[fx:110:a|exact]]';doc.parts[0].body='Rule body.';
-  expect(renderSpecDocument(doc)).toBe('# Feature: F [fx:110]\n\nsynthetic:specs · rendered 2026-11-06T00:00Z\n\nReadiness: 2 specs · 0 approved · 0 minted · 0 superseded · no open questions\n\n[exact](#fx-110-a)\n\n# Rules\n\n<a id="fx-110-a"></a>\n\n## Rule: Entry [fx:110:a]\nApproval: NOT_APPROVED · Mint: unminted\n\nRule body.\n');
+  expect(renderSpecDocument(doc)).toBe('# Feature: F [fx:110]\n\nsynthetic:specs · rendered 2026-11-06T00:00Z\n\nReadiness: 2 specs · 0 approved · 0 superseded · no open questions\n\n[exact](#fx-110-a)\n\n# Rules\n\n<a id="fx-110-a"></a>\n\n## Rule: Entry [fx:110:a]\nApproval: NOT_APPROVED\n\nRule body.\n');
  });
 });

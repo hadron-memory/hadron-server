@@ -11,7 +11,7 @@
  *   - {@link branchSqlClause} for the raw retrieval statements (`NodeSqlFilter.branches`), applied INSIDE the statement, before
  *     ranking, paging, totals and the vector candidate limit, so no count or order reveals a node outside the branch.
  *
- * A branch is a loc prefix on a `:` boundary (`grantCoversLoc`): `a:b` admits `a:b` and `a:b:…`, never `a:bc`. `_` and `%` in a
+ * A branch is a loc prefix on a `:` boundary (`prefixCoversLoc`): `a:b` admits `a:b` and `a:b:…`, never `a:bc`. `_` and `%` in a
  * prefix are literal on every path.
  */
 import { escapePrismaLikePattern } from '../literalLocPrefix.js';

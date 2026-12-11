@@ -20,8 +20,9 @@ import { publishActor, publishAmbiguousActor } from '../../shared/lib/requestAct
 import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport, toNodeHandler } from '@modelcontextprotocol/node';
 import type { Request, Response } from 'express';
 import { db } from '../../shared/integrations/db/client.js';
-import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage, getCurrentUserRoles, resolveCredentialContextWithStatus, bindPresentedSession, validateSessionBinding, type AuthContext } from '../../modules/auth/middleware/auth.js';
-import { bindNamedSession } from '../../modules/auth/middleware/auth.js';
+import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage, getCurrentUserRoles, resolveCredentialContextWithStatus, type AuthContext } from '../../modules/auth/middleware/auth.js';
+import { bindPresentedSession, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
+import { bindNamedSession } from '../../modules/platform/lib/requestSessionBinding.js';
 import { bindResolutionOf, namedSessionOfRequest, rewriteNamedSessionArguments, deriveSessionSelection } from '../../modules/platform/lib/mcpNamedSession.js';
 import { resolveAppForRequest, type AppResolution } from '../../modules/auth/auth/user-app-resolution.js';
 import { getServerOrigin } from '../../modules/auth/auth/oauth.js';

@@ -274,20 +274,19 @@ describe('moveNode (#564)', () => {
   });
 
   it('classifies relative links through source and destination aliases (#1392)', async () => {
-    // #1591: only a minted node's move records an alias (its address was published).
-    const mintInDb = (id: string) => db.node.update({ where: { id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
+    // Seed aliases recorded before mint removal; moves themselves no longer create them.
     const sourceAliasTarget = await createDbNode(db, { loc: 'old-source', memoryId: memA.id });
-    await mintInDb(sourceAliasTarget.id);
+    await db.urnAlias.create({ data: { urn: urnA('old-source').replace('hrn:node:', ''), entityType: 'NODE', entityId: sourceAliasTarget.id, reason: 'RENAME' } });
     await M.moveNode(null, { sourceRef: sourceAliasTarget.id, targetUrn: urnA('new-source') }, asUser());
     const destinationAliasTarget = await createDbNode(db, { loc: 'old-dest', memoryId: memB.id });
-    await mintInDb(destinationAliasTarget.id);
+    await db.urnAlias.create({ data: { urn: urnB('old-dest').replace('hrn:node:', ''), entityType: 'NODE', entityId: destinationAliasTarget.id, reason: 'RENAME' } });
     await M.moveNode(null, { sourceRef: destinationAliasTarget.id, targetUrn: urnB('new-dest') }, asUser());
     await createDbNode(db, { loc: 'old-dest', memoryId: memA.id });
     const firstAmbiguous = await createDbNode(db, { loc: 'old-ambiguous', memoryId: memB.id });
-    await mintInDb(firstAmbiguous.id);
+    await db.urnAlias.create({ data: { urn: urnB('old-ambiguous').replace('hrn:node:', ''), entityType: 'NODE', entityId: firstAmbiguous.id, reason: 'RENAME' } });
     await M.moveNode(null, { sourceRef: firstAmbiguous.id, targetUrn: urnB('new-ambiguous-1') }, asUser());
     const secondAmbiguous = await createDbNode(db, { loc: 'old-ambiguous', memoryId: memB.id });
-    await mintInDb(secondAmbiguous.id);
+    await db.urnAlias.create({ data: { urn: urnB('old-ambiguous').replace('hrn:node:', ''), entityType: 'NODE', entityId: secondAmbiguous.id, reason: 'RENAME' } });
     await M.moveNode(null, { sourceRef: secondAmbiguous.id, targetUrn: urnB('new-ambiguous-2') }, asUser());
     await createDbNode(db, { loc: 'old-ambiguous', memoryId: memA.id });
     expect((await resolveNodeRef(db, 'old-source', memA.id)).id).toBe(sourceAliasTarget.id);
@@ -498,6 +497,44 @@ describe('moveNode subtree cascade (#768)', () => {
       { id: parent.id, previousLoc: 'p', loc: 'q' },
       { id: child.id, previousLoc: 'p:c', loc: 'q:c' },
     ]);
+  });
+
+  // #6153: after the move commits, the door records its usage write and THEN asks for the mirror, from the outer
+  // client, awaiting neither. The caller's `impersonation` is read by the usage recorder when it starts (it suppresses
+  // an impersonated caller), so a read of it from that file marks the moment the use is recorded.
+  it('records the usage write before it asks for the mirror, after the commit, and awaits neither (#6153)', async () => {
+    const parent = await createDbNode(db, { loc: 'p', memoryId: memA.id });
+    const order: string[] = [];
+    const caller = { ...asUser(), clientId: 'github:mc-user' };
+    Object.defineProperty(caller, 'impersonation', {
+      configurable: true,
+      enumerable: false,
+      get() {
+        if (new Error().stack?.includes('usageRecorder')) order.push('usage');
+        return undefined;
+      },
+    });
+    let seenAtMirror: Promise<string> | undefined;
+    vi.mocked(mirrorNodeMoveToGit).mockImplementationOnce((mirrorDb, args) => {
+      order.push('mirror');
+      expect(mirrorDb).toBe(db);
+      expect(args).toEqual({ srcMemoryId: memA.id, destMemoryId: memB.id, moved: [{ id: parent.id, previousLoc: 'p', loc: 'q' }], clientId: 'github:mc-user' });
+      // Another connection reads the row: it sees the move only if the move had committed when the mirror was asked.
+      seenAtMirror = db.node.findUniqueOrThrow({ where: { id: parent.id } }).then((n) => n.memoryId);
+      // A mirror that never settles: the move answers anyway, because it does not await the mirror.
+      return new Promise<void>(() => {});
+    });
+
+    const moved = await M.moveNode(null, { sourceRef: parent.id, targetUrn: urnB('q') }, caller);
+
+    expect(moved.loc).toBe('q');
+    expect(order.filter((o, i) => order.indexOf(o) === i)).toEqual(['usage', 'mirror']);
+    expect(order.lastIndexOf('usage')).toBeLessThan(order.indexOf('mirror'));
+    expect(await seenAtMirror).toBe(memB.id);
+    await vi.waitFor(async () => {
+      expect(await db.usageEvent.findMany({ where: { nodeId: parent.id }, select: { type: true, nodeLoc: true, memoryId: true } }))
+        .toEqual([{ type: 'write', nodeLoc: 'q', memoryId: memB.id }]);
+    });
   });
 
   it('ALLOWS a cross-memory move OUT of a GIT-BACKED memory (#1095)', async () => {

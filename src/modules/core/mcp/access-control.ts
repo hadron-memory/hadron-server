@@ -1,9 +1,9 @@
 import { personalAppKeyReadIds } from '../../platform/lib/auth/personalAppKeyRead.js';
-import { isPureAppKeyShape } from '../../platform/lib/appMemoryLinks.js';
+import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
 import { mayBeOwnAppMemory, ownAppMemoryIds } from '../../platform/lib/appOwnMemory.js';
 import { grantReadReachFor } from '../../platform/lib/grants/readGrant.js';
 import { personalOrgAgentTextBatch } from '../../platform/lib/auth/personalOrgAgentInstall.js';
-import { listAppInstallations, loadAppInstallationPage } from '../../platform/lib/appInstallations.js';
+import { loadAppInstallationPage } from '../../platform/lib/appInstallations.js';
 /**
  * MCP access-control: which memories can the caller read/write?
  *
@@ -31,11 +31,10 @@ import { listAppInstallations, loadAppInstallationPage } from '../../platform/li
  *     installs auto-pass.
  */
 
-import type { AgentSubscription, Memory, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Memory, PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { isActiveAgentSubscription } from '../../platform/lib/agentSubscription.js';
 import { isUserOwnedTeamSpaceMember, participantAppIds, userOwnedTeamSpaceIdsForMember } from '../../platform/lib/auth/appParticipation.js';
-import { activeAgentInstallLicenseIds, activeAgentInstallLicenseIdsAcross, isAgentInstalled, isGrantedAgentMemoryRole } from '../../platform/lib/appAgent.js';
+import { activeAgentInstallLicenseIds, activeAgentInstallLicenseIdsAcross, isGrantedAgentMemoryRole } from '../../platform/lib/appAgent.js';
 import { isAppSelectableBy, resolveUserApps } from '../../auth/auth/user-app-resolution.js';
 import { getOrgReadableMemoryIds } from '../lib/auth/orgReadableMemory.js';
 import { getOrgWritableMemoryIds } from '../lib/auth/orgWritableMemory.js';
@@ -47,10 +46,13 @@ import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import { isForeignUserHolding, isUserHolding } from '../lib/auth/userHolding.js';
 import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/auth/publicKnowledgeRead.js';
-import { userlessRunHoldsMemoryWriteGrant, type WriteDestination } from '../../platform/lib/grants/writeGrant.js';
-import { installMemoryAudience, isInstallMemoryRow, readableInstallMemoryIds } from '../../platform/lib/auth/installMemory.js';
-import { canManageAgentSystemMemory } from '../../platform/lib/auth/managedSystemMemory.js';
-import { appTenantRowFilter, isAppScopedRowOf, isAppTenantRow } from '../../platform/lib/auth/teamSpace.js';
+import { userlessRunHoldsMemoryWriteGrant } from '../../platform/lib/grants/writeGrant.js';
+import type { WriteDestination } from '../lib/auth/writeDestination.js';
+import { installMemoryAudience, readableInstallMemoryIds } from '../../platform/lib/auth/installMemory.js';
+import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
+import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
+import type { StrictOwnerHoldBatch } from '../needs.js';
+import { appTenantRowFilter, isAppScopedRowOf, isAppTenantRow } from '../lib/auth/appIdTenant.js';
 
 // ---------------------------------------------------------------------------
 // Shared fold algorithm
@@ -1178,7 +1180,7 @@ export async function canWriteToMemory(
         // (Phase 2c) lands its own cache.
         if (
           !memory.userMemoryOfAgentId ||
-          !(await isAgentInstalled(db, callAppId, memory.userMemoryOfAgentId))
+          !(await memoryAccessRules().strictOwnerHold.legacyRowHeld({ db, callAppId, userMemoryOfAgentId: memory.userMemoryOfAgentId }))
         ) {
           return false;
         }
@@ -1189,15 +1191,7 @@ export async function canWriteToMemory(
       // created post-023; legacy null rows already denied above).
       if (directMemoryOwner(auth, memory.userId)) return true;
       if (!memory.userMemoryOfAgentId || !memory.userId) return false;
-      const sub = await db.agentSubscription.findUnique({
-        where: {
-          userId_agentId: {
-            userId: memory.userId,
-            agentId: memory.userMemoryOfAgentId,
-          },
-        },
-      });
-      if (!sub || !isActiveAgentSubscription(sub)) return false;
+      if (!(await memoryAccessRules().strictOwnerHold.ownerHolds({ db, userId: memory.userId, userMemoryOfAgentId: memory.userMemoryOfAgentId }))) return false;
     }
     return true;
   }
@@ -1211,7 +1205,7 @@ export async function canWriteToMemory(
     if (await isUserOwnedTeamSpaceMember(db, auth, { id: memoryId, ...memory }, { hold: true })) return true;
     // #2206 case 2 (cor:dmo:050:13): a user-owned Agent's system memory is also written by whoever manages the Agent,
     // which includes platform admins. Only that row; every other user-owned memory stays the owner's.
-    if (memory.class === 'system' && await canManageAgentSystemMemory(db, auth, memoryId)) return true;
+    if (memory.class === 'system' && await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId })) return true;
     return memory.class === 'app' &&
       (await getWorkerMemoryAccess(db, auth)).includes(memoryId);
   }
@@ -1255,7 +1249,7 @@ export async function canWriteToMemory(
   // #2206 case 1 (cor:dmo:050:13): an org-owned Agent's system memory is written by whoever manages the Agent, the
   // org's ADMINs and OWNERs, on every transport and with or without a selected App. App participation is not
   // management, and the access map below never grants this write.
-  if (memory.class === 'system' && await canManageAgentSystemMemory(db, auth, memoryId)) return true;
+  if (memory.class === 'system' && await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId })) return true;
 
   // Non-personal memory: standard checks. Per D-2026-05-21-003, when
   // auth.appId is unset (multi-App OAuth caller without selection),
@@ -1292,13 +1286,12 @@ type MemoryReadRow = Pick<
   Memory,
   'id' | 'class' | 'userId' | 'userMemoryOfAgentId' | 'appId' | 'ownerUserId' | 'organizationId' | 'installOfAgentId' | 'isInstallMemory' | 'createdBy'
 >;
-type SubscriptionReadRow = Pick<AgentSubscription, 'activatedAt' | 'expiresAt' | 'revokedAt'>;
 
 interface MemoryReadRowOptions extends MemoryGateOptions {
   access?: Map<string, string>;
   workerMemoryIds?: ReadonlySet<string>;
-  installedAgentIds?: ReadonlySet<string>;
-  subscriptionsByAgentId?: ReadonlyMap<string, SubscriptionReadRow>;
+  /** #6153: a batch's answers to the strict owner's hold (`strictOwnerHold.batch`), loaded once for the batch. */
+  strictOwnerHold?: StrictOwnerHoldBatch;
   /** #3306: the PUBLIC knowledge among a batch's candidates, looked up once for a principal with no user. */
   publicKnowledgeIds?: ReadonlySet<string>;
   /**
@@ -1382,25 +1375,18 @@ async function canReadMemoryRow(
         if (memory.appId !== callAppId) return false;
       } else {
         if (!memory.userMemoryOfAgentId) return false;
-        const installed = opts.installedAgentIds
-          ? opts.installedAgentIds.has(memory.userMemoryOfAgentId)
-          : await isAgentInstalled(db, callAppId, memory.userMemoryOfAgentId);
+        const installed = opts.strictOwnerHold
+          ? opts.strictOwnerHold.legacyRowHeld(memory.userMemoryOfAgentId)
+          : await memoryAccessRules().strictOwnerHold.legacyRowHeld({ db, callAppId, userMemoryOfAgentId: memory.userMemoryOfAgentId });
         if (!installed) return false;
       }
 
       if (directMemoryOwner(auth, memory.userId)) return true;
       if (!memory.userMemoryOfAgentId || !memory.userId) return false;
-      const sub = opts.subscriptionsByAgentId
-        ? opts.subscriptionsByAgentId.get(memory.userMemoryOfAgentId)
-        : await db.agentSubscription.findUnique({
-            where: {
-              userId_agentId: {
-                userId: memory.userId,
-                agentId: memory.userMemoryOfAgentId,
-              },
-            },
-          });
-      if (!sub || !isActiveAgentSubscription(sub)) return false;
+      const holds = opts.strictOwnerHold
+        ? opts.strictOwnerHold.ownerHolds(memory.userMemoryOfAgentId)
+        : await memoryAccessRules().strictOwnerHold.ownerHolds({ db, userId: memory.userId, userMemoryOfAgentId: memory.userMemoryOfAgentId });
+      if (!holds) return false;
     }
     return true;
   }
@@ -1542,49 +1528,10 @@ export async function filterReadableMemoryIds(
   const ownCandidates = memories.filter((memory) => mayBeOwnAppMemory(auth, memory));
   const ownAppIds = ownCandidates.length
     ? await ownAppMemoryIds(db, auth, ownCandidates.map((memory) => memory.id)) : undefined;
-  let installedAgentIds: Set<string> | undefined;
-  let subscriptionsByAgentId: Map<string, SubscriptionReadRow> | undefined;
-
-  if (auth.appId && auth.userId) {
-    const ownedPersonal = memories.filter(
-      (memory) =>
-        (memory.class === 'personal' || memory.class === 'private') &&
-        memory.userId === auth.userId &&
-        memory.userMemoryOfAgentId !== null,
-    );
-    const legacyAgentIds = [
-      ...new Set(
-        ownedPersonal
-          .filter((memory) => memory.appId === null)
-          .map((memory) => memory.userMemoryOfAgentId!),
-      ),
-    ];
-    const installed = legacyAgentIds.length
-      ? (await listAppInstallations(db,auth.appId)).filter(row=>legacyAgentIds.includes(row.agentId))
-      : [];
-    installedAgentIds = new Set(installed.map((row) => row.agentId));
-
-    const subscriptionAgentIds = [
-      ...new Set(
-        ownedPersonal
-          .filter(
-            (memory) =>
-              memory.appId === auth.appId ||
-              (memory.appId === null && installedAgentIds!.has(memory.userMemoryOfAgentId!)),
-          )
-          .map((memory) => memory.userMemoryOfAgentId!),
-      ),
-    ];
-    const subscriptions = subscriptionAgentIds.length
-      ? await db.agentSubscription.findMany({
-          where: { userId: auth.userId, agentId: { in: subscriptionAgentIds } },
-          select: { agentId: true, activatedAt: true, expiresAt: true, revokedAt: true },
-        })
-      : [];
-    subscriptionsByAgentId = new Map(
-      subscriptions.map(({ agentId, ...subscription }) => [agentId, subscription]),
-    );
-  }
+  // #6153: the strict owner's hold, loaded once for the batch by the rule `strictOwnerHold` (core/needs.ts).
+  const strictOwnerHold = auth.appId && auth.userId
+    ? await memoryAccessRules().strictOwnerHold.batch({ db, appId: auth.appId, userId: auth.userId, rows: memories })
+    : undefined;
 
   const readable = new Set<string>();
   for (const memory of memories) {
@@ -1592,8 +1539,7 @@ export async function filterReadableMemoryIds(
       await canReadMemoryRow(db, auth, memory, {
         access,
         workerMemoryIds,
-        installedAgentIds,
-        subscriptionsByAgentId,
+        strictOwnerHold,
         publicKnowledgeIds,
         grantReachIds,
         ownAppMemoryIds: ownAppIds,

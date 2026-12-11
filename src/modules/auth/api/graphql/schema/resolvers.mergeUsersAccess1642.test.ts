@@ -1,6 +1,6 @@
 /** #1642 / DU-1: platform authority is checked before account lookup or writes. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { resolveUserRef } from '../../../lib/entityRef/userRef.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
@@ -10,9 +10,9 @@ vi.mock('../../../controller/operations/mergeUsers.js', () => ({ mergeUsers: vi.
 
 const lookup = vi.mocked(resolveUserRef);
 const consolidate = vi.mocked(mergeUsers);
-const request = (roles: Context['roles'], userId?: string) => orgMutations.mergeUsers(
+const request = (roles: AuthRequest['roles'], userId?: string) => orgMutations.mergeUsers(
   {}, { input: { source: 'source-ref', target: 'target-ref', consentProof: 'mock-proof' } },
-  { db: {} as Context['db'], roles, userId },
+  { db: {} as AuthRequest['db'], roles, userId },
 );
 
 beforeEach(() => {
@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 describe('#1642 mergeUsers containment', () => {
-  it.each([{ roles: ['READER'] }, { roles: ['CONTRIBUTOR'] }, { roles: [] }] as { roles: Context['roles'] }[])('refuses platform roles $roles before either lookup', async ({ roles }) => {
+  it.each([{ roles: ['READER'] }, { roles: ['CONTRIBUTOR'] }, { roles: [] }] as { roles: AuthRequest['roles'] }[])('refuses platform roles $roles before either lookup', async ({ roles }) => {
     await expect(request(roles, 'caller-id')).rejects.toMatchObject({
       message: 'Forbidden', extensions: { code: 'FORBIDDEN' },
     });

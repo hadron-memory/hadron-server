@@ -19,7 +19,7 @@
 import { z } from 'zod';
 import { toolErrorResult } from '../../../composition/mcp/toolError.js';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../composition/mcp/hadronMcpServer.js';
+import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
 import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
@@ -30,7 +30,7 @@ import { resolveAgentRef } from '../lib/entityRef/agentRef.js';
 import { assertAgentTaskSearch, listAgentProcesses, listAgentTasks, type ListedNode } from '../lib/agentDefinitionLists.js';
 import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
 import { MAX_ATOM_LEN } from '../../../shared/lib/urn.js';
-import { emitEntityUrnV2, safeNodeUrnV2 } from '../../core/lib/urnEmit.js';
+import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { currentActor } from '../../../shared/lib/requestActor.js';
 
 function textResult(text: string) {

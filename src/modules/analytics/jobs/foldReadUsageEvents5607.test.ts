@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { mergeUsers } from '../../../shared/test/mergeConsent.js';
+import { mergeUsers } from '../../auth/test/mergeConsent.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { testRunAgentId } from '../../platform/test/runAgent.js';
 import { getUsageActivity, ROLLUP_CELL_MS, ROLLUP_MIN_MS } from '../lib/usageActivity.js';
@@ -35,8 +35,10 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 const DAY = 86_400_000;
 const MIN = 60_000;
 const naive = (d: Date) => d.toISOString().replace('Z', '');
-// An unaligned instant 200 days back (folded) and one 10 days back (kept raw).
-const OLD = Math.floor((Date.now() - 200 * DAY) / ROLLUP_CELL_MS) * ROLLUP_CELL_MS + 7 * MIN + 33_123;
+// An unaligned instant 200 days back (folded) and one 10 days back (kept raw). #6250: anchored to 12:00 UTC of that day, not
+// to the run's own time of day, so the reads (OLD - 7.55 min up to OLD + 67.2 min) stay inside one UTC day bucket whatever
+// time the suite runs; derived from Date.now(), they crossed midnight in the last ~75 minutes before 00:00 UTC.
+const OLD = Math.floor((Date.now() - 200 * DAY) / DAY) * DAY + 12 * 60 * MIN + 7 * MIN + 33_123;
 const RECENT = Date.now() - 10 * DAY;
 const old = (minutes: number) => new Date(OLD + minutes * MIN);
 
@@ -655,7 +657,7 @@ describe('#5607 the local seat delta P3s at 25b6626e (P3-A to P3-C)', () => {
     const { execFile } = await import('node:child_process');
     const res = await new Promise<{ code: number | null; out: string }>((resolve) => {
       const child = execFile(
-        'node_modules/.bin/tsx', ['src/modules/analytics/jobs/foldReadUsageEvents.ts'],
+        'node_modules/.bin/tsx', ['scripts/jobs/foldReadUsageEvents.ts'],
         { env: { ...process.env, DATABASE_URL: 'postgresql://fold5607:secretpw5607@127.0.0.1:1/none' }, timeout: 90_000 },
         (_err, stdout, stderr) => resolve({ code: child.exitCode, out: `${stdout}${stderr}` }),
       );
@@ -731,7 +733,7 @@ describe('#6010 the hand-run CLI failure classes', () => {
     const { execFile } = await import('node:child_process');
     return new Promise<{ code: number | null; out: string }>((resolve) => {
       const child = execFile(
-        'node_modules/.bin/tsx', [...(preload ? ['--import', preload] : []), 'src/modules/analytics/jobs/foldReadUsageEvents.ts'],
+        'node_modules/.bin/tsx', [...(preload ? ['--import', preload] : []), 'scripts/jobs/foldReadUsageEvents.ts'],
         { env: { ...process.env, ...env }, timeout: 90_000 },
         (_err, stdout, stderr) => resolve({ code: child.exitCode, out: `${stdout}${stderr}` }),
       );

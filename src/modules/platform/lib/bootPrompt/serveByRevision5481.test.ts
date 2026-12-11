@@ -13,6 +13,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../auth/test/softPasskey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { approveNodeInTransaction } from '../../../core/lib/nodeApproval.js';
+import { nodeApprovalJudges } from '../nodeApprovalJudges.js';
 import { buildNodeRevisionSnapshot, createNodeRevision, revisionStateHashRefreshMarker } from '../../../core/lib/nodeRevisionSnapshot.js';
 import { BOOT_PROMPT_COMPILED_ROLE, withCompileWrite } from '../bootPrompt.js';
 import { sha256Hex, type CompiledProvenance } from '../bootCompile/provenance.js';
@@ -83,7 +84,7 @@ async function recompile(nodeId: string, content: string): Promise<number> {
 }
 /** The manager approves the current revision (the real approval writer; a placed prompt's gate is the resolver's, not pinned here). */
 const approve = (nodeId: string) => db.$transaction((tx) => approveNodeInTransaction(tx, nodeId, {
-  memoryId, approver: { userId: signerId }, key: null, bootPromptGate: { placed: false },
+  memoryId, approver: { userId: signerId }, key: null, judges: nodeApprovalJudges({ bootPromptGate: { placed: false } }),
 }));
 /** Sign the node's CURRENT revision through the real ceremony, as the Agent's manager. */
 async function sign(nodeId: string) {

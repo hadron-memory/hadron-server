@@ -32,7 +32,7 @@
  * Per-run event cap: at most `MAX_EVENTS_PER_RUN` individual alarms; the rest
  * are counted into one summary event.
  *
- * Run by hand with: tsx src/jobs/sweepAssetBytes.ts
+ * Run by hand with: tsx scripts/jobs/sweepAssetBytes.ts
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
@@ -46,6 +46,7 @@ import {
 import { decryptStorageKey } from '../lib/asset/encryption.js';
 import { ORPHAN_MIN_AGE_MS } from '../lib/asset/retention.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
+import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 
 /** Rows examined per run (one HEAD each). */
 export const BYTES_SWEEP_BATCH_SIZE = 200;
@@ -246,16 +247,4 @@ export function startAssetBytesSweepLoop(
   return initial;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  sweepAssetBytes()
-    .then((outcome) => {
-      // eslint-disable-next-line no-console
-      console.log(JSON.stringify({ ...outcome, ranAt: new Date().toISOString() }));
-      process.exit(0);
-    })
-    .catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error(err);
-      process.exit(1);
-    });
-}
+refuseDirectRun(import.meta.url, 'scripts/jobs/sweepAssetBytes.ts');

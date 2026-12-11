@@ -19,7 +19,7 @@ import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
 import { startWorkerSessionGql } from '../../platform/test/startWorkerSessionGql.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { idleWindowMsFor } from '../../platform/lib/sessionActivity.js';
+import { idleWindowMsFor } from '../../../shared/lib/sessionIdleWindow.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),

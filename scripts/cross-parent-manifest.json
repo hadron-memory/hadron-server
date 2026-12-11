@@ -73,7 +73,6 @@
     "ExpiringCredit": "value",
     "AiSpendRow": "value",
     "AiSpendSummary": "envelope",
-    "NodeMintStatus": "value",
     "NodeSignatureStatus": "value",
     "NodeApprovalStatus": "value",
     "NodeIntegrityCheck": "value",
@@ -222,10 +221,6 @@
     "SpecRenumberRewrite": "value",
     "SpecTextCitation": "value",
     "SpecRenumberResult": "envelope",
-    "SpecMintFinding": "value",
-    "SpecOpenQuestion": "value",
-    "SpecOpenQuestionGroup": "value",
-    "SpecCorpusMintReport": "envelope",
     "AutomationFlowSummary": "value",
     "AutomationSummary": "value",
     "AutomationApproval": "value",
@@ -792,7 +787,7 @@
       "target": "UserApiKey",
       "class": "parent-implies-child",
       "audience": "Only the caller's own presented hdr_user_ key (ctx.apiKeyId); UserApiKey carries no secret. Agent did not trace an impersonation path to it.",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AuthContext"
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::AuthContext"
     },
     "AuthContext.impersonation": {
       "class": "parent-implies-child",
@@ -804,7 +799,7 @@
       "target": "User",
       "class": "parent-implies-child",
       "audience": "Only the caller's own User (ctx.userId); the User's own field gates still apply.",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::AuthContext"
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::AuthContext"
     },
     "Channel.memory": {
       "target": "Memory",
@@ -1133,7 +1128,7 @@
     "DriveFilePage.files": {
       "class": "parent-implies-child",
       "audience": "the owner of the named drive connection (runOwnedEmailOperation owner-only gate; a denial is byte-identical to a missing connection); the provider's data for the caller's own connection",
-      "resolver": "src/modules/core/api/graphql/schema/resolvers.helpers.ts::runOwnedEmailOperation",
+      "resolver": "src/modules/platform/api/graphql/schema/resolvers.helpers.connection.ts::runOwnedEmailOperation",
       "target": "DriveFile"
     },
     "DueChannel.channel": {
@@ -1618,12 +1613,6 @@
       "audience": "NodeHit exists only inside findNodes, which restricts every hit to getAccessibleMemoryIds intersected with the requested memories: the same content gate node(ref) applies.",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.query.node.ts::findNodes"
     },
-    "NodeMintStatus.mintedBy": {
-      "class": "closed-projection",
-      "projection": "NodeRevisionEditor",
-      "why": "NodeRevisionEditor(handle,urn only; identity tier cor:acl:070:01)",
-      "target": "NodeRevisionEditor"
-    },
     "NodePage.items": {
       "class": "parent-implies-child",
       "audience": "callers admitted by resolveAppNodeScope (App participant, org READER+, platform admin) read only that scope's memory ids; includeDeleted limited to recoverable memories",
@@ -1691,7 +1680,7 @@
       "class": "parent-implies-child",
       "audience": "reached via Organization.members; nested User exception, personal fields gated",
       "spec": "cor:acl:110:02",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields",
+      "resolver": "src/modules/auth/api/graphql/schema/resolvers.types.ts::canSeeUserPersonalFields",
       "target": "User"
     },
     "Organization.agentOrgGrants": {
@@ -2069,12 +2058,6 @@
       "audience": "live org members (resolveOrgScope memberOrgIds); telegramConnection(ref) admits isOrgMemberOrAdmin of the owning org",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.telegram.ts::isOrgMemberOrAdmin",
       "target": "TelegramConnection"
-    },
-    "SpecCorpusMintReport.unresolvedFeedback": {
-      "class": "parent-implies-child",
-      "audience": "the report exists only in the mintMemoryNodes and mintSpecCorpus answers, after concealUnreadableDenial and mayMintNodes (memory write access); open-comment counts on nodes of that memory",
-      "resolver": "src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts::mintMemoryNodes",
-      "target": "UnresolvedFeedback"
     },
     "StartImpersonationResult.session": {
       "class": "parent-implies-child",

@@ -29,7 +29,7 @@ describe('cloneAgent lock order', () => {
     inOrder(text, [
       'await withAuthorizedTx(',
       'afterAnchors: async (tx) => {',
-      'await lockMemoryForChannelChange(tx, plan.systemMemoryId)',
+      'await lockMemoryStructure(tx, plan.systemMemoryId)',
       'await lockAgentBaseGraph(tx)',
       'afterLock: async (tx) => {',
       'FOR UPDATE`',
@@ -39,7 +39,7 @@ describe('cloneAgent lock order', () => {
     ]);
   });
   it('takes each lock exactly once, so an earlier stray call cannot hide behind the ordered one', () => {
-    for (const once of ['lockMemoryForChannelChange(tx', 'lockAgentBaseGraph(tx)', 'FOR UPDATE`']) {
+    for (const once of ['lockMemoryStructure(tx', 'lockAgentBaseGraph(tx)', 'FOR UPDATE`']) {
       expect(text.split(once).length - 1, once).toBe(1);
     }
   });
@@ -100,7 +100,7 @@ describe('the single writer of extends_agent_id', () => {
 });
 
 describe('channel-host key holders take the key before any memory row lock', () => {
-  const KEY = /\b(lockMemoryForChannelChange|lockEdgeEndpointMemories|lockLiveEdgeEndpoints)\(/;
+  const KEY = /\b(lockMemoryStructure|lockEdgeEndpointMemories|lockLiveEdgeEndpoints)\(/;
   const ROW_LOCK = /FROM\s+memories[^`;]*FOR\s+(UPDATE|SHARE|NO KEY UPDATE)/i;
   it('no function locks a memory row before its first key call', () => {
     const offenders: string[] = [];
@@ -122,7 +122,7 @@ describe('channel-host key holders take the key before any memory row lock', () 
             return acc;
           };
           const nodes = own(fn.body);
-          const firstKey = nodes.find((c) => ts.isCallExpression(c) && /^(lockMemoryForChannelChange|lockEdgeEndpointMemories|lockLiveEdgeEndpoints)$/.test(c.expression.getText().replace(/^.*\./, '')));
+          const firstKey = nodes.find((c) => ts.isCallExpression(c) && /^(lockMemoryStructure|lockEdgeEndpointMemories|lockLiveEdgeEndpoints)$/.test(c.expression.getText().replace(/^.*\./, '')));
           if (firstKey) {
             holders++;
             const before = code.slice(fn.body.getStart(), firstKey.getStart());

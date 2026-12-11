@@ -1,21 +1,21 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { dirname, join } from 'path';
 import { mkdirSync, rmSync, writeFileSync } from 'fs';
 import { stringify } from 'yaml';
 import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNodeFiles } from '../../../../shared/test/helpers.js';
-import { splitGitArgv } from '../../../../shared/test/gitArgv.js';
+import { cleanDb, createDbOrgAndGraph, makeTmpDir, writeFrontmatterNode, writeNodeFiles } from '../../../../shared/test/helpers.js';
+import { splitGitArgv } from '../../test/gitArgv.js';
 import { GIT_TRANSPORT_GUARD } from './execGit.js';
 import { syncGraphFromGithub, updateNodeFromGitSync, GitSyncTargetMovedError, describeSyncOutcome, type MemoryWithOrg } from './syncGraphFromGithub.js';
-import { ensureChannelWithRoot, lockMemoryForChannelChange } from '../../../../modules/platform/lib/channels.js';
+import { ensureChannelWithRoot } from '../../../../modules/platform/lib/channels.js';
+import { lockMemoryStructure } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { setMintedSpecPermanenceEnforcedForTests } from '../../../../modules/specs/lib/mintedSpecPermanence.js';
 import { acquireLockSet, ancestorLocs, lockAncestorsForCreate } from '../../../../modules/core/lib/nodeSubtreeLock.js';
 import { moveNodeSubtree } from '../../../../modules/core/lib/nodeSubtreeMove.js';
 import { lockMemoryConfigExclusive } from '../../../../modules/core/lib/governedRole.js';
 import { deriveEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
-import { buildNodeFrontmatter } from './nodeFrontmatter.js';
+import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
 import { pendingEdgeStableTargetKey, reconcilePendingEdgeCount } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { writeNodeFile } from './writeNodeToGit.js';
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
@@ -1513,7 +1513,7 @@ describe('Channel-protected mirror cleanup (#1226)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, targetMemory.id);
+      await lockMemoryStructure(tx, targetMemory.id);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -1560,7 +1560,7 @@ describe('Channel-protected mirror cleanup (#1226)', () => {
     const held = new Promise<void>((resolve) => { signalHeld = resolve; });
     const release = new Promise<void>((resolve) => { signalRelease = resolve; });
     const holder = db.$transaction(async (tx) => {
-      await lockMemoryForChannelChange(tx, dbGraphId);
+      await lockMemoryStructure(tx, dbGraphId);
       signalHeld();
       await release;
     }, { timeout: 20_000 });
@@ -2832,18 +2832,17 @@ describe('#1477 Git placeholder marker', () => {
     expect(await stored()).toMatchObject({ role: 'spec.rule', content: null, isPlaceholder: true });
   });
 
-  it('ignores and reports a marker on a MINTED node while syncing it (#1591: per node)', async () => {
+  it('#6252 honors a placeholder marker on an existing spec node', async () => {
     const id = generateId();
     await db.node.create({ data: {
       id, memoryId: dbGraphId, loc: 'pas:010:01', name: 'Published', role: 'spec', ownerRepo: 'test/repo',
-      mintedAt: new Date(), mintedByInfo: 'test',
     } });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       file({ id, name: 'Still imported', role: 'spec', placeholder: true });
       expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-      expect(await stored()).toMatchObject({ name: 'Still imported', isPlaceholder: false });
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ignored placeholder marker'));
+      expect(await stored()).toMatchObject({ name: 'Still imported', isPlaceholder: true });
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('ignored placeholder marker'));
     } finally {
       warn.mockRestore();
     }
@@ -2887,82 +2886,14 @@ describe('#1477 Git placeholder marker', () => {
   });
 });
 
-// ── #1468: git sync never prunes a spec from a mint-stamped corpus ──────────
-describe('#1468 — git sync pruning and minted specs', () => {
-  // #1591: minted-spec permanence is switched off in production for now; the
-  // guard's own assertions run with it on.
-  beforeAll(() => setMintedSpecPermanenceEnforcedForTests(true));
-  afterAll(() => setMintedSpecPermanenceEnforcedForTests(false));
+// Git sync ignores historical mint records (#6252).
+describe('#6252 — git sync with historical mint records', () => {
   const repoRoot = () => join(mockSources, 'test-org', 'test/repo');
   const writeSpec = (loc: string) =>
     writeFrontmatterNode(join(repoRoot(), `${loc}.md`), { name: loc, tags: ['spec'] }, 'Rule text.');
   const liveLocs = async () =>
     (await db.node.findMany({ where: { memoryId: dbGraphId, deletedAt: null }, select: { loc: true } }))
       .map((n) => n.loc).sort();
-
-  const writeNote = (loc: string) =>
-    writeFrontmatterNode(join(repoRoot(), `${loc}.md`), { name: loc }, 'Note.');
-
-  /**
-   * The mint record the re-keyed guards read (#5063): a tombstoned, non-spec
-   * node with `minted_at` set (owner-info only). No ownerRepo, so the repo
-   * prune never considers it; tombstoned, so no live-loc assertion sees it.
-   */
-  const mintCorpus = () => {
-    const mintedAt = new Date();
-    return createMintMarker(db, dbGraphId, { mintedAt });
-  };
-
-  it('keeps a minted spec whose file is gone, warns, and still prunes the rest', async () => {
-    writeSpec('pas:010');
-    writeSpec('pas:020');
-    writeNote('notes');
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    await mintCorpus();
-
-    rmSync(join(repoRoot(), 'pas:010.md'));
-    rmSync(join(repoRoot(), 'notes.md'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const result = await syncGraphFromGithub(makeGraph());
-    expect(result.error).toBeUndefined();
-    expect(await liveLocs()).toEqual(['pas:010', 'pas:020']);
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/kept 1 minted spec.*pas:010/));
-    warn.mockRestore();
-  });
-
-  it("a kept minted spec's cross-memory edge does not refuse the prune", async () => {
-    writeSpec('pas:010');
-    writeNote('notes');
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    await mintCorpus();
-    const other = await db.memory.create({
-      data: { id: generateId(), organizationId: dbOrgId, urn: 'test-org:other', name: 'other', class: 'knowledge' },
-    });
-    const citer = await db.node.create({ data: { id: generateId(), memoryId: other.id, loc: 'citer', name: 'citer' } });
-    const spec = await db.node.findFirstOrThrow({ where: { memoryId: dbGraphId, loc: 'pas:010' } });
-    await db.edge.create({ data: { id: generateId(), memoryId: other.id, sourceId: citer.id, targetId: spec.id, loc: 'citer:cites:pas:010', name: 'cites' } });
-
-    rmSync(join(repoRoot(), 'pas:010.md'));
-    rmSync(join(repoRoot(), 'notes.md'));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    warn.mockRestore();
-    expect(await liveLocs()).toEqual(['pas:010']);
-  });
-
-  it('keeps the spec marker when a file drops it from a minted spec, and applies the rest (#4403)', async () => {
-    writeSpec('pas:010');
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    await mintCorpus();
-
-    writeFrontmatterNode(join(repoRoot(), 'pas:010.md'), { name: 'pas:010', tags: ['other'] }, 'Edited rule text.');
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/kept the spec marker on minted spec pas:010/));
-    warn.mockRestore();
-    const spec = await db.node.findFirstOrThrow({ where: { memoryId: dbGraphId, loc: 'pas:010' } });
-    expect(spec).toMatchObject({ tags: ['spec'], content: 'Edited rule text.' });
-  });
 
   it('control: an unstamped memory takes the marker drop from the file', async () => {
     writeSpec('pas:010');
@@ -2974,98 +2905,15 @@ describe('#1468 — git sync pruning and minted specs', () => {
     expect(node.tags).toEqual(['other']);
   });
 
-  it("refuses a move that would displace a minted spec with no file of its own (Codex P1)", async () => {
-    const specId = 'aaaa146800000000000000000000000001';
-    const noteId = 'bbbb146800000000000000000000000002';
-    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo' } });
-    await db.node.create({ data: { id: noteId, memoryId: dbGraphId, loc: 'notes', name: 'note', ownerRepo: 'test/repo' } });
-    await mintCorpus();
-    writeFrontmatterNode(join(repoRoot(), 'pas:010.md'), { id: noteId, name: 'note' }, 'Note.');
 
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/refusing move of .* → "pas:010" — the loc is held by a row that will not move/));
-    warn.mockRestore();
-    expect(await db.node.findUniqueOrThrow({ where: { id: specId } })).toMatchObject({ loc: 'pas:010', deletedAt: null });
-    expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'notes', deletedAt: null });
-  });
 
-  it("never parks a minted spec, even when its own file is present but skipped as protected (Chip QA #4732)", async () => {
-    const specId = 'aaaa146800000000000000000000000007';
-    const noteId = 'bbbb146800000000000000000000000008';
-    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo' } });
-    await db.node.create({ data: { id: noteId, memoryId: dbGraphId, loc: 'notes', name: 'note', ownerRepo: 'test/repo' } });
-    const { channel, rootId } = await ensureChannelWithRoot(db, { memoryId: dbGraphId, loc: 'chats:dead', name: 'dead', createdBy: null });
-    const deletedAt = new Date();
-    await db.$transaction([
-      db.channel.update({ where: { id: channel.id }, data: { deletedAt } }),
-      db.node.update({ where: { id: rootId }, data: { deletedAt } }),
-    ]);
-    await mintCorpus();
-    mkdirSync(join(repoRoot(), 'chats', 'dead', 'messages'), { recursive: true });
-    writeFrontmatterNode(join(repoRoot(), 'chats', 'dead', 'messages', 'kept.md'), { id: specId, name: 'spec', tags: ['spec'] }, 'Rule text.');
-    writeFrontmatterNode(join(repoRoot(), 'pas:010.md'), { id: noteId, name: 'note' }, 'Note.');
 
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    warn.mockRestore();
-    expect(await db.node.findUniqueOrThrow({ where: { id: specId } })).toMatchObject({ loc: 'pas:010', deletedAt: null });
-    expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'notes', deletedAt: null });
-  });
 
-  it('refuses a repo swap of two minted specs: both keep their published citations', async () => {
-    const aId = 'aaaa146800000000000000000000000009';
-    const bId = 'bbbb146800000000000000000000000010';
-    await db.node.create({ data: { id: aId, memoryId: dbGraphId, loc: 'pas:010', name: 'a', tags: ['spec'], ownerRepo: 'test/repo' } });
-    await db.node.create({ data: { id: bId, memoryId: dbGraphId, loc: 'pas:020', name: 'b', tags: ['spec'], ownerRepo: 'test/repo' } });
-    await mintCorpus();
-    writeFrontmatterNode(join(repoRoot(), 'pas:010.md'), { id: bId, name: 'b', tags: ['spec'] }, 'B.');
-    writeFrontmatterNode(join(repoRoot(), 'pas:020.md'), { id: aId, name: 'a', tags: ['spec'] }, 'A.');
 
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    warn.mockRestore();
-    expect(await db.node.findUniqueOrThrow({ where: { id: aId } })).toMatchObject({ loc: 'pas:010', deletedAt: null });
-    expect(await db.node.findUniqueOrThrow({ where: { id: bId } })).toMatchObject({ loc: 'pas:020', deletedAt: null });
-    expect(await db.node.count({ where: { memoryId: dbGraphId, loc: { contains: '~' } } })).toBe(0);
-  });
 
-  it('refuses a move chain ending on a minted spec before parking anything (Codex P1, chain)', async () => {
-    const aId = 'aaaa146800000000000000000000000011';
-    const bId = 'bbbb146800000000000000000000000012';
-    const cId = 'cccc146800000000000000000000000013';
-    await db.node.create({ data: { id: aId, memoryId: dbGraphId, loc: 'a', name: 'a', ownerRepo: 'test/repo' } });
-    await db.node.create({ data: { id: bId, memoryId: dbGraphId, loc: 'b', name: 'b', ownerRepo: 'test/repo' } });
-    await db.node.create({ data: { id: cId, memoryId: dbGraphId, loc: 'pas:010', name: 'c', tags: ['spec'], ownerRepo: 'test/repo' } });
-    await mintCorpus();
-    // File order puts A's move (onto b) before B's (onto the minted spec).
-    writeFrontmatterNode(join(repoRoot(), 'b.md'), { id: aId, name: 'a' }, 'A.');
-    writeFrontmatterNode(join(repoRoot(), 'pas:010.md'), { id: bId, name: 'b' }, 'B.');
 
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    warn.mockRestore();
-    const locs = Object.fromEntries((await db.node.findMany({ where: { memoryId: dbGraphId, deletedAt: null } })).map((n) => [n.id, n.loc]));
-    expect(locs).toEqual({ [aId]: 'a', [bId]: 'b', [cId]: 'pas:010' });
-  });
 
-  it("a refused move's outgoing edges are skipped, so the sync still succeeds (Codex P1, edges)", async () => {
-    const specId = 'aaaa146800000000000000000000000014';
-    const noteId = 'bbbb146800000000000000000000000015';
-    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo' } });
-    await db.node.create({ data: { id: noteId, memoryId: dbGraphId, loc: 'notes', name: 'note', ownerRepo: 'test/repo' } });
-    await mintCorpus();
-    writeFrontmatterNode(join(repoRoot(), 'target.md'), { name: 'target' }, 'Target.');
-    writeFrontmatterNode(join(repoRoot(), 'pas:010.md'), { id: noteId, name: 'note' }, 'Note.', [{ target: 'target', rel: 'cites' }]);
 
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const result = await syncGraphFromGithub(makeGraph());
-    warn.mockRestore();
-    expect(result.error).toBeUndefined();
-    expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'notes', deletedAt: null });
-    expect(await db.node.findFirst({ where: { memoryId: dbGraphId, loc: 'target', deletedAt: null } })).not.toBeNull();
-    expect(await db.edge.count({ where: { sourceId: noteId } })).toBe(0);
-  });
 
   it("never parks a row whose own file is skipped under a protected loc (Codex P1, pinned rows)", async () => {
     const aId = 'aaaa146800000000000000000000000016';
@@ -3091,21 +2939,7 @@ describe('#1468 — git sync pruning and minted specs', () => {
     expect(await db.node.count({ where: { memoryId: dbGraphId, loc: { contains: '~' } } })).toBe(0);
   });
 
-  it("an edge aimed at a refused mover waits with the move (#1411's skipped-move contract)", async () => {
-    const specId = 'aaaa146800000000000000000000000018';
-    const noteId = 'bbbb146800000000000000000000000019';
-    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo' } });
-    await db.node.create({ data: { id: noteId, memoryId: dbGraphId, loc: 'notes', name: 'note', ownerRepo: 'test/repo' } });
-    await mintCorpus();
-    writeFrontmatterNode(join(repoRoot(), 'pas:010.md'), { id: noteId, name: 'note' }, 'Note.');
-    writeFrontmatterNode(join(repoRoot(), 'citer.md'), { name: 'citer' }, 'Cites the note.', [{ target: 'x', id: noteId, rel: 'uses' }]);
 
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    warn.mockRestore();
-    expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'notes' });
-    expect(await db.edge.count({ where: { targetId: noteId, deletedAt: null } })).toBe(0);
-  });
 
   it('control: an unstamped memory still lets that move displace the occupant', async () => {
     const specId = 'aaaa146800000000000000000000000003';
@@ -3119,26 +2953,17 @@ describe('#1468 — git sync pruning and minted specs', () => {
     expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'pas:010' });
   });
 
-  it("records a URN alias when a repo rename moves a minted spec, so its citation still resolves (Codex P1)", async () => {
+  it("#6252 a repo rename creates no node alias", async () => {
     const specId = 'aaaa146800000000000000000000000005';
-    // #1591: a minted node's old address is published, so its rename leaves an alias.
-    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo', mintedAt: new Date(), mintedByInfo: 'test' } });
+    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo' } });
     writeFrontmatterNode(join(repoRoot(), 'pas:099.md'), { id: specId, name: 'spec', tags: ['spec'] }, 'Rule text.');
     expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
     expect(await db.node.findUniqueOrThrow({ where: { id: specId } })).toMatchObject({ loc: 'pas:099' });
     const aliases = await db.urnAlias.findMany({ where: { entityId: specId } });
-    expect(aliases.map((a) => a.urn)).toEqual([expect.stringMatching(/:pas:010$/)]);
+    expect(aliases).toEqual([]);
   });
 
-  it('a repo rename in an unstamped memory also records the old address (#1404)', async () => {
-    const specId = 'aaaa146800000000000000000000000006';
-    // #1591: a minted node's old address is published, so its rename leaves an alias.
-    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo', mintedAt: new Date(), mintedByInfo: 'test' } });
-    writeFrontmatterNode(join(repoRoot(), 'pas:099.md'), { id: specId, name: 'spec', tags: ['spec'] }, 'Rule text.');
-    expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
-    expect((await db.urnAlias.findMany({ where: { entityId: specId } })).map((a) => a.urn))
-      .toEqual([expect.stringMatching(/:pas:010$/)]);
-  });
+
 
   it('control: an unstamped memory still prunes the spec whose file is gone', async () => {
     writeSpec('pas:010');

@@ -24,7 +24,7 @@
 // grace, is src/lib/hostOperations/sessionEnd.ts.
 
 import { GraphQLError } from 'graphql';
-import { emitNodeUrnV2 } from '../../../../core/lib/urnEmit.js';
+import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { recordNodeWrite } from '../../../../analytics/lib/usageRecorder.js';
 import { publishNodeWritten } from '../../../../core/lib/events/nodeWritten.js';
 import { enqueueNodeEmbedding } from '../../../../core/services/embedding/enqueue.js';
@@ -83,7 +83,7 @@ import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/wo
 import { postRepairNoticesDeferred, type RepairNotice } from '../../../lib/agentTasks/hostRepairNotice.js';
 import { noteRelaunchReport } from '../../../lib/agentTasks/relaunchStuck.js';
 import { buildWorkerTerminal, repairRefusal, validateTerminalBatch, type StoredWorkerTerminal, type TerminalReportInput } from '../../../lib/workerTerminal.js';
-import { composeWorkerUrn } from '../../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import {
   authorizeContextResetStop,
   cancelLiveReset,

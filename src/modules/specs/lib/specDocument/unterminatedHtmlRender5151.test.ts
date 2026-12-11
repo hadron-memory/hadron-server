@@ -39,7 +39,7 @@ const withServerBlock = (body: string): string => `${body}\n\n<a id="srv-a"></a>
 const lives = (body: string, renderer: string): boolean => anchorLives(withServerBlock(body), renderer, 'srv-a', 'Heading Z');
 
 const part = (loc: string, body: string, name: string): DocPart => ({
-  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' }, minted: false,
+  loc, name, body, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' },
 });
 
 /** Each loses the anchor in at least one renderer when it is not escaped (checked below), so none is vacuous. `template` and `plaintext` are pinned on the scanner: linkedom models neither. */

@@ -1,4 +1,4 @@
-import type { Node } from '../../../../composition/index.d.js';
+import type { Node } from '../../index.d.js';
 import { createNode } from './createNode.js';
 
 /**

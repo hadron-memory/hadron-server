@@ -15,6 +15,8 @@
  *   rendered the page empty with no console error.
  *
  * Fix: deeply include AGENT_INCLUDE on App.agent in ORG_INCLUDE.
+ * Since #6153 the organizations door preloads only the members, and `Organization.apps` loads the Apps with
+ * `APP_INCLUDE`, which carries the same deep include; these tests walk that path.
  * The later nested-entity gate (#1522) masks a soft-deleted Agent to null,
  * matching Query.agent, without breaking the organizations response.
  */
@@ -102,7 +104,9 @@ describe('myOrganizations — Apps with soft-deleted Agent (regression)', () => 
     // Step 4: call the resolver and walk the path the portal traverses.
     const orgs = (await resolvers.Query.organizations({}, {}, ctx(user.id))).items;
     expect(orgs).toHaveLength(1);
-    const apps = (orgs[0] as { apps: unknown[] }).apps;
+    // #6153: `auth`'s door preloads only the members; the Apps come from the field's own resolver, as for a client.
+    expect(orgs[0]).not.toHaveProperty('apps');
+    const apps = await resolvers.Organization.apps(orgs[0], {}, ctx(user.id)) as unknown[];
     expect(apps).toHaveLength(1);
 
     // 023-app-shape: App.agent is no longer a Prisma scalar relation — it
@@ -118,7 +122,7 @@ describe('myOrganizations — Apps with soft-deleted Agent (regression)', () => 
     expect(linkedAgent).toBeNull();
   });
 
-  it('also returns memoryItems for an App whose Agent is alive — the eager include is the same code path', async () => {
+  it('also returns memoryItems for an App whose Agent is alive — the same code path', async () => {
     const memory = await db.memory.create({
       data: {
         id: generateId(),
@@ -158,7 +162,9 @@ describe('myOrganizations — Apps with soft-deleted Agent (regression)', () => 
     });
 
     const orgs = (await resolvers.Query.organizations({}, {}, ctx(user.id))).items;
-    const apps = (orgs[0] as { apps: unknown[] }).apps;
+    // #6153: `auth`'s door preloads only the members; the Apps come from the field's own resolver, as for a client.
+    expect(orgs[0]).not.toHaveProperty('apps');
+    const apps = await resolvers.Organization.apps(orgs[0], {}, ctx(user.id)) as unknown[];
     // 023-app-shape: invoke the App.agent resolver — see explanation in
     // the soft-deleted-agent test above.
     const linkedAgent = (await resolvers.App.agent(

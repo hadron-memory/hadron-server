@@ -31,16 +31,17 @@ import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';
 import { resolveMemoryRef } from './entityRef/memoryRef.js';
 import { resolveAgentRef } from '../../platform/lib/entityRef/agentRef.js';
 import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';
-import { resolveWorkerRef, composeWorkerUrn } from '../../platform/lib/entityRef/workerRef.js';
+import { resolveWorkerRef } from '../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../shared/lib/entityRef/workerUrn.js';
 import { recordUrnRename, findUrnAliasTargetIds, dedupeById } from './urnAlias.js';
 import { propagateOrgUrnRename } from '../../platform/lib/org/propagateOrgUrnRename.js';
 import { renameOwnerNamespacedUrns } from '../../platform/lib/ownerUrnRename.js';
 import {
   AmbiguousLegacyUrnError,
   AppNotFoundError,
-  MemoryNotFoundError,
   OrganizationNotFoundError,
 } from '../../../shared/lib/entityRef/errors.js';
+import { MemoryNotFoundError } from './asset/gate.js';
 
 let org: { id: string; urn: string };
 let user: { id: string };

@@ -17,7 +17,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { getAccessibleMemoryIds, isAppParticipant } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory, canWriteToMemory, getMemoryAccess } from '../../../core/mcp/access-control.js';
 import { participantAppIds } from './appParticipation.js';
-import { computeEffectiveAccess } from '../../../core/lib/auth/effectiveAccess.js';
+import { computeEffectiveAccess } from './effectiveAccess.js';
 import { ensureChannelWithRoot } from '../channels.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { serveAgentBootPrompt } from '../../test/servedBootPrompt.js';

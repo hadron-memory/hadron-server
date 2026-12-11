@@ -1,6 +1,6 @@
 /** #2061 — pure grouping of already-authorized roster rows, with closed party projections. */
 import type { RosterEntry } from './roster.js';
-import { composeWorkerUrn } from '../../../platform/lib/entityRef/workerRef.js';
+import { composeWorkerUrn } from '../../../../shared/lib/entityRef/workerUrn.js';
 
 type Row = Pick<RosterEntry, 'workerId' | 'name' | 'slug' | 'reportsTo' | 'role' | 'family' | 'bound' | 'liveSession' | 'state'> & { appUrn: string };
 type Party = { kind: 'WORKER'; id: string; name: string; urn: string };

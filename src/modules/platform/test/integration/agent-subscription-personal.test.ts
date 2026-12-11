@@ -11,11 +11,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import {
   cleanDb,
-  createDbAppWithKey,
   createDbAppAgent,
   createDbAgentSubscription,
   createDbPersonalMemory,
 } from '../../../../shared/test/helpers.js';
+import { createDbAppWithKey } from '../appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from '../../../core/mcp/access-control.js';

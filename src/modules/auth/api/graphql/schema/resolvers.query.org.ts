@@ -8,11 +8,9 @@ import { discoverableOrgWhere, publicReadableMemoryWhere } from '../../../lib/or
 import { orgRowToRef, agentRowToRef, memoryRowToRef } from './publicRefs.js';
 import { GraphQLError } from 'graphql';
 import { searchContains } from '../../../../../shared/integrations/db/provider.js';
-import {
-  type Context,
-  resolveOrgScope,
-  ORG_INCLUDE,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { resolveOrgScope } from '../../../lib/auth/orgScope.js';
+import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
@@ -23,7 +21,7 @@ export const orgQueries = {
     // caller sharing ≥1 org with the target; everyone else gets null — denied
     // and missing indistinguishable, preserving #384's anti-enumeration
     // posture. PII fields stay gated by the User field resolvers.
-    user: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    user: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       let id: string;
       try {
         ({ id } = await resolveUserRef(ctx.db, ref));
@@ -74,7 +72,7 @@ export const orgQueries = {
         limit?: number | null;
         offset?: number | null;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -126,7 +124,7 @@ export const orgQueries = {
       });
     },
 
-    me: async (_: unknown, __: unknown, ctx: Context) => {
+    me: async (_: unknown, __: unknown, ctx: AuthRequest) => {
       if (!ctx.userId) return null;
       return ctx.db.user.findUnique({ where: { id: ctx.userId } });
     },
@@ -140,7 +138,7 @@ export const orgQueries = {
     // `credentialStatus`; MCP calls resolver functions directly and never executes this field, so a context without
     // a status can only be a plumbing fault, which this field answers as the internal error rather than guess (#3537
     // BLIND P2-3, decided).
-    authenticationStatus: async (_: unknown, __: unknown, ctx: Context) => {
+    authenticationStatus: async (_: unknown, __: unknown, ctx: AuthRequest) => {
       switch (ctx.credentialStatus) {
         case 'authenticated': return 'AUTHENTICATED';
         case 'refused': return 'REFUSED';
@@ -156,7 +154,7 @@ export const orgQueries = {
     // userId unset; we return null identically for revoked / never-existed /
     // malformed (no reason-leak). The `user` and `apiKey` fields resolve lazily
     // on the AuthContext type (resolvers.types.ts) from the ids threaded here.
-    authContext: async (_: unknown, __: unknown, ctx: Context) => {
+    authContext: async (_: unknown, __: unknown, ctx: AuthRequest) => {
       const principalType = ctx.appId ? 'APP' : ctx.userId ? 'USER' : null;
       if (!principalType) return null;
       return {
@@ -198,7 +196,7 @@ export const orgQueries = {
         limit?: number | null;
         offset?: number | null;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -231,13 +229,13 @@ export const orgQueries = {
               orderBy: [{ name: 'asc' }, { id: 'asc' }],
               skip,
               take,
-              include: ORG_INCLUDE,
+              include: ORG_OWN_INCLUDE,
             }),
       ]);
       return { items, total };
     },
 
-    organization: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    organization: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       // 007-entity-id-or-urn: ref may be ID, bare URN, or prefixed URN.
       const { id: resolvedId } = await resolveOrgRef(ctx.db, ref);
       const isAdmin = !!ctx.roles?.includes('ADMIN') || !!ctx.roles?.includes('OWNER');
@@ -263,7 +261,7 @@ export const orgQueries = {
           throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
         }
       }
-      return ctx.db.organization.findUnique({ where: { id: resolvedId }, include: ORG_INCLUDE });
+      return ctx.db.organization.findUnique({ where: { id: resolvedId }, include: ORG_OWN_INCLUDE });
     },
 
     // cor:acl:080:02 — the sanitized PUBLIC view for the non-member discovery
@@ -272,7 +270,7 @@ export const orgQueries = {
     // collapses to null (denied ≡ not-found, anti-enumeration). Selects only the
     // safe scalar fields; the PublicOrganization field resolvers expose just the
     // org's public memories/agents, never the leaky full-Organization surface.
-    publicOrganization: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    publicOrganization: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       let resolvedId: string;
       try {
         ({ id: resolvedId } = await resolveOrgRef(ctx.db, ref));
@@ -293,7 +291,7 @@ export const orgQueries = {
     marketplaceOrganizations: async (
       _: unknown,
       { limit, offset }: { limit?: number | null; offset?: number | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -315,7 +313,7 @@ export const orgQueries = {
     marketplaceAgents: async (
       _: unknown,
       { limit, offset }: { limit?: number | null; offset?: number | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -337,7 +335,7 @@ export const orgQueries = {
     marketplaceMemories: async (
       _: unknown,
       { limit, offset }: { limit?: number | null; offset?: number | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       const take = clampListTake(limit);
       const skip = Math.max(0, offset ?? 0);
@@ -357,7 +355,7 @@ export const orgQueries = {
       return { items: rows.map(memoryRowToRef), total };
     },
 
-    invitation: async (_: unknown, { slug }: { slug: string }, ctx: Context) => {
+    invitation: async (_: unknown, { slug }: { slug: string }, ctx: AuthRequest) => {
       const invite = await ctx.db.userInvitation.findUnique({
         where: { slug },
         select: {

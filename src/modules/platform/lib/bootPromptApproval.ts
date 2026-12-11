@@ -16,12 +16,12 @@
  *
  * The decision depends on the memory and the caller, not the node, so it is
  * taken once per call and applied to each LOCKED row by role
- * (`approveNodeInTransaction`), so a role changed after the check is still
+ * (`nodeApprovalJudges`, which `approveNodeInTransaction` asks), so a role changed after the check is still
  * judged.
  */
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isInstallMemoryRow } from './auth/installMemory.js';
+import { isInstallMemoryRow } from '../../core/lib/auth/installMemoryRow.js';
 import { managesAgent, managesApp } from './auth/appManagement.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import { boundWorkerId } from '../../../shared/lib/boundWorker.js';

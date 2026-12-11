@@ -1,9 +1,5 @@
 import { stringify } from 'yaml';
-import {
-  buildNodeFrontmatter,
-  buildEdgeFrontmatter,
-  type EdgeForGit,
-} from '../../../tools/gh/integrations/github/nodeFrontmatter.js';
+import { buildNodeFrontmatter, buildEdgeFrontmatter, type EdgeForGit } from './nodeFrontmatterBuilders.js';
 import { computeContentHash } from './contentHash.js';
 
 /**

@@ -17,7 +17,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { createServer } from '../../../../../composition/server.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { closeServerIfStarted } from '../../../../../shared/test/startServerFixture.js';
+import { closeServerIfStarted } from '../../../../../composition/test/startServerFixture.js';
 
 const ORG_URN = 'race6081.test';
 const SLUG = 'race';

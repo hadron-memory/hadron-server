@@ -33,7 +33,7 @@ import {
   deleteNodeAbstractVector,
 } from '../services/embedding/vectors.js';
 import { chunkNode } from '../lib/chunking.js';
-import { recordLlmUsage } from '../../billing/lib/metering/index.js';
+import { embeddingSpent } from '../lib/embedding/spent.js';
 import type { StepOutcome } from '../../../shared/lib/shutdownSteps.js';
 
 export interface EmbedPlaintext {
@@ -313,20 +313,15 @@ export async function embedNode(
       // the standard ~4-chars/token ESTIMATE (the endpoint returns no usage);
       // exactness isn't required — this is observability parity, and the
       // (provider, model) pair is typically unpriced (infra-shaped cost).
-      // Embedding infra is host-configured (EMBEDDING_* env) ⇒ platform key.
-      await recordLlmUsage(db, {
-        type: 'embedding',
+      // #6153: announced through core's effect slot `embeddingSpent`, which billing fills with the usage unit.
+      await embeddingSpent(db, {
         nodeLoc: node.loc,
         nodeId,
         memoryId: memory.id, // #796
-        // #5020: the attribution is unchanged (the memory's organization, none for a memory a person owns) until
-        // section 13 item 3 is ruled; an embedding is never debited whoever it names (NEVER_DEBITED_TYPES).
-        billableAccount: memory.organizationId ? { organizationId: memory.organizationId } : null,
+        organizationId: memory.organizationId,
         provider: usedClient.provider,
         model: usedClient.model,
         tokensIn: Math.ceil(embeddedChars / 4),
-        tokensOut: 0,
-        keyOwnerType: 'HADRON_SERVER',
       });
     }
     return cleared ? 'embedded' : 'skipped';

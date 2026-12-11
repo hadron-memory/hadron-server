@@ -11,7 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { buildSchema, isEnumType, getNamedType, type GraphQLObjectType } from 'graphql';
-import { createServerOnCleanDb } from '../../../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';

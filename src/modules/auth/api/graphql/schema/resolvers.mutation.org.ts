@@ -21,7 +21,6 @@ import {
 } from '../../../controller/operations/deleteUser.js';
 import { logOwnerLimitChanges, type OwnerLimitChange } from '../../../lib/ownerLimits/changes.js';
 import { softDeleteOrganizationCore } from '../../../controller/operations/softDeleteOrganization.js';
-import { dispatchChatToolTeardown } from '../../../../platform/lib/chatToolTeardown.js';
 import { validateOrgRoot } from '../../../lib/org/orgRoot.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import {
@@ -35,15 +34,11 @@ import {
   Prisma,
   type Role,
 } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
-  isPlatformAdmin,
-  requireRole,
-  requireOrgRole,
-  resolveRequiredOrgRef,
-  resolveRequiredUserRef,
-  ORG_INCLUDE,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
+import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
+import { resolveRequiredOrgRef, resolveRequiredUserRef } from './refArgs.js';
+import { ORG_OWN_INCLUDE } from './orgInclude.js';
 import { isUniqueViolationOn, HANDLE_TARGETS } from '../../../auth/userProvision.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { AuthoritySnapshotStale } from '../../../lib/auth/authorityAnchors.js';
@@ -53,7 +48,7 @@ import { logUserRolesChanged } from '../../../lib/auth/userRolesChanged.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { assertInviteLimits, inviteExpiresAt, inviteMaxActivations } from '../../../lib/invitationLimits.js';
-import { endHeldGrants } from '../../../../platform/lib/grants/departure.js';
+import { authNeeds } from '../../../needs.js';
 
 /** #2871: expected org-member refusals are typed so the boundary does not mask them. */
 const orgMemberRefusal = (code: 'CONFLICT' | 'NOT_FOUND', message: string) =>
@@ -69,7 +64,7 @@ export const orgMutations = {
     updateMyProfile: async (
       _: unknown,
       { name, handle, email }: { name?: string; handle?: string | null; email?: string | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       if (!ctx.userId) throw unauthenticatedError();
       // A handle is the hrn:user:<handle> slug — normalize to lowercase-canonical
@@ -156,7 +151,7 @@ export const orgMutations = {
     updateUserRoles: async (
       _: unknown,
       { userId, roles }: { userId: string; roles: Role[] },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       requireRole(ctx, 'ADMIN');
       const { user, before } = await withAuthorizedTx(
@@ -188,20 +183,20 @@ export const orgMutations = {
       return user;
     },
 
-    beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: Context) => {
+    beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: AuthRequest) => {
       requireRole(ctx, 'ADMIN');
       if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
       const [s, t] = await Promise.all([resolveUserRef(ctx.db, source), resolveUserRef(ctx.db, target)]);
       return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, ctx.limiterIdentity ?? transportRateIdentity(ctx));
     },
 
-    approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: Context) =>
+    approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: AuthRequest) =>
       approveUserMergeConsent(ctx, proof, source, target),
 
     mergeUsers: async (
       _: unknown,
       { input }: { input: { source: string; target: string; consentProof?: string } },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // #1642: platform administration plus both accounts' fresh-login consent.
       // Gate before resolving either account so denied callers learn no refs.
@@ -235,7 +230,7 @@ export const orgMutations = {
     deleteUser: async (
       _: unknown,
       { userRef, reason }: { userRef?: string | null; reason?: string | null },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // A user credential is REQUIRED — an App key has no "me" and no
       // platform role axis, so it cannot delete accounts.
@@ -314,7 +309,7 @@ export const orgMutations = {
     createOrganization: async (
       _: unknown,
       { name, urn }: { name: string; urn: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       requireRole(ctx, 'READER');
       // #376: store only a bare org slug — a scheme-prefixed / colon-bearing
@@ -342,7 +337,7 @@ export const orgMutations = {
           return created;
         })
         .catch(rethrowRootNameErrors);
-      return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_INCLUDE });
+      return ctx.db.organization.findUniqueOrThrow({ where: { id: org.id }, include: ORG_OWN_INCLUDE });
     },
 
     updateOrganization: async (
@@ -354,7 +349,7 @@ export const orgMutations = {
         listedOnMarketplace,
         policy,
       }: { ref: string; name?: string; urn?: string; listedOnMarketplace?: boolean; policy?: unknown },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: id may be ID, bare URN, or prefixed URN.
       const { id: resolvedId } = await resolveOrgRef(ctx.db, id);
@@ -395,7 +390,7 @@ export const orgMutations = {
           .update({
             where: { id: resolvedId },
             data,
-            include: ORG_INCLUDE,
+            include: ORG_OWN_INCLUDE,
           });
       }
 
@@ -425,7 +420,7 @@ export const orgMutations = {
           const updated = await tx.organization.update({
             where: { id: resolvedId },
             data: updateData,
-            include: ORG_INCLUDE,
+            include: ORG_OWN_INCLUDE,
           });
           if (renaming) {
             // The organization's own alias (#1079) and the cascade over its memories, Agents and Apps are recorded by
@@ -442,7 +437,7 @@ export const orgMutations = {
         .catch(rethrowRootNameErrors);
     },
 
-    deleteOrganization: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
+    deleteOrganization: async (_: unknown, { ref }: { ref: string }, ctx: AuthRequest) => {
       requireRole(ctx, 'ADMIN');
       // 007-entity-id-or-urn: ref may be ID, bare URN, or prefixed URN.
       const { id: resolvedId } = await resolveOrgRef(ctx.db, ref);
@@ -450,19 +445,19 @@ export const orgMutations = {
       // (#677) — the ONE org soft-delete cascade, shared with deleteUser's
       // sole-member-org branch (see softDeleteOrganizationCore for the
       // idempotency + secret-sweep rationale).
-      const { teardowns, limitChanges } = await withAuthorizedTx(
+      const { afterCommit, limitChanges } = await withAuthorizedTx(
         ctx,
         [{ kind: 'org', id: resolvedId }],
         async (txCtx) => { requireRole(txCtx, 'ADMIN'); },
         async (tx) => {
           const limitChanges: OwnerLimitChange[] = [];
-          const teardowns = await softDeleteOrganizationCore(tx, resolvedId, undefined, ctx.userId ?? ctx.clientId ?? null, limitChanges);
-          return { teardowns, limitChanges };
+          const afterCommit = await softDeleteOrganizationCore(tx, resolvedId, undefined, ctx.userId ?? ctx.clientId ?? null, limitChanges);
+          return { afterCommit, limitChanges };
         },
         { lockMode: 'exclusive', allowDeletedOrg: true },
       );
       // #4828: after the commit, once authorization has been judged, ask the Telegram and Slack tools to drop their side.
-      dispatchChatToolTeardown(teardowns);
+      afterCommit();
       logOwnerLimitChanges(ctx.userId ?? ctx.clientId ?? null, limitChanges);
       return true;
     },
@@ -470,7 +465,7 @@ export const orgMutations = {
     linkGithubApp: async (
       _: unknown,
       { orgRef, installationId }: { orgRef: string; installationId: number },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: orgRef may be ID, bare URN, or prefixed URN.
       const { id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef);
@@ -478,14 +473,14 @@ export const orgMutations = {
       return ctx.db.organization.update({
         where: { id: resolvedOrgId },
         data: { githubInstallationId: installationId },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
     updateOrgGithubApp: async (
       _: unknown,
       { orgRef, appId, privateKey }: { orgRef: string; appId: string; privateKey: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: orgRef may be ID, bare URN, or prefixed URN.
       const { id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef);
@@ -494,14 +489,14 @@ export const orgMutations = {
       return ctx.db.organization.update({
         where: { id: resolvedOrgId },
         data: { githubAppId: appId, githubAppPrivateKeyEncrypted: encrypted },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
     unlinkGithubApp: async (
       _: unknown,
       { orgRef }: { orgRef: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: orgRef may be ID, bare URN, or prefixed URN.
       const { id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef);
@@ -513,7 +508,7 @@ export const orgMutations = {
           githubAppId: null,
           githubAppPrivateKeyEncrypted: null,
         },
-        include: ORG_INCLUDE,
+        include: ORG_OWN_INCLUDE,
       });
     },
 
@@ -534,7 +529,7 @@ export const orgMutations = {
         name?: string; email?: string; githubUsername?: string;
         maxActivations?: number; expiresInDays?: number;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // 007-entity-id-or-urn: orgRef may be ID, bare URN, or prefixed URN.
       const { id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgRef);
@@ -575,7 +570,7 @@ export const orgMutations = {
         name?: string; email?: string; githubUsername?: string;
         maxActivations?: number; expiresInDays?: number;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       if (!ctx.userId) throw unauthenticatedError();
       assertInviteLimits({ expiresInDays, maxActivations }); // #2984
@@ -602,7 +597,7 @@ export const orgMutations = {
     acceptInvitation: async (
       _: unknown,
       { slug }: { slug: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       if (!ctx.userId) {
         throw new GraphQLError('You must be signed in to accept an invitation', {
@@ -717,7 +712,7 @@ export const orgMutations = {
         userRef: string;
         role: string;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // #764 (was 007-entity-id-or-urn): orgRef/userRef accept id / URN / (org)
       // handle / (user) email. Resolve the org + admin-gate FIRST, then resolve
@@ -777,7 +772,7 @@ export const orgMutations = {
         userRef: string;
         role: string;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // #764: orgRef/userRef accept id / URN / (org) handle / (user) email.
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
@@ -863,7 +858,7 @@ export const orgMutations = {
         orgRef: string;
         userRef: string;
       },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       // #764: orgRef/userRef accept id / URN / (org) handle / (user) email.
       const resolvedOrgId = await resolveRequiredOrgRef(ctx.db, orgRef);
@@ -914,10 +909,11 @@ export const orgMutations = {
         // this transaction, AFTER the membership soft delete (the SQL guard admits the stamp only on proof the person is no longer
         // a live member). Not in the already-removed early return above; a rejoin revives nothing.
         // #4180: the cause tells leaving (the person removed themselves) from being removed by an administrator. This door is
-        // ADMIN-gated, so ORG_LEFT here means an administrator removing their own membership (a non-admin has no leave door
-        // yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a holder removing
-        // themselves through their worker is ORG_LEFT; an App-key caller has no userId and is always ORG_REMOVED.
-        await endHeldGrants(tx, 'user', resolvedUserId, ctx.userId === resolvedUserId ? 'ORG_LEFT' : 'ORG_REMOVED', { organizationId: resolvedOrgId });
+        // ADMIN-gated, so `left` (recorded ORG_LEFT) here means an administrator removing their own membership (a non-admin has
+        // no leave door yet). The comparison is on ctx.userId, the acting person: a worker session acts as its holder, so a
+        // holder removing themselves through their worker is `left`; an App-key caller has no userId and is always `removed`
+        // (recorded ORG_REMOVED). #6153: the grants are `platform`'s, so the door asks through `auth`'s register (`needs.ts`).
+        await authNeeds.use('endDepartedMemberGrants')(tx, resolvedOrgId, resolvedUserId, ctx.userId === resolvedUserId ? 'left' : 'removed');
         },
         {
           lockMode: 'exclusive',
@@ -947,7 +943,7 @@ export const orgMutations = {
     joinWaitingList: async (
       _: unknown,
       { email, requestedFeatures }: { email: string; requestedFeatures?: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       await ctx.db.waitingListItem.create({
         data: { email: email.trim().toLowerCase(), requestedFeatures: requestedFeatures ?? null },
@@ -984,7 +980,7 @@ export const orgMutations = {
     createAppUser: async (
       _: unknown,
       { externalId, handle, name, email }: { externalId: string; handle?: string; name?: string; email?: string },
-      ctx: Context,
+      ctx: AuthRequest,
     ) => {
       if (!ctx.appId) throw forbiddenError('Forbidden: App Key required');
       const app = await ctx.db.app.findUniqueOrThrow({ where: { id: ctx.appId } });

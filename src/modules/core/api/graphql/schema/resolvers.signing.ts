@@ -5,7 +5,7 @@ import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import type { Context } from './resolvers.helpers.js';
 import { isMemoryReadableCached, requireMemoryWriteAccess, requireCallerIdentity } from './resolvers.helpers.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { resolveNodeUrnField, resolveRevisionEditor } from '../../../../../composition/api/graphql/schema/resolvers.types.js';
+import { resolveNodeUrnField, resolveRevisionEditor } from './resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';

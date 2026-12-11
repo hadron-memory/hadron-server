@@ -8,7 +8,7 @@
  * citation written here does not fail here: it fails the NEXT portal slice that
  * refreshes its snapshot from server main, in someone else's PR. That is what
  * #1705's ~25 bare `cor:agt:050` citations did to hadron-portal#1054, and the
- * house rule (CLAUDE.md) is to cite fully qualified anyway, because a bare loc
+ * house rule (AGENTS.md) is to cite fully qualified anyway, because a bare loc
  * loses its memory the moment it is pasted elsewhere.
  *
  * ## The rule
@@ -66,11 +66,11 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
+import { SDL_PART_FILES } from './sdl-part-files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..');
 const TYPEDEFS_PATH = 'src/composition/api/graphql/schema/typeDefs.ts';
-const TYPEDEFS = join(REPO, TYPEDEFS_PATH);
 // #6153: where typeDefs.ts lived before the folder move. Named in the diff below so that a base older than the move is
 // read as a rename: without it every line of the moved file counts as added and the gate fails on untouched citations.
 const TYPEDEFS_PATH_BEFORE_MOVE = 'src/api/graphql/schema/typeDefs.ts';
@@ -270,6 +270,15 @@ export function onAddedLines(found, added) {
   return found.filter((f) => added.has(f.line));
 }
 
+/**
+ * #6153: of the bare citations on added lines, those whose line was NOT in any part of the schema text at the base. A
+ * line that moved from one part to another (a module's part cut out of composition's) is the same line, and the
+ * portal's own rule, which this mirrors, reads the sorted export, where a move changes nothing.
+ */
+export function movedLinesAreNotAdded(onAdded, lines, baseLines) {
+  return onAdded.filter((f) => !baseLines.has((lines[f.line - 1] ?? '').trim()));
+}
+
 /** Compare found bare citations with the baseline: what exceeds it, and what it could be lowered to. */
 export function compareWithBaseline(found, baseline) {
   const counts = new Map();
@@ -277,7 +286,10 @@ export function compareWithBaseline(found, baseline) {
   const over = [];
   for (const [citation, n] of counts) {
     const allowed = baseline.get(citation) ?? 0;
-    if (n > allowed) over.push({ citation, count: n, allowed, lines: found.filter((f) => f.citation === citation).map((f) => f.line) });
+    if (n > allowed) {
+      const sites = found.filter((f) => f.citation === citation);
+      over.push({ citation, count: n, allowed, lines: sites.map((f) => f.line), places: sites.map((f) => `${f.file ?? 'typeDefs.ts'}:${f.line}`) });
+    }
   }
   const lowerable = [...baseline].filter(([c, n]) => (counts.get(c) ?? 0) < n).map(([c, n]) => ({ citation: c, count: counts.get(c) ?? 0, allowed: n }));
   return { over, lowerable };
@@ -289,11 +301,24 @@ function git(...args) {
 
 function main() {
   const base = process.argv[2] || 'origin/main';
-  let diff;
+  // #6153: the schema text is in several files (scripts/sdl-part-files.mjs), each checked. A line that only MOVED from
+  // one part to another is not an added line: `baseLines` holds every line of every part as the base had it.
+  const diffs = new Map();
+  const baseLines = new Set();
   try {
     const mergeBase = git('merge-base', base, 'HEAD').trim();
-    // Against the working tree, so an uncommitted edit is checked locally too.
-    diff = git('diff', '--unified=0', '--no-color', '--no-ext-diff', '--find-renames', mergeBase, '--', TYPEDEFS_PATH, TYPEDEFS_PATH_BEFORE_MOVE);
+    for (const part of SDL_PART_FILES) {
+      // Against the working tree, so an uncommitted edit is checked locally too.
+      const paths = part === TYPEDEFS_PATH ? [TYPEDEFS_PATH, TYPEDEFS_PATH_BEFORE_MOVE] : [part];
+      diffs.set(part, git('diff', '--unified=0', '--no-color', '--no-ext-diff', '--find-renames', mergeBase, '--', ...paths));
+    }
+    for (const path of [...SDL_PART_FILES, TYPEDEFS_PATH_BEFORE_MOVE]) {
+      let text;
+      try {
+        text = execFileSync('git', ['show', `${mergeBase}:${path}`], { cwd: REPO, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch { continue; } // the base has no such part yet
+      for (const line of text.split('\n')) baseLines.add(line.trim());
+    }
   } catch (e) {
     console.error(`::error::${escapeAnnotationData(`check-sdl-spec-citations: cannot diff against base "${base}" (${e.message.split('\n')[0]}). Fetch it, or pass a base ref.`)}`);
     process.exit(2);
@@ -314,23 +339,28 @@ function main() {
     process.exit(1);
   }
 
-  const source = readFileSync(TYPEDEFS, 'utf8');
-  const scanned = scanQualified(source);
-  const missing = missingFromSnapshot(scanned.citations, snapshot);
-  const badTails = scanned.problems;
-  const found = findBareCitations(source);
-  const added = onAddedLines(found, addedLines(diff));
+  const missing = []; const badTails = []; const found = []; const added = [];
+  for (const part of SDL_PART_FILES) {
+    const source = readFileSync(join(REPO, part), 'utf8');
+    const lines = source.split('\n');
+    const scanned = scanQualified(source);
+    missing.push(...missingFromSnapshot(scanned.citations, snapshot).map((m) => ({ ...m, file: part })));
+    badTails.push(...scanned.problems.map((b) => ({ ...b, file: part })));
+    const bare = findBareCitations(source).map((f) => ({ ...f, file: part }));
+    found.push(...bare);
+    added.push(...movedLinesAreNotAdded(onAddedLines(bare, addedLines(diffs.get(part))), lines, baseLines));
+  }
   const { over, lowerable } = compareWithBaseline(found, baseline);
   for (const a of added) {
     console.error(
-      `::error file=${TYPEDEFS_PATH},line=${a.line}::bare spec citation ${a.citation} on a line this change adds or edits. ` +
+      `::error file=${a.file},line=${a.line}::bare spec citation ${a.citation} on a line this change adds or edits. ` +
         `Cite it as hrn:node:hadronmemory.com:specs:${a.citation}: the portal's schema-snapshot gate fails a bare one on an added line, ` +
         'even one it had before the edit.',
     );
   }
   for (const o of over) {
     console.error(
-      `::error::typeDefs.ts:${o.lines.join(',')}: bare spec citation ${o.citation} (${o.count} bare, baseline ${o.allowed}). ` +
+      `::error::${o.places.join(', ')}: bare spec citation ${o.citation} (${o.count} bare, baseline ${o.allowed}). ` +
         `Cite it as hrn:node:hadronmemory.com:specs:${o.citation}.`,
     );
   }
@@ -342,7 +372,7 @@ function main() {
   }
   for (const b of badTails) {
     console.error(
-      `::error file=${TYPEDEFS_PATH},line=${b.line}::${escapeAnnotationData(
+      `::error file=${b.file},line=${b.line}::${escapeAnnotationData(
         `range tail not readable after "${b.text}": a range tail is a dash then ':' and exactly two digits (…:14–:17), ` +
           'and it must hang off a citation that ends in a rule number. Write the tail that way, or cite each rule on its own.',
       )}`,
@@ -350,7 +380,7 @@ function main() {
   }
   for (const m of missing) {
     console.error(
-      `::error file=${TYPEDEFS_PATH},line=${m.line}::` +
+      `::error file=${m.file},line=${m.line}::` +
         escapeAnnotationData(
           `spec citation ${m.citation} names no written spec in ${SNAPSHOT_PATH}. ` +
             'Check the citation against the corpus (`hadron spec get <citation> -m hadronmemory.com:specs`). If the rule was written after the ' +

@@ -247,6 +247,18 @@ export async function findLiveUrnAliasTargets<T extends { id: string }>(
 }
 
 /**
+ * Fills `auth`'s slot `organizationsOnceNamed` (`auth/needs.ts`; P4 of the design discussion of #6153): the
+ * organizations a URN named before a rename, read from the alias map, which is `core`'s table.
+ */
+export function organizationsOnceNamed<T extends { id: string }>(
+  db: AliasDb,
+  lookupUrn: string,
+  findLive: (ids: string[]) => Promise<T[]>,
+): Promise<T[]> {
+  return findLiveUrnAliasTargets(db, 'ORGANIZATION', lookupUrn, findLive);
+}
+
+/**
  * Merge candidate rows from several sources, keeping the first of each id.
  *
  * Needed because the alias map and the `legacy_urn` columns are read together

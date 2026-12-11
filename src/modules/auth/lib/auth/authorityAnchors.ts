@@ -1,4 +1,5 @@
 import type { Prisma } from '../../../../generated/prisma/index.js';
+import { TransactionRetrySignal } from '../../../../shared/lib/serializableRetry.js';
 
 /**
  * A stable authority domain, rather than a particular grant row. A grant
@@ -12,7 +13,7 @@ export interface AuthorityAnchor {
 }
 
 /** A SERIALIZABLE attempt observed an authority-dependent row set from before an anchor wait. */
-export class AuthoritySnapshotStale extends Error {
+export class AuthoritySnapshotStale extends TransactionRetrySignal {
   constructor() {
     super('Authority snapshot is stale; retry the transaction');
     this.name = 'AuthoritySnapshotStale';

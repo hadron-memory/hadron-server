@@ -16,3 +16,17 @@ export function isProcessEntry(importMetaUrl: string, argv1: string | undefined 
     return false;
   }
 }
+
+/**
+ * A job file that used to be run by hand says where its entry went, and stops (#6153).
+ *
+ * The database client is used only in a process that loaded the composition (`shared/integrations/db/needs.ts`), and
+ * a module's file may not import the composition, so the entry of every hand-run job is a file under `scripts/jobs/`.
+ * Without this line the old command would load the job, find nothing to run and exit 0, which is how a sweep an
+ * operator believes they ran did nothing (#4348). Exit status 2, the usage status. A no-op when the file is imported.
+ */
+export function refuseDirectRun(importMetaUrl: string, entry: string): void {
+  if (!isProcessEntry(importMetaUrl)) return;
+  console.error(`This file is not run directly any more (hadron-server#6153). Run it as: pnpm tsx ${entry} [the same arguments]`);
+  process.exit(2);
+}

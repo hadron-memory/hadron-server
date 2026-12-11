@@ -1,4 +1,6 @@
 import { ownsSession } from './sessionOwnership.js';
+import { toNaiveUtc } from '../../../shared/lib/naiveUtc.js';
+import { idleWindowMsFor } from '../../../shared/lib/sessionIdleWindow.js';
 /**
  * When a session was last DRIVEN — the platform's one derivation of it
  * (`cor:agt:020:03`).
@@ -153,82 +155,14 @@ export function mostRecentlyActive<T extends { id: string; startedAt: Date; upda
 // ---------------------------------------------------------------------------
 
 /**
- * Every `SessionType`, for the per-type window overrides below.
+ * Every `SessionType`, for the per-type cutoffs below (each window read by `idleWindowMsFor` of
+ * `shared/lib/sessionIdleWindow.ts`).
  */
 const SESSION_TYPES: SessionType[] = ['DEVELOPER', 'CHATBOT', 'AUTOMATION', 'EDGE'];
 
-/**
- * Fleet-wide default window for "is anyone driving this": a session with no
- * heartbeat for a day is not being driven, by any reading.
- *
- * #1114 changed what this number COSTS, and the change is the reason the
- * default can stay generous. It used to decide when a session was ENDED — an
- * inference from silence, written into the record as a fact, destroying the
- * handoff that session had not written yet. It now decides only how a session
- * is DESCRIBED. Getting it wrong is a rendering mistake a reader can see past,
- * not a destroyed stint, so it is cheap to tune and cheap to be wrong about.
- */
-export const DEFAULT_SESSION_IDLE_WINDOW_MS = 24 * 60 * 60 * 1000;
-
-/** Env var carrying the per-type window override for `type`. */
-function idleWindowEnvName(type: SessionType): string {
-  return `SESSION_IDLE_WINDOW_${type}_MS`;
-}
-
-/**
- * Env vars already warned about, so a permanently-malformed value does not
- * reprint on every read. Keyed by name AND value, so fixing one typo into
- * another is still reported.
- */
-const warnedWindowValues = new Set<string>();
-
-/**
- * Parse a positive-integer millisecond env value; null for anything else
- * (warning once per distinct bad value), so a typo degrades to the default.
- */
-function parseWindowMs(name: string, raw: string | undefined): number | null {
-  if (raw === undefined || raw.trim() === '') return null;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) {
-    const seen = `${name}=${raw}`;
-    if (!warnedWindowValues.has(seen)) {
-      warnedWindowValues.add(seen);
-      // eslint-disable-next-line no-console
-      console.warn(`[session-activity] ignoring ${name}="${raw}" — expected a positive integer of milliseconds`);
-    }
-    return null;
-  }
-  return n;
-}
-
-/**
- * The window for one session type: per-type override, then the fleet-wide
- * `SESSION_IDLE_WINDOW_MS`, then the 24h default. Read per call (not memoized)
- * so an operator's change lands immediately and tests can set it without
- * re-importing the module.
- *
- * The env names are unchanged from when this window governed reaping (#930).
- * They still describe the same quantity — how long without a heartbeat before
- * a session counts as idle — so a deployment that tuned one keeps its intent;
- * only the CONSEQUENCE moved, from ending the session to describing it.
- */
-export function idleWindowMsFor(type: SessionType): number {
-  const perType = parseWindowMs(idleWindowEnvName(type), process.env[idleWindowEnvName(type)]);
-  if (perType !== null) return perType;
-  const fleet = parseWindowMs('SESSION_IDLE_WINDOW_MS', process.env.SESSION_IDLE_WINDOW_MS);
-  if (fleet !== null) return fleet;
-  return DEFAULT_SESSION_IDLE_WINDOW_MS;
-}
-
-/**
- * A Prisma `DateTime` column is `timestamp WITHOUT time zone`, and Prisma binds
- * a JS Date as `timestamptz` — so a raw-SQL comparison between the two coerces
- * the COLUMN using the session zone, which is silently correct on a UTC server
- * and wrong everywhere else (findings:prisma-naive-timestamp-raw-sql). Bind
- * this instead, cast `::timestamp`, and leave the column bare so the predicate
- * stays sargable.
- */
-export const toNaiveUtc = (d: Date): string => d.toISOString().replace('Z', '');
+// #6153: `toNaiveUtc` moved to `shared/lib/naiveUtc.ts` (every module binds timestamps with it); re-exported so existing
+// importers are unchanged.
+export { toNaiveUtc };
 
 /** The per-type cutoffs for one instant — every window resolved once. */
 export function idleCutoffs(now: Date): Record<SessionType, Date> {

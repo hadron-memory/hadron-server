@@ -37,7 +37,7 @@
 import { COMMENT_NODE_TYPE, commentGovernedError } from './comments/index.js';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../generated/prisma/index.js';
-import { lockMemoriesForChannelChange } from '../../platform/lib/channels.js';
+import { lockMemoryStructures } from './memoryStructureLock.js';
 import {
   LocProtectedError,
   protectedLocsIn,
@@ -197,7 +197,7 @@ export async function assertMemoryBulkMutable(
  * moves anything is worth one query), and THIS runs inside each writing
  * transaction, over the rows that transaction is about to write:
  *
- *   - it takes `lockMemoriesForChannelChange` on every memory involved, which is
+ *   - it takes `lockMemoryStructures` on every memory involved, which is
  *     the key `ensureChannelWithRoot` holds while it creates a Channel — so a
  *     concurrent Channel create either commits before this check sees it, or
  *     waits behind this batch;
@@ -244,7 +244,7 @@ export async function assertBatchMutable(
     governed?: 'refuse' | 'carry';
   } = {},
 ): Promise<GovernedSnapshot | undefined> {
-  await lockMemoriesForChannelChange(tx as Prisma.TransactionClient, memoryIds);
+  await lockMemoryStructures(tx as Prisma.TransactionClient, memoryIds);
   const locs = rows.map((r) => r.loc);
   for (const memoryId of new Set(memoryIds)) {
     await assertNoProtectedReach(tx, memoryId, locs, op);

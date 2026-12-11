@@ -13,7 +13,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { createMcpServerInstance } from '../../../../../composition/mcp/server.js';
 import { McpServer } from '@modelcontextprotocol/server';
-import { withPositionalTool } from '../../../../../composition/mcp/hadronMcpServer.js';
+import { withPositionalTool } from '../../../../../shared/mcp/hadronMcpServer.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../../../proj/mcp/automationTeamSnapshotGrantTools.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';

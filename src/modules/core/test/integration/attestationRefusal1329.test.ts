@@ -16,7 +16,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { signJwt } from '../../../auth/auth/jwt.js';
 import { mintUserApiKey } from '../../../auth/middleware/auth.js';
-import { createServerOnCleanDb } from '../../../../shared/test/startServerFixture.js';
+import { createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const fault = vi.hoisted(() => ({
