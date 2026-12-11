@@ -5,7 +5,7 @@ import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from './disabledTools.js'
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
 import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
-import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/platform/lib/instructionRoles.js';
+import { assertTaskRoleRunnable, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/core/lib/instructionRoles.js';
 import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/platform/mcp/branchRead.js';
 import { branchAdmitsLoc } from '../../modules/platform/lib/grants/readGrant.js';

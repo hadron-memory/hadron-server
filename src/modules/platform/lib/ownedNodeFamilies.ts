@@ -13,6 +13,7 @@
  * | | A source and a rule store the node type `system` whatever a write supplies. | A write that compares before it writes compares that type. |
  * | | `core`'s internal create writes no node of the family. | It refuses one. |
  * | | Every node of the family (source, rule or compiled; #2043, cor:dmo:150:08) is read with its variables as written. | A direct read resolves its includes and skips the render over data; the bind fills the variables. |
+ * | | A node captured before the #5453 rename (the retired compiled type, `boot-prompt` roles) is brought forward to today's type and role. | A restore of a node revision writes today's kind, never the retired type or role. |
  * | `question` (`lib/questions/index.ts`) | A question and a question log are kept records. | No generic door deletes, moves or merges one, nor edits or prunes its history; a clone leaves it out; nothing else is placed directly under a log, whose child addresses are its question codes. |
  *
  * **The order is part of the behaviour.** Where a door asks both families at one place (a move, a delete), the
@@ -22,7 +23,7 @@ import type { KeptRecordOp, OwnedNodeFamily } from '../../core/needs.js';
 import {
   NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertBootPromptWriteAllowed,
   assertNoBootPromptMergeCollisions, assertNoBootPromptRows, bootPromptCompiledWriteError, inCompileScope,
-  isBootPromptRole, isCompiledBootPrompt, withBootPromptPartType,
+  isBootPromptRole, isCompiledBootPrompt, modernBootPromptKind, withBootPromptPartType,
 } from './bootPrompt.js';
 import {
   NOT_QUESTION_FAMILY_WHERE, QUESTION_FAMILY_WHERE, isQuestionFamilyRole, questionContainedError,
@@ -50,6 +51,7 @@ export const bootPromptNodeFamily: OwnedNodeFamily = {
     }
   },
   readsWithVariablesAsWritten: isBootPromptRole,
+  broughtForward: modernBootPromptKind,
 };
 
 /** How the question refusal names each operation `core` asks about. The texts are the ones the doors passed before. */

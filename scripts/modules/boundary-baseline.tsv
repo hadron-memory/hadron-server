@@ -13,7 +13,7 @@ import	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	6
-import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	9
+import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	8
 import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.query.memory.ts	7
@@ -30,8 +30,6 @@ import	src/modules/core/lib/auth/orgReadableMemory.ts	1
 import	src/modules/core/lib/auth/prismaAuthDeps.ts	1
 import	src/modules/core/lib/memoryDataView.ts	2
 import	src/modules/core/lib/mintMemoryUrnV2.ts	1
-import	src/modules/core/lib/nodeRevisionSnapshot.ts	2
-import	src/modules/core/lib/retrieval/defaultNodeTypes.ts	1
 import	src/modules/core/lib/scopes.ts	4
 import	src/modules/core/lib/signing/requests.ts	2
 import	src/modules/core/lib/signing/revisionSignatureCounts.ts	1
@@ -192,7 +190,6 @@ test-import	src/modules/core/api/graphql/schema/resolvers.signingPreviewDiagnost
 test-import	src/modules/core/api/graphql/schema/resolvers.signingPreviewUrns4017.test.ts	3
 test-import	src/modules/core/api/graphql/schema/resolvers.skillPlan.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.systemTask1808.test.ts	1
-test-import	src/modules/core/api/graphql/schema/resolvers.taskRoleDoors5489.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.templateMemory1835.test.ts	1
 test-import	src/modules/core/api/graphql/schema/resolvers.updateInstallParity3628.test.ts	2
 test-import	src/modules/core/api/graphql/schema/resolvers.validationTaskSet3659.test.ts	1

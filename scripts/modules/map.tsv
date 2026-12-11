@@ -1212,6 +1212,7 @@ src/modules/core/lib/includes/verifyIncludeCoverage.ts	core
 src/modules/core/lib/includes/writeAccess2041.test.ts	core
 src/modules/core/lib/includes/writeIncludes.ts	core
 src/modules/core/lib/includes/writeNodeCoreIncludes.test.ts	core
+src/modules/core/lib/instructionRoles.ts	core
 src/modules/core/lib/literalLocPrefix.ts	core
 src/modules/core/lib/lockAcquisitionOrder.test.ts	core
 src/modules/core/lib/lockSetOfCore6153.test.ts	core
@@ -2514,7 +2515,6 @@ src/modules/platform/lib/grants/writeGrantTarget5404.test.ts	platform
 src/modules/platform/lib/guardSearchPath5096.test.ts	platform
 src/modules/platform/lib/haToolClient.ts	platform
 src/modules/platform/lib/homeAssistant.ts	platform
-src/modules/platform/lib/instructionRoles.ts	platform
 src/modules/platform/lib/legacyMessageSeq.ts	platform
 src/modules/platform/lib/llm/callSettings.test.ts	platform
 src/modules/platform/lib/llm/callSettings.ts	platform

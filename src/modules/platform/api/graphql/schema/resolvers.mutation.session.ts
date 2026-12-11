@@ -131,7 +131,7 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../../proj/lib/agentTasks/family.js';
-import { isTaskRole, modernTaskKind } from '../../../lib/instructionRoles.js';
+import { isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
 import { COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
 import { effortFromToken, fillEmptyAppliedRunSettings, isEffortLevel, recordRunSettings, type EffortLevel } from '../../../../proj/lib/agentTasks/runSettings.js';
 import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
