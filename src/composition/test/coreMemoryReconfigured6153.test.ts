@@ -23,6 +23,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { assertRequiredNeedsFilled, NeedsSlotTakenError, NeedsUnfilledError, unfilledRequiredNeeds } from '../../shared/lib/needs.js';
 import { coreNeeds, type MemoryReconfiguration } from '../../modules/core/needs.js';
+import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { questionLogBeforeMemoryReconfigured } from '../../modules/platform/lib/questions/memoryContainment.js';
 import { encryptWithSecret } from '../../modules/platform/test/encryptMemoryWithSecret.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -57,6 +58,7 @@ function emptyReconfiguredSlot(): void {
   const removal = coreNeeds.use('beforeMemoryRemoved');
   const families = coreNeeds.use('ownedNodeFamilies');
   restore = coreNeeds.clearForTests();
+  coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
   coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
   coreNeeds.provide('ownedNodeFamilies', 'platform', families);
 }
@@ -74,6 +76,7 @@ describe('who fills it', () => {
   it('the composition names `platform`, and fills the slot again after it was emptied', () => {
     expect(coreNeeds.providers().beforeMemoryReconfigured).toEqual(['platform']);
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     expect(coreNeeds.providers().beforeMemoryReconfigured).toEqual([]);
     provideCoreNeeds();
     expect(coreNeeds.providers().beforeMemoryReconfigured).toEqual(['platform']);

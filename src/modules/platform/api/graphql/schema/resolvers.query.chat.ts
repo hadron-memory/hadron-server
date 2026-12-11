@@ -14,7 +14,8 @@ import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.j
 import { chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
 import { recordNodeUsage, toUsageNodeRefs } from '../../../../analytics/lib/usageRecorder.js';
 import { excludeTeamChat, excludeChannelRoots } from '../../../lib/teamChatLoc.js';
-import { appsTenantRowFilter, teamSpaceAudienceFilter } from '../../../lib/auth/teamSpace.js';
+import { teamSpaceAudienceFilter } from '../../../lib/auth/teamSpace.js';
+import { appsTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { groupMemberMemoryWhere } from '../../../../core/lib/auth/groupMemberMemory.js';
 import { type Context, isMemoryReadableCached, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { deriveChatTitle } from './resolvers.helpers.chat.js';

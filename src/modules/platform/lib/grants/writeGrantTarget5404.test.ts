@@ -1,13 +1,14 @@
 /**
- * #5404 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 `memory.write`): the pure predicates of the write gate. `grantCoversLoc` and
+ * #5404 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 `memory.write`): the pure predicates of the write gate. `prefixCoversLoc` and
  * `isUserlessRunPrincipal` are moved verbatim from the retired 0083 module's tests (src/lib/appWriteGrant.test.ts); the target rule
  * is restated for `memoryWriteTargetRefusal`, which keeps 0083's rule (Q3, Peter #155843, Victor #155845) and names each refusal
  * on its own where 0083 said `tenancy`: a Worker's memory, a session memory, and (as `memory.read`, #5345) a user-owned memory.
  */
 import { describe, expect, it } from 'vitest';
-import { grantCoversLoc, isUserlessRunPrincipal, memoryWriteTargetRefusal } from './writeGrant.js';
+import { isUserlessRunPrincipal, memoryWriteTargetRefusal } from './writeGrant.js';
+import { prefixCoversLoc } from '../../../core/lib/auth/locPrefix.js';
 
-describe('grantCoversLoc', () => {
+describe('prefixCoversLoc', () => {
   it.each([
     ['reports:team-progress', 'reports:team-progress', true],
     ['reports:team-progress', 'reports:team-progress:2026', true],
@@ -20,7 +21,7 @@ describe('grantCoversLoc', () => {
     ['a_b', 'axb', false],
     ['a_b', 'a_b:c', true],
   ])('prefix %s vs loc %s -> %s', (prefix, loc, covered) => {
-    expect(grantCoversLoc(prefix, loc)).toBe(covered);
+    expect(prefixCoversLoc(prefix, loc)).toBe(covered);
   });
 });
 

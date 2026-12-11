@@ -45,7 +45,7 @@ import { resolveActiveOrg, type ActiveOrgResolution } from '../../auth/lib/auth/
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import { LIVE_ORG_MEMBERSHIP } from '../../auth/lib/auth/liveOrgMembership.js';
 import { forbiddenError } from '../../../shared/lib/refusals.js';
-import { appTenantRowFilter } from '../../platform/lib/auth/teamSpace.js';
+import { appTenantRowFilter } from './auth/appIdTenant.js';
 
 /** The ladder's built-in tokens (D-2026-09-13-002); a scope may not take either name. */
 export const RESERVED_SCOPE_NAMES: ReadonlySet<string> = new Set(['global', 'app']);

@@ -36,6 +36,7 @@
  * | `recordedCall` (an effect around a call, optional) | `team` (the use record of a host key's call) |
  * | `sharedDataFields` (an answer, optional) | `platform` (the fields the host Agent's extraction specs declare memory-wide) |
  * | `urnKinds` (an answer, several) | `platform`, then `proj` (the kinds of thing a URN can name that each owns; a type word is claimed once, checked here at the start) |
+ * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, and the hold on a strict owner's memory made in an App; each rule loads its body on the call) |
  *
  * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
  * |---|---|
@@ -64,6 +65,7 @@ import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
 import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
 import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
+import { platformAccessRules } from '../modules/platform/lib/auth/memoryAccessRules.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
@@ -104,7 +106,8 @@ provideAuthNeeds();
  * `core`'s slots (`core/needs.ts`). Required: the module above that can hold a memory against its removal, the one that
  * can hold it against a Git mirror or encryption, and the node families the modules above own. Effects: what follows a
  * node read or write, a committed move, an embedding's spend, and the use an App key's call makes of the key. An answer:
- * the kinds of thing a URN can name that the modules above own, and the data fields everyone in a memory shares.
+ * the kinds of thing a URN can name that the modules above own, and the data fields everyone in a memory shares. A
+ * required answer: the access rules `core`'s memory gate asks.
  */
 export function provideCoreNeeds(): void {
   coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
@@ -117,6 +120,7 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
   coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
   coreNeeds.provide('sharedDataFields', 'platform', declaredMemoryWideFields);
+  coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
 }
 
 provideCoreNeeds();

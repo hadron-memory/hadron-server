@@ -17,6 +17,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { assertRequiredNeedsFilled, NeedsNotComposedError, uncomposeNeedsForTests } from '../../shared/lib/needs.js';
 import { coreNeeds, type NodeRef, type NodeUse, type NodeUser } from '../../modules/core/needs.js';
+import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { nodesUsed } from '../../modules/core/lib/nodeUse.js';
 import { recordNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -40,6 +41,7 @@ function fillNodesUsed(...fillers: Array<[string, (db: unknown, use: NodeUse, no
   const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
   const families = coreNeeds.use('ownedNodeFamilies');
   restore = coreNeeds.clearForTests();
+  coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
   coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
   coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
   coreNeeds.provide('ownedNodeFamilies', 'platform', families);
@@ -65,6 +67,7 @@ describe('who fills it', () => {
   it("the composition fills it with analytics's own recordNodeUsage, and the test setup names the same module", () => {
     expect(coreNeeds.providers().nodesUsed).toEqual(['analytics']);
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     expect(coreNeeds.providers().nodesUsed).toEqual([]);
     provideCoreNeeds();
     expect(coreNeeds.each('nodesUsed')).toEqual([recordNodeUsage]);

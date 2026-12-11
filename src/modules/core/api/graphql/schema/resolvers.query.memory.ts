@@ -29,9 +29,7 @@ import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { grantReadReachFor } from '../../../../platform/lib/grants/readGrant.js';
 import { ownAppMemoryIds } from '../../../../platform/lib/appOwnMemory.js';
 import { activeAgentInstallLicenseIds, isGrantedAgentMemoryRole } from '../../../../platform/lib/appAgent.js';
-import { findInstallMemory, resolveInstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
 import { listableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
-import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
 
@@ -193,25 +191,6 @@ export const memoryQueries = {
         HAVING sum(u.n) <> 0
         ORDER BY u.node_loc, u.type`;
       return rows.map((r) => ({ nodeLoc: r.node_loc, type: r.type, count: Number(r.n) }));
-    },
-
-    // #2044 (cor:agt:040:06): the App's install memory for an Agent. Creates nothing; a
-    // customisation that does not exist and one the record gate does not open are the same null.
-    installMemory: async (_: unknown, args: { appRef: string; agentRef: string }, ctx: Context) => {
-      let target: { appId: string; agentId: string };
-      try {
-        target = await resolveInstallTarget(ctx.db, { appRef: args.appRef, agentRef: args.agentRef });
-      } catch (e) {
-        // #2044/#4893: a name-resolution failure on either arm — typed miss, malformed or
-        // ambiguous ref — is the same null; a database fault propagates.
-        if (refNamesNothing(e, { ambiguousNamesNothing: true })) return null;
-        throw e;
-      }
-      const row = await findInstallMemory(ctx.db, target.appId, target.agentId);
-      if (!row) return null;
-      const memory = await ctx.db.memory.findUnique({ where: { id: row.id }, include: MEMORY_INCLUDE });
-      if (!memory || memory.deletedAt) return null;
-      return (await canReadMemoryRecord(ctx, memory)) ? memory : null;
     },
 
     memory: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {

@@ -1,6 +1,6 @@
 import type { Memory } from '../../../../../generated/prisma/index.js';
 import { requireOrgAction } from '../../../../auth/lib/auth/orgAction.js';
-import { isInstallMemoryRow } from '../../../../platform/lib/auth/installMemory.js';
+import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { installDeleteAllowed } from '../../../../platform/api/graphql/schema/installMemory.js';
 import type { Context } from './resolvers.helpers.js';

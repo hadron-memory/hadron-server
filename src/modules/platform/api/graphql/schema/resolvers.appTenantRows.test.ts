@@ -15,7 +15,8 @@ import { canReadMemory, getMemoryAccess, getWorkerMemoryAccess } from '../../../
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { ensureChannelWithRoot } from '../../../lib/channels.js';
 import { chatLocFilter } from '../../../lib/chatLoc.js';
-import { appTenantRowFilter, appsTenantRowFilter, isAppTenantRow, isTeamSpaceRow } from '../../../lib/auth/teamSpace.js';
+import { isTeamSpaceRow } from '../../../lib/auth/teamSpace.js';
+import { appTenantRowFilter, appsTenantRowFilter, isAppTenantRow } from '../../../../core/lib/auth/appIdTenant.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { findOrCreateAppClassMemory, locateAppClassMemory } from './chat-scope.js';
 import { appScopeMemoryIds } from '../../../../core/lib/scopes.js';

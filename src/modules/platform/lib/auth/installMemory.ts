@@ -35,6 +35,7 @@ import { managesApp } from './appManagement.js';
 import { participantAppWhere } from './appParticipation.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
 
 export type InstallPrincipal = {
   userId?: string | null;
@@ -70,14 +71,6 @@ export type InstallMemoryRow = {
   organizationId: string | null;
   ownerUserId: string | null;
 };
-
-/** True for a row that IS an install memory (the discriminator every gate branches on). */
-export function isInstallMemoryRow(row: { class: string; isInstallMemory: boolean }): boolean {
-  // `isInstallMemory`, NOT `installOfAgentId`: the Agent link is NULLed when the Agent is erased with
-  // its owner's account (R94 C, a detached install), and a detached row must still be gated as one.
-  // REQUIRED, never optional: an omitted field would read as "not an install memory" and fail OPEN.
-  return row.class === 'system' && row.isInstallMemory === true;
-}
 
 type AppForInstall = {
   id: string;

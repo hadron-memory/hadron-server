@@ -17,7 +17,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import {
   requireMemoryWriteAccess,
   getAccessibleMemoryIds,
-} from './resolvers.helpers.js';
+} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { computeEffectiveAccess } from '../../../lib/auth/effectiveAccess.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({

@@ -13,7 +13,7 @@ import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdmi
 import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
-import { isAppTenantRow } from '../../../../platform/lib/auth/teamSpace.js';
+import { isAppTenantRow } from '../../../lib/auth/appIdTenant.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { createSystemMemoryGrantBatch, systemMemoryReadGrants, type SystemMemoryGrantBatch } from '../../../../platform/lib/auth/systemMemoryRead.js';
@@ -67,7 +67,7 @@ import {
   AmbiguousLegacyUrnError,
 } from '../../../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
-import type { WriteDestination } from '../../../../platform/lib/grants/writeGrant.js';
+import type { WriteDestination } from '../../../lib/auth/writeDestination.js';
 import type { ImpersonationContext } from '../../../../auth/lib/auth/impersonation.js';
 import { isReadOnlyImpersonation } from '../../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { GraphQLError } from 'graphql';
@@ -80,9 +80,9 @@ import {
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
-import { isUserOwnedAgentDefinition } from '../../../../platform/lib/auth/userOwnedAgentDefinition.js';
-import { canManageAgentSystemMemory } from '../../../../platform/lib/auth/managedSystemMemory.js';
-import { isInstallMemoryRow, readableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import { readableInstallMemoryIds } from '../../../../platform/lib/auth/installMemory.js';
+import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { installWriteAllowed } from '../../../../platform/api/graphql/schema/installMemory.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
@@ -857,7 +857,7 @@ export async function canReadMemoryRecord(
     // definition is read-only (its editor is the agent-ownership surface).
     if (
       memory.class === 'system' && isPlatformAdmin(ctx) &&
-      await isUserOwnedAgentDefinition(ctx.db, memory.id)
+      await memoryAccessRules().definitionManagers.personOwnedDefinition({ db: ctx.db, memoryId: memory.id })
     ) return true;
     // #5418 (hrn:node:hadronmemory.com:specs:cor:acl:140:02 form (b), hrn:node:hadronmemory.com:specs:cor:api:120:03): a pure App
     // key holding grant:read, or a userless run, opens a user-owned memory its App holds a live `memory.read` grant for, read
@@ -1990,7 +1990,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     if (ctx.userId === memory.ownerUserId) return;
     if (memory.class === 'app' && await canWriteToMemory(ctx.db, ctx, memoryId)) return;
     // #2206 case 2: a user-owned Agent's system memory, by whoever manages the Agent (the shared predicate).
-    if (memory.class === 'system' && await canManageAgentSystemMemory(ctx.db, ctx, memoryId)) return;
+    if (memory.class === 'system' && await memoryAccessRules().definitionManagers.manages({ db: ctx.db, caller: ctx, memoryId })) return;
     throw memoryWriteForbidden();
   }
 
@@ -2035,7 +2035,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
   // shares: a live Agent's own system memory with matching tenant, never a class-only org-ADMIN shortcut (a system
   // row no live Agent points at is nobody's definition). User-owned and platform-admin cases were decided above.
   if (memory.class === 'system') {
-    if (await canManageAgentSystemMemory(ctx.db, ctx, memoryId)) return;
+    if (await memoryAccessRules().definitionManagers.manages({ db: ctx.db, caller: ctx, memoryId })) return;
     throw memoryWriteForbidden();
   }
 

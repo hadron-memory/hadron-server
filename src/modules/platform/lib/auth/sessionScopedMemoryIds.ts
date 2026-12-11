@@ -51,7 +51,7 @@ import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
 import { loadSessionBinding } from '../sessionBinding.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import { isAppScopedRowOf } from './teamSpace.js';
+import { isAppScopedRowOf } from '../../../core/lib/auth/appIdTenant.js';
 
 /**
  * Who is asking, beyond the App and the session (#3401, ruling 0203): an impersonation reaches nothing through a

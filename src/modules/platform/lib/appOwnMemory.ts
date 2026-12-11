@@ -29,7 +29,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
-import { appTenantRowFilter } from './auth/teamSpace.js';
+import { appTenantRowFilter } from '../../core/lib/auth/appIdTenant.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 
 type OwnMemoryPrincipal = {

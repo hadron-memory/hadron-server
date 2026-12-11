@@ -19,6 +19,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { assertRequiredNeedsFilled } from '../../shared/lib/needs.js';
 import { coreNeeds, type NodesMoved } from '../../modules/core/needs.js';
+import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { announceNodesMoved } from '../../modules/core/lib/nodesMoved.js';
 import { mirrorMovedNodes } from '../../tools/gh/integrations/github/nodesMovedFiller.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -41,6 +42,7 @@ function fill(opts: { moved?: Array<[string, MoveFiller]>; used?: Array<[string,
   const reconfigured = coreNeeds.use('beforeMemoryReconfigured');
   const families = coreNeeds.use('ownedNodeFamilies');
   restore = coreNeeds.clearForTests();
+  coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
   coreNeeds.provide('beforeMemoryRemoved', 'platform', removal);
   coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
   coreNeeds.provide('ownedNodeFamilies', 'platform', families);
@@ -64,6 +66,7 @@ describe('who fills it', () => {
   it("the composition fills it with tools/gh's mirror of a committed move", () => {
     expect(coreNeeds.providers().nodesMoved).toEqual(['tools/gh']);
     restore = coreNeeds.clearForTests();
+    coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
     expect(coreNeeds.providers().nodesMoved).toEqual([]);
     provideCoreNeeds();
     expect(coreNeeds.each('nodesMoved')).toEqual([mirrorMovedNodes]);

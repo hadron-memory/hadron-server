@@ -68,7 +68,7 @@ import { resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js'
 import { appMemoryScopePage, resolveAppNodeScope, type AppMemorySourceKind } from '../../../../platform/api/graphql/schema/resolvers.appMemoryScope.js';
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
 import { resolveNamedScopeForQuery, scopeInfoOf, mergeDegraded as mergeDegradedCodes, SCOPE_NARROWED } from '../../../lib/scopes.js';
-import { branchAdmitsLoc } from '../../../../platform/lib/grants/readGrant.js';
+import { branchAdmitsLoc } from '../../../lib/auth/locPrefix.js';
 import { branchAwareScopeWhere, branchesWithin, branchSqlRows, branchRestrictionWhere, NO_BRANCHES, type BranchScopes } from '../../../lib/auth/branchRead.js';
 import { resolveNodeRevRef } from '../../../lib/entityRef/nodeRevRef.js';
 import { urnKindFor } from '../../../lib/urnKinds.js';
