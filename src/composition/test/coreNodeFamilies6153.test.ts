@@ -20,7 +20,7 @@ import {
 } from '../../shared/lib/needs.js';
 import { coreNeeds, type KeptRecordOp, type OwnedNodeFamily } from '../../modules/core/needs.js';
 import {
-  asStoredByFamily, assertGenericNodeWriteAllowed, assertNoKeptRecords, assertNoKeptRecordsAmong,
+  asStoredByFamily, assertGenericNodeWriteAllowed, broughtForwardByFamily, assertNoKeptRecords, assertNoKeptRecordsAmong,
   assertNoMergeOntoOwnerWrittenNodes, assertNoOwnerWrittenNodes, assertNotOwnedFamilyAtInternalCreate,
   assertNotPlacedAtReservedLoc, isKeptRecordRole, isOwnerWrittenNode, isReadWithVariablesAsWritten, keptRecordWhere,
   notKeptRecordWhere, notOwnerWrittenWhere, ownerIsWritingNode,
@@ -70,6 +70,7 @@ const everyAsk = (memoryId = 'none'): Array<[string, () => unknown]> => [
   ['asStoredByFamily', () => asStoredByFamily({ nodeType: 'info' }, null)],
   ['assertNotOwnedFamilyAtInternalCreate', () => assertNotOwnedFamilyAtInternalCreate({ role: null })],
   ['isReadWithVariablesAsWritten', () => isReadWithVariablesAsWritten(null)],
+  ['broughtForwardByFamily', () => broughtForwardByFamily({ nodeType: 'info', role: null })],
 ];
 /** How an ask ended: the class of what it threw or rejected with, or `answered`. */
 const outcomeOf = async (ask: () => unknown): Promise<string> => {
@@ -98,7 +99,7 @@ describe('who fills what `core` asks', () => {
   });
 
   it('each family makes the claims it made at the doors before, and no other', () => {
-    expect(Object.keys(bootPromptNodeFamily).sort()).toEqual(['asStored', 'name', 'ownerWritten', 'readsWithVariablesAsWritten', 'refuseInternalCreate']);
+    expect(Object.keys(bootPromptNodeFamily).sort()).toEqual(['asStored', 'broughtForward', 'name', 'ownerWritten', 'readsWithVariablesAsWritten', 'refuseInternalCreate']);
     expect(Object.keys(questionNodeFamily).sort()).toEqual(['keptRecords', 'name']);
   });
 
@@ -114,6 +115,7 @@ describe('who fills what `core` asks', () => {
     expect(bootPromptNodeFamily.asStored).toBe(bootPrompt.withBootPromptPartType);
     // The read claim covers the whole family (sources and rules too), so it is the family test, not `ownerWritten.is`.
     expect(bootPromptNodeFamily.readsWithVariablesAsWritten).toBe(bootPrompt.isBootPromptRole);
+    expect(bootPromptNodeFamily.broughtForward).toBe(bootPrompt.modernBootPromptKind);
     expect(questionNodeFamily.keptRecords?.is).toBe(questions.isQuestionFamilyRole);
     expect(questionNodeFamily.keptRecords?.where).toBe(questions.QUESTION_FAMILY_WHERE);
     expect(questionNodeFamily.keptRecords?.outside).toBe(questions.NOT_QUESTION_FAMILY_WHERE);
@@ -248,6 +250,32 @@ describe('with the composition: what the doors ask, answered as before', () => {
     expect(questionNodeFamily.readsWithVariablesAsWritten).toBeUndefined();
   });
 
+  it('a restored capture: brought forward as `modernBootPromptKind` brings it, and a capture already in today\'s spelling comes back as it is', () => {
+    const captures: Array<{ nodeType?: string | null; role?: string | null }> = [
+      { nodeType: bootPrompt.RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, role: null },
+      { nodeType: bootPrompt.RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, role: 'boot-prompt' },
+      { nodeType: 'info', role: 'boot-prompt' }, { nodeType: 'info', role: 'boot-prompt.source' },
+      { nodeType: 'info', role: 'boot-prompt.compiled' }, { nodeType: 'reference', role: 'boot-prompt.compiled' },
+      { nodeType: 'info', role: 'boot-prompt-rule' }, { nodeType: 'info', role: 'boot-prompt-rule.house' },
+      { nodeType: 'reference', role: 'boot-prompt.worker' }, { nodeType: 'info', role: 'boot-prompt.rule.dot' },
+      { nodeType: null, role: 'boot-prompt' }, { role: 'boot-prompt.worker' },
+      { nodeType: 'system', role: bootPrompt.BOOT_PROMPT_SOURCE_ROLE }, { nodeType: 'system', role: bootPrompt.BOOT_PROMPT_COMPILED_ROLE },
+      { nodeType: 'info', role: 'notes' }, { nodeType: 'info', role: null }, { nodeType: 'info', role: 'role-task' },
+      { nodeType: 'info', role: 'question' }, { nodeType: 'info', role: 'boot-promptly' }, { nodeType: 'info', role: 'boot-prompt-rules' },
+    ];
+    for (const captured of captures) {
+      expect([captured, broughtForwardByFamily(captured)]).toEqual([captured, bootPrompt.modernBootPromptKind(captured)]);
+    }
+    // The ones the rename touched change; the rest come back as the very object passed.
+    expect(broughtForwardByFamily({ nodeType: 'info', role: 'boot-prompt-rule.house' })).toEqual({ nodeType: 'system', role: 'prompt.boot.rule.house' });
+    expect(broughtForwardByFamily({ nodeType: bootPrompt.RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, role: null }))
+      .toEqual({ nodeType: 'system', role: bootPrompt.BOOT_PROMPT_COMPILED_ROLE });
+    for (const captured of [{ nodeType: 'info', role: 'notes' }, { nodeType: 'system', role: bootPrompt.BOOT_PROMPT_RULE_ROLE }, { nodeType: 'info', role: 'question' }]) {
+      expect(broughtForwardByFamily(captured)).toBe(captured);
+    }
+    expect(questionNodeFamily.broughtForward).toBeUndefined();
+  });
+
   it("core's internal create writes no node of the boot-prompt family, and any other node", () => {
     const refusal = seen(bootPrompt.bootPromptCompiledWriteError('create', 'produces'));
     for (const node of [
@@ -302,6 +330,8 @@ describe('a composition with no module above `core`', () => {
     expect([notOwnerWrittenWhere(), notKeptRecordWhere(), keptRecordWhere()]).toEqual([[], [], []]);
     const supplied = { nodeType: 'info' };
     expect(asStoredByFamily(supplied, bootPrompt.BOOT_PROMPT_SOURCE_ROLE)).toBe(supplied);
+    const legacy = { nodeType: 'info', role: 'boot-prompt-rule.house' };
+    expect(broughtForwardByFamily(legacy)).toBe(legacy);
     // An empty list under `AND` filters nothing: a copy then takes every node.
     expect(await db.node.count({ where: { memoryId: m.id, AND: [...notKeptRecordWhere(), ...notOwnerWrittenWhere()] } })).toBe(4);
   });
@@ -329,6 +359,7 @@ describe('the filler', () => {
     asStored: (supplied) => ({ ...supplied, [name]: true }),
     refuseInternalCreate: () => { throw new Error(`${name} internal`); },
     readsWithVariablesAsWritten: (role) => role === name,
+    broughtForward: (captured) => ({ ...captured, role: `${captured.role ?? ''}>${name}` }),
   });
 
   it('lists the families in the order they are asked: the first refusal is the one the caller sees', async () => {
@@ -353,6 +384,8 @@ describe('the filler', () => {
     expect([isOwnerWrittenNode({ role: null }), isKeptRecordRole('second'), isKeptRecordRole('third')]).toEqual([true, true, false]);
     // Any family that says so of a role is enough; one that makes no such claim says nothing.
     expect(['first', 'second', 'third', 'claims-nothing'].map(isReadWithVariablesAsWritten)).toEqual([true, true, false, false]);
+    // Each family that brings a capture forward does so in turn, the next one reading what the one before wrote.
+    expect(broughtForwardByFamily({ nodeType: 'info', role: 'old' })).toEqual({ nodeType: 'info', role: 'old>first>second' });
   });
 
   it('is one module: a second module that provides is refused, so load order never decides who answers', () => {

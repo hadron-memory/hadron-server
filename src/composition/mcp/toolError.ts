@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { findUnstorableText, unstorableTextMessage } from '../../shared/lib/unstorableTextInput.js';
-import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/platform/lib/instructionRoles.js';
+import { isTaskRoleRunnableViolation, TASK_ROLE_NOT_RUNNABLE_MESSAGE } from '../../modules/core/lib/instructionRoles.js';
 import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../../shared/lib/jsonKeyReserved.js';
 import { isSessionSupersededError, sessionSupersededEnvelope } from '../../modules/platform/lib/sessionSuperseded.js';
 import { RateLimited } from '../../modules/auth/lib/rateLimit/index.js';

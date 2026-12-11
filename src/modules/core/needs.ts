@@ -58,8 +58,10 @@
  * | {@link KeptRecords} | Such a node is a record that stays where it is, with its history. A generic door never deletes, moves or merges one, nor edits or prunes its history; a copy leaves it out; and the family may reserve the addresses directly under one. | A question and a question log (a log's child addresses are its question codes). |
  *
  * A family may also say how its rows are stored ({@link OwnedNodeFamily.asStored}), that `core`'s internal create
- * writes none of its nodes ({@link OwnedNodeFamily.refuseInternalCreate}), and that a direct read of its nodes resolves
- * their includes and leaves their variables as written ({@link OwnedNodeFamily.readsWithVariablesAsWritten}).
+ * writes none of its nodes ({@link OwnedNodeFamily.refuseInternalCreate}), that a direct read of its nodes resolves
+ * their includes and leaves their variables as written ({@link OwnedNodeFamily.readsWithVariablesAsWritten}), and how
+ * a node captured in an older spelling of its kind is brought forward when it is restored
+ * ({@link OwnedNodeFamily.broughtForward}).
  *
  * **Why an empty slot refuses.** The reason is the one above: an absent module must not mean an absent check. Every
  * one of these is a refusal a door makes, or a filter that keeps rows out of a copy. A composition that fills
@@ -170,6 +172,13 @@ export interface OwnedNodeFamily {
    * {@link OwnerWrittenNodes} claims. Answers at once; a read asks it for every node whose text has a template.
    */
   readsWithVariablesAsWritten?(role: string | null | undefined): boolean;
+  /**
+   * A node of the family as it was captured in an older spelling of its kind (a node revision written before the
+   * family's node type or roles were renamed), brought forward to today's spelling: the node type and role a restore
+   * writes. A capture already in today's spelling, and one that is not of the family, comes back as it is. Answers at
+   * once; a restore asks it for the revision it writes back.
+   */
+  broughtForward?<T extends { nodeType?: string | null; role?: string | null }>(captured: T): T;
 }
 
 export interface CoreNeeds {

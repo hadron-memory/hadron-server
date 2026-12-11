@@ -14,8 +14,9 @@
  * | {@link notOwnerWrittenWhere} | {@link notKeptRecordWhere}, {@link keptRecordWhere} |
  *
  * Beside the two claims: {@link asStoredByFamily} (how a family's rows are stored),
- * {@link assertNotOwnedFamilyAtInternalCreate} (`core`'s internal create writes none of a family's nodes) and
- * {@link isReadWithVariablesAsWritten} (a read resolves a family's includes and leaves its variables as written).
+ * {@link assertNotOwnedFamilyAtInternalCreate} (`core`'s internal create writes none of a family's nodes),
+ * {@link isReadWithVariablesAsWritten} (a read resolves a family's includes and leaves its variables as written) and
+ * {@link broughtForwardByFamily} (a restore writes a capture in an older spelling of a family's kind as today's).
  *
  * Every function reads `core`'s required slot `ownedNodeFamilies`. **With the slot empty each of them throws**
  * (`NeedsUnfilledError`; `NeedsNotComposedError` in a process that never loaded the composition): no answer is never
@@ -140,4 +141,14 @@ export function assertNotOwnedFamilyAtInternalCreate(node: { role?: string | nul
  */
 export function isReadWithVariablesAsWritten(role: string | null | undefined): boolean {
   return families().some((family) => family.readsWithVariablesAsWritten?.(role) === true);
+}
+
+/**
+ * The node type and role a restore writes for a node captured in an older spelling of its kind. Each family that
+ * renamed its kind brings the capture forward in turn; a capture no family claims comes back as it is.
+ */
+export function broughtForwardByFamily<T extends { nodeType?: string | null; role?: string | null }>(captured: T): T {
+  let current = captured;
+  for (const family of families()) if (family.broughtForward) current = family.broughtForward(current);
+  return current;
 }

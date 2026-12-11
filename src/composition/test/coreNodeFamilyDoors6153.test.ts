@@ -22,6 +22,10 @@
  * every role of the boot-prompt family reads with its variables as written, as before the read asked the register
  * (`bootPromptRead2043.test.ts` holds the legacy role, a dotted role and the compiled prompt; this adds the rest), that
  * the read does ask it, and that it asks only where it did: after the early returns and never for an `includes` read.
+ *
+ * The group after it restores node revisions captured in an older spelling of the boot-prompt family's kind through
+ * the real `restoreNodeRevision`, and holds that the restored node has the type and role it had before the restore
+ * asked the register, that the restore does ask it, and that it refuses with the slot empty.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
@@ -473,5 +477,57 @@ describe('a direct read serves a boot-prompt node with its variables as written,
     // An `includes` read is answered before the register is asked, for any node.
     expect(await resolveNodeContent(as(), src, { mode: 'includes' })).toBe('Hi {{greeting}} [INCLUDED {{greeting}}]');
     expect(await resolveNodeContent(as(), plain, { mode: 'includes' })).toBe('Hi {{greeting}} [INCLUDED {{greeting}}]');
+  });
+});
+
+describe('a restore of a revision captured in an older spelling writes today\'s kind, as before', () => {
+  let restore: (() => void) | null = null;
+  afterEach(() => { restore?.(); restore = null; });
+
+  /** A node whose one revision holds `captured` as its kind, as a revision written before the rename does. */
+  async function capturedAs(loc: string, captured: { nodeType: string; role: string | null }) {
+    const node = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc, name: loc, content: 'first text' } });
+    await M.updateNode(null, { input: { ref: node.id, content: 'second text' } }, as());
+    const rev = await db.nodeRevision.findFirstOrThrow({ where: { nodeId: node.id } });
+    await db.nodeRevision.update({ where: { id: rev.id }, data: captured });
+    return { node, rev };
+  }
+  const kindOf = async (id: string) => {
+    const row = await db.node.findUniqueOrThrow({ where: { id }, select: { nodeType: true, role: true, content: true } });
+    return { nodeType: row.nodeType, role: row.role, content: row.content };
+  };
+
+  // `definitionNodeRolesMigration5453.test.ts` restores the bare `boot-prompt` source; these are the other shapes.
+  // The database stores type `system` for every source and rule role, legacy or today's (boot-prompt-part-type-invariants.sql),
+  // so at the door the role is what tells the two spellings apart.
+  it('restoreNodeRevision: a legacy rule and a legacy dotted role come back in today\'s spelling; any other role as captured', async () => {
+    for (const [i, [captured, want]] of ([
+      [{ nodeType: 'info', role: 'boot-prompt-rule.house' }, { nodeType: 'system', role: 'prompt.boot.rule.house' }],
+      [{ nodeType: 'reference', role: 'boot-prompt.worker' }, { nodeType: 'system', role: 'prompt.boot.worker' }],
+      [{ nodeType: 'info', role: 'boot-prompt.rule.dot' }, { nodeType: 'system', role: 'prompt.boot.rule.dot' }],
+      [{ nodeType: 'info', role: 'notes' }, { nodeType: 'info', role: 'notes' }],
+      [{ nodeType: 'reference', role: 'prompt.other' }, { nodeType: 'reference', role: 'prompt.other' }],
+    ] as const).entries()) {
+      const { node, rev } = await capturedAs(`legacy${i}`, captured);
+      await M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as());
+      expect([captured, await kindOf(node.id)]).toEqual([captured, { ...want, content: 'first text' }]);
+    }
+  });
+
+  it('the restore asks the register: a composition with no family writes the capture as it is', async () => {
+    const { node, rev } = await capturedAs('asis', { nodeType: 'info', role: 'boot-prompt-rule.house' });
+    restore = coreNeeds.clearForTests();
+    coreNeeds.provide('ownedNodeFamilies', 'memory-only', () => []);
+    await M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as());
+    expect(await kindOf(node.id)).toEqual({ nodeType: 'system', role: 'boot-prompt-rule.house', content: 'first text' });
+  });
+
+  it('with the slot empty the restore refuses, and writes nothing', async () => {
+    const { node, rev } = await capturedAs('empty', { nodeType: 'info', role: 'boot-prompt-rule.house' });
+    const before = await kindOf(node.id);
+    restore = coreNeeds.clearForTests();
+    await expect(M.restoreNodeRevision(null, { nodeRevRef: rev.id }, as())).rejects.toMatchObject({ name: 'NeedsUnfilledError' });
+    restore(); restore = null;
+    expect(await kindOf(node.id)).toEqual(before);
   });
 });

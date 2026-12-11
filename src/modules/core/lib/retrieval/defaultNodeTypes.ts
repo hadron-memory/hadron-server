@@ -1,4 +1,4 @@
-import { asksForInstructions } from '../../../platform/lib/instructionRoles.js';
+import { asksForInstructions } from '../instructionRoles.js';
 
 /**
  * The node types an UNQUALIFIED search leaves out (cor:api:090:02).

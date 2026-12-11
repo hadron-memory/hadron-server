@@ -23,9 +23,8 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { clearNodeAuthorship } from './nodeAuthorship.js';
 import { normalizeRole } from './enforceNodeSchema.js';
-import { modernBootPromptKind } from '../../platform/lib/bootPrompt.js';
-import { isTaskRole, modernTaskKind } from '../../platform/lib/instructionRoles.js';
-import { isKeptRecordRole } from './ownedNodeFamilies.js';
+import { isTaskRole, modernTaskKind } from './instructionRoles.js';
+import { broughtForwardByFamily, isKeptRecordRole } from './ownedNodeFamilies.js';
 import { computeApprovalHash } from './approvalHash.js';
 import { newestApprovedRevisionOf } from './nodeApproval.js';
 import { includeHistoryClient, type IncludeHistoryTransaction } from './includes/includeHistoryFence.js';
@@ -628,12 +627,12 @@ export function restorableNodeFields(revision: {
     tags: (revision.tags ?? []) as string[],
   };
   if (revision.nodeType == null) return base;
-  // #5453: a revision captured before the definition-node migration holds a source as `info` / `boot-prompt`, a rule
-  // as `info` / `boot-prompt-rule` and a compiled prompt under its retired node type. History rows are left as they
-  // were captured; a restore writes today's kind, so no restore brings the retired type or the bare role back.
+  // #5453: a revision captured before a family a module above owns renamed its node type or roles holds the old
+  // spelling. History rows are left as they were captured; a restore writes today's kind, which the family states
+  // (`broughtForward`, core/needs.ts), so no restore brings a retired type or role back.
   // #5485: and the role `role-task` becomes `task.role`, a runnable node with no role `task`. The node type is not
   // remapped here (no placement is known); a task role never goes onto a row that is not runnable.
-  const mapped = modernTaskKind(modernBootPromptKind({ nodeType: revision.nodeType, role: revision.role }), { isRunnable: revision.isRunnable });
+  const mapped = modernTaskKind(broughtForwardByFamily({ nodeType: revision.nodeType, role: revision.role }), { isRunnable: revision.isRunnable });
   const kind = revision.isRunnable === true || !isTaskRole(mapped.role) ? mapped : { ...mapped, role: null };
   return {
     ...base,
