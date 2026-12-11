@@ -94,6 +94,8 @@ src/composition/mcp/transportBounds.ts	composition
 src/composition/mcp/transportRegistry.ts	composition
 src/composition/server.ts	composition
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
+src/composition/test/accessGateDecisions6153.golden.txt	composition
+src/composition/test/accessGateDecisions6153.test.ts	composition
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
