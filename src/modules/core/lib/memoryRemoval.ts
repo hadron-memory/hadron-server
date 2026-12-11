@@ -12,6 +12,29 @@ import type { Prisma } from '../../../generated/prisma/index.js';
 import { coreNeeds } from '../needs.js';
 
 /**
+ * The operation each memory-removal door names when it asks (#6267). A holding module renders it inside its refusal
+ * (`platform`: `Removing this memory (<operation>) is refused: ...`), so each is a complete clause that ends on its
+ * verb, never on a dangling noun or preposition, and names no protected data. Every production call of the two asks
+ * below names its operation from here; `src/composition/test/questionContainedOps6267.test.ts` scans for a new door.
+ */
+export const MEMORY_REMOVAL_OPS = {
+  /** `deleteMemory` (`memoryDelete.ts`). */
+  deleteMemory: 'the corpus is deleted',
+  /** Erasing a person cascades through the memories they own (`erasePersonMemories.ts`). */
+  erasePerson: 'the owning account is erased',
+  /** The source memory of `mergeMemories` is removed. */
+  mergeSource: 'the source corpus is merged',
+  /** A soft-deleted memory's address is reused (`reclaimTombstonedMemory` below). */
+  reclaimTombstone: 'the deleted corpus address is reclaimed',
+  /** `deleteAgent` removes the Agent's system memory. */
+  deleteAgent: 'the agent and its system memory are deleted',
+  /** An App URN is reclaimed over its soft-deleted memories (`resolvers.mutation.app.ts`, both doors). */
+  reclaimAppUrn: 'the App URN is reclaimed',
+  /** A handle rename reclaims soft-deleted memories at the new address (`ownerUrnRename.ts`). */
+  renameHandle: 'a deleted corpus is reclaimed during handle renaming',
+} as const;
+
+/**
  * Ask the module above whether this memory may be removed. The caller holds the memory row `FOR UPDATE`, which
  * excludes concurrent node inserts into it.
  *
@@ -46,7 +69,7 @@ export async function reclaimTombstonedMemory(
     SELECT deleted_at, user_id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
   if (!row || row.deleted_at === null) return false;
   if (row.user_id !== null && !reclaimers.includes(row.user_id)) return false;
-  await assertMemoryMayBeRemoved(tx, memoryId, 'reclaim the address of the deleted corpus holding');
+  await assertMemoryMayBeRemoved(tx, memoryId, MEMORY_REMOVAL_OPS.reclaimTombstone);
   await tx.memory.delete({ where: { id: memoryId } });
   return true;
 }

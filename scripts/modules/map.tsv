@@ -137,6 +137,7 @@ src/composition/test/ownerRootHookDoors6153.test.ts	composition
 src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
+src/composition/test/questionContainedOps6267.test.ts	composition
 src/composition/test/registerHooks.ts	composition
 src/composition/test/resolveUrnKinds6153.test.ts	composition
 src/composition/test/resolverKeysOnce6153.test.ts	composition

@@ -16,7 +16,7 @@ import { detachAppOwnerMemories } from '../../../controller/operations/detachApp
 import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 import { appUserMemorySlug } from '../../../lib/appUserMemoryName.js';
 import { coreNeeds } from '../../../../core/needs.js';
-import { assertMemoryMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { questionsBeforeMemoryRemoved } from '../../../lib/questions/memoryContainment.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';
@@ -37,7 +37,7 @@ async function withReclaimFault(code: string, fn: () => Promise<void>): Promise<
   coreNeeds.provide('ownedNodeFamilies', 'platform', families);
   coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
   coreNeeds.provide('beforeMemoryRemoved', 'test-reclaim-fault', async (tx, removal) => {
-    if (removal.op.startsWith('reclaim the address')) { raised++; throw new GraphQLError('fault', { extensions: { code } }); }
+    if (removal.op === MEMORY_REMOVAL_OPS.reclaimTombstone) { raised++; throw new GraphQLError('fault', { extensions: { code } }); }
     await questionsBeforeMemoryRemoved(tx, removal);
   });
   try { await fn(); } finally { restore(); }
