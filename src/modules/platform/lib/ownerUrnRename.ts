@@ -40,7 +40,7 @@
  */
 
 import type { Prisma } from '../../../generated/prisma/index.js';
-import { assertMemoriesMayBeRemoved } from '../../core/lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../core/lib/memoryRemoval.js';
 import { lockUserRootedMemories } from '../../core/lib/userRootedMemories.js';
 
 /**
@@ -77,7 +77,7 @@ export async function renameOwnerNamespacedUrns(
   await assertMemoriesMayBeRemoved(
     tx,
     reclaimed.map((m) => m.id),
-    'rename the handle over the deleted corpus holding',
+    MEMORY_REMOVAL_OPS.renameHandle,
   );
   await tx.$executeRaw`
     DELETE FROM memories

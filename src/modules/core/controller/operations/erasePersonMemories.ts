@@ -8,7 +8,7 @@
  */
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { collectAssetKeysForMemories, type CollectedAssetKeys } from '../../lib/asset/purge.js';
-import { assertMemoriesMayBeRemoved } from '../../lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoriesMayBeRemoved } from '../../lib/memoryRemoval.js';
 
 /** Another person's personal or private memory: deleting an account never erases it, wherever it sits (DX-C). */
 const foreignStrictOwner = (userId: string): Prisma.MemoryWhereInput => ({
@@ -27,7 +27,7 @@ export async function assertPersonMemoriesMayBeErased(tx: Prisma.TransactionClie
   await assertMemoriesMayBeRemoved(
     tx,
     erasedMemories.map((m) => m.id),
-    'erase the account that owns it; the corpus holding',
+    MEMORY_REMOVAL_OPS.erasePerson,
   );
 }
 

@@ -3,7 +3,7 @@ import type { Memory, Prisma } from '../../../../../generated/prisma/index.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
 import { isInstallMemoryRow } from '../../../../platform/lib/auth/installMemory.js';
 import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
-import { assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
 import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
 import type { Context } from './resolvers.helpers.js';
 
@@ -66,7 +66,7 @@ export async function deleteMemoryInTx(
   const [row] = await tx.$queryRaw<Array<{ deleted_at: Date | null }>>`
     SELECT deleted_at FROM memories WHERE id = ${memoryId} FOR UPDATE`;
   if (row && row.deleted_at === null) {
-    await assertMemoryMayBeRemoved(tx, memoryId, 'delete the corpus');
+    await assertMemoryMayBeRemoved(tx, memoryId, MEMORY_REMOVAL_OPS.deleteMemory);
   }
   const deletedAt = new Date();
   const { count } = await tx.memory.updateMany({
