@@ -28,7 +28,7 @@
  * #5321's removal of link reads does not touch it (and a read grant never names the App's own memories). An encrypted memory changes nothing: its content still needs a cached session key.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isPureAppKeyShape } from './appMemoryLinks.js';
+import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
 import { appTenantRowFilter } from './auth/teamSpace.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 

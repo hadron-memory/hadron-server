@@ -3,8 +3,9 @@
  * the filler a server has (`src/composition/hooks.ts`), with none, and with one that answers no family.
  *
  * Holds what the slot's contract states and `core`'s generic node doors rest on:
- * - `platform` fills it with the boot-prompt family and then the question family, and each claim is answered by the
- *   very function the door called by name before the slot existed, so no refusal changed;
+ * - `platform` fills it with the boot-prompt family, the question family, the message family and then the chat-root
+ *   family, and each claim is answered by the very function the door called by name before the slot existed (the
+ *   chat-root family's by the merge's own test, moved into `platform` unchanged), so no refusal changed;
  * - the question refusal names each operation in the words the doors passed before;
  * - the slot is required: with nothing filling it the server does not start and every function a door calls throws,
  *   so an absent module is never an absent check;
@@ -20,14 +21,18 @@ import {
 } from '../../shared/lib/needs.js';
 import { coreNeeds, type KeptRecordOp, type OwnedNodeFamily } from '../../modules/core/needs.js';
 import {
-  asStoredByFamily, assertGenericNodeWriteAllowed, broughtForwardByFamily, assertNoKeptRecords, assertNoKeptRecordsAmong,
+  asStoredByFamily, assertGenericNodeWriteAllowed, assertGenericSeqWriteAllowed, broughtForwardByFamily, dataKeysNotFoldedOnto, assertNoKeptRecords, assertNoKeptRecordsAmong,
   assertNoMergeOntoOwnerWrittenNodes, assertNoOwnerWrittenNodes, assertNotOwnedFamilyAtInternalCreate,
   assertNotPlacedAtReservedLoc, isKeptRecordRole, isOwnerWrittenNode, isReadWithVariablesAsWritten, keptRecordWhere,
   notKeptRecordWhere, notOwnerWrittenWhere, ownerIsWritingNode,
 } from '../../modules/core/lib/ownedNodeFamilies.js';
 import * as bootPrompt from '../../modules/platform/lib/bootPrompt.js';
 import * as questions from '../../modules/platform/lib/questions/index.js';
-import { bootPromptNodeFamily, platformNodeFamilies, questionNodeFamily } from '../../modules/platform/lib/ownedNodeFamilies.js';
+import * as messageSeq from '../../modules/platform/lib/legacyMessageSeq.js';
+import * as chatRootEngine from '../../modules/platform/lib/chatRootEngineState.js';
+import {
+  bootPromptNodeFamily, chatRootNodeFamily, messageNodeFamily, platformNodeFamilies, questionNodeFamily,
+} from '../../modules/platform/lib/ownedNodeFamilies.js';
 import { provideCoreNeeds } from '../hooks.js';
 
 const tag = `families6153-${generateId().slice(-8).toLowerCase()}`;
@@ -71,6 +76,8 @@ const everyAsk = (memoryId = 'none'): Array<[string, () => unknown]> => [
   ['assertNotOwnedFamilyAtInternalCreate', () => assertNotOwnedFamilyAtInternalCreate({ role: null })],
   ['isReadWithVariablesAsWritten', () => isReadWithVariablesAsWritten(null)],
   ['broughtForwardByFamily', () => broughtForwardByFamily({ nodeType: 'info', role: null })],
+  ['assertGenericSeqWriteAllowed', () => assertGenericSeqWriteAllowed({ nodeType: 'info', seq: null }, undefined, 3, 'update')],
+  ['dataKeysNotFoldedOnto', () => dataKeysNotFoldedOnto({ nodeType: 'info', loc: 'plain' })],
 ];
 /** How an ask ended: the class of what it threw or rejected with, or `answered`. */
 const outcomeOf = async (ask: () => unknown): Promise<string> => {
@@ -84,11 +91,11 @@ afterAll(async () => {
 });
 
 describe('who fills what `core` asks', () => {
-  it('the composition names `platform`, which answers the boot-prompt family and then the question family', () => {
+  it('the composition names `platform`, which answers the boot-prompt, question, message and chat-root families, in that order', () => {
     expect(coreNeeds.providers().ownedNodeFamilies).toEqual(['platform']);
     expect(coreNeeds.use('ownedNodeFamilies')()).toBe(platformNodeFamilies);
-    expect(platformNodeFamilies).toEqual([bootPromptNodeFamily, questionNodeFamily]);
-    expect(platformNodeFamilies.map((family) => family.name)).toEqual(['prompt.boot', 'question']);
+    expect(platformNodeFamilies).toEqual([bootPromptNodeFamily, questionNodeFamily, messageNodeFamily, chatRootNodeFamily]);
+    expect(platformNodeFamilies.map((family) => family.name)).toEqual(['prompt.boot', 'question', 'message', 'chat.root']);
   });
 
   it('fills the slot again after it was emptied', () => {
@@ -101,6 +108,8 @@ describe('who fills what `core` asks', () => {
   it('each family makes the claims it made at the doors before, and no other', () => {
     expect(Object.keys(bootPromptNodeFamily).sort()).toEqual(['asStored', 'broughtForward', 'name', 'ownerWritten', 'readsWithVariablesAsWritten', 'refuseInternalCreate']);
     expect(Object.keys(questionNodeFamily).sort()).toEqual(['keptRecords', 'name']);
+    expect(Object.keys(messageNodeFamily).sort()).toEqual(['name', 'orderedBySeq']);
+    expect(Object.keys(chatRootNodeFamily).sort()).toEqual(['dataNotFoldedOnto', 'name']);
   });
 
   it('every claim is answered by the function the door called by name before the slot existed', () => {
@@ -119,6 +128,8 @@ describe('who fills what `core` asks', () => {
     expect(questionNodeFamily.keptRecords?.is).toBe(questions.isQuestionFamilyRole);
     expect(questionNodeFamily.keptRecords?.where).toBe(questions.QUESTION_FAMILY_WHERE);
     expect(questionNodeFamily.keptRecords?.outside).toBe(questions.NOT_QUESTION_FAMILY_WHERE);
+    expect(messageNodeFamily.orderedBySeq).toEqual({ refuseSeqWrite: messageSeq.assertNoGenericMessageSeqWrite });
+    expect(chatRootNodeFamily.dataNotFoldedOnto).toBe(chatRootEngine.engineKeysNotFoldedOnto);
   });
 });
 
@@ -286,6 +297,48 @@ describe('with the composition: what the doors ask, answered as before', () => {
       expect(() => assertNotOwnedFamilyAtInternalCreate(node)).not.toThrow();
     }
   });
+
+  it('a seq write: refused as `assertNoGenericMessageSeqWrite` refuses it, with the same text and operation, and admitted where it admits', () => {
+    type Prior = { nodeType?: string | null; seq?: number | null } | null | undefined;
+    const priors: Prior[] = [
+      null, undefined, { nodeType: 'chat-message', seq: 1 }, { nodeType: 'record', seq: 3 }, { nodeType: 'record', seq: null },
+      { nodeType: 'info', seq: 4 }, { nodeType: 'info', seq: null }, { nodeType: null, seq: 2 }, { seq: 5 },
+    ];
+    const nextTypes = [undefined, null, 'chat-message', 'record', 'info'];
+    const seqs = [undefined, null, 1, 3, 9];
+    let refused = 0;
+    let admitted = 0;
+    for (const op of ['create', 'update', 'restore'] as const) {
+      for (const prior of priors) for (const nextType of nextTypes) for (const seq of seqs) {
+        const outcome = (run: () => void) => { try { run(); return 'admitted'; } catch (e) { return seen(e); } };
+        const direct = outcome(() => messageSeq.assertNoGenericMessageSeqWrite(prior, nextType, seq, op));
+        expect([op, prior, nextType, seq, outcome(() => assertGenericSeqWriteAllowed(prior, nextType, seq, op))])
+          .toEqual([op, prior, nextType, seq, direct]);
+        if (direct === 'admitted') admitted++; else refused++;
+      }
+    }
+    // Both answers occur, so the comparison above holds a refusal and an admission alike.
+    expect([refused > 0, admitted > 0]).toEqual([true, true]);
+    expect(thrownBy(() => assertGenericSeqWriteAllowed({ nodeType: 'chat-message', seq: 1 }, undefined, 2, 'restore')))
+      .toEqual(seen(new messageSeq.LegacyMessageSeqError('restore')));
+    expect([bootPromptNodeFamily.orderedBySeq, questionNodeFamily.orderedBySeq]).toEqual([undefined, undefined]);
+  });
+
+  it('a fold onto a chat root (a `record` at `chats:<name>`) leaves the source\'s engine keys out; a fold onto any other node leaves nothing out', () => {
+    // The rule as `mergeMemories` wrote it before it asked the register: `tgt.nodeType === 'record' && /^chats:[^:]+$/`.
+    const targets = [
+      { nodeType: 'record', loc: 'chats:alpha' }, { nodeType: 'record', loc: 'chats:a-b_c.d' }, { nodeType: 'record', loc: 'chats:x' },
+      { nodeType: 'info', loc: 'chats:alpha' }, { nodeType: 'chat', loc: 'chats:alpha' }, { nodeType: null, loc: 'chats:alpha' },
+      { nodeType: 'record', loc: 'chats' }, { nodeType: 'record', loc: 'chats:' }, { nodeType: 'record', loc: 'chats:alpha:messages' },
+      { nodeType: 'record', loc: 'notes:chats:alpha' }, { nodeType: 'record', loc: 'Chats:alpha' }, { nodeType: 'Record', loc: 'chats:alpha' },
+    ];
+    const before = (t: { nodeType: string | null; loc: string }) => (t.nodeType === 'record' && /^chats:[^:]+$/.test(t.loc) ? [...chatRootEngine.ENGINE_KEYS] : []);
+    for (const target of targets) expect([target, dataKeysNotFoldedOnto(target)]).toEqual([target, before(target)]);
+    expect(dataKeysNotFoldedOnto({ nodeType: 'record', loc: 'chats:alpha' })).toEqual([
+      'conversationName', 'stageName', 'completedConversations', 'routeHistory', 'goalStack', 'lastOffTrackReason', 'lastOffTrackAt',
+    ]);
+    expect([bootPromptNodeFamily, questionNodeFamily, messageNodeFamily].map((family) => family.dataNotFoldedOnto)).toEqual([undefined, undefined, undefined]);
+  });
 });
 
 describe('with nothing filling the slot', () => {
@@ -332,6 +385,8 @@ describe('a composition with no module above `core`', () => {
     expect(asStoredByFamily(supplied, bootPrompt.BOOT_PROMPT_SOURCE_ROLE)).toBe(supplied);
     const legacy = { nodeType: 'info', role: 'boot-prompt-rule.house' };
     expect(broughtForwardByFamily(legacy)).toBe(legacy);
+    expect(() => assertGenericSeqWriteAllowed({ nodeType: 'chat-message', seq: 1 }, undefined, 2, 'update')).not.toThrow();
+    expect(dataKeysNotFoldedOnto({ nodeType: 'record', loc: 'chats:alpha' })).toEqual([]);
     // An empty list under `AND` filters nothing: a copy then takes every node.
     expect(await db.node.count({ where: { memoryId: m.id, AND: [...notKeptRecordWhere(), ...notOwnerWrittenWhere()] } })).toBe(4);
   });
@@ -360,6 +415,8 @@ describe('the filler', () => {
     refuseInternalCreate: () => { throw new Error(`${name} internal`); },
     readsWithVariablesAsWritten: (role) => role === name,
     broughtForward: (captured) => ({ ...captured, role: `${captured.role ?? ''}>${name}` }),
+    orderedBySeq: { refuseSeqWrite: (_prior, _nextType, _seq, op) => { throw new Error(`${name} seq ${op}`); } },
+    dataNotFoldedOnto: (target) => [`${name}:${target.nodeType}:${target.loc}`],
   });
 
   it('lists the families in the order they are asked: the first refusal is the one the caller sees', async () => {
@@ -371,6 +428,9 @@ describe('the filler', () => {
     await expect(assertNoKeptRecordsAmong(db, ['x'], 'delete')).rejects.toThrow('first kept among');
     await expect(assertNotPlacedAtReservedLoc(db, 'm', 'a:b', 'create')).rejects.toThrow('first placing');
     expect(() => assertNotOwnedFamilyAtInternalCreate({ role: null })).toThrow('first internal');
+    expect(() => assertGenericSeqWriteAllowed(null, undefined, 1, 'create')).toThrow('first seq create');
+    // Every family's keys are left out of a fold, in the order the families are asked.
+    expect(dataKeysNotFoldedOnto({ nodeType: 'record', loc: 'x' })).toEqual(['first:record:x', 'second:record:x']);
     // The refusal names the records of the first family that has one among the rows, and only that family's.
     const rows = [{ role: 'second', loc: 's1' }, { role: 'first', loc: 'f1' }, { role: null, loc: 'plain' }, { role: 'first', loc: 'f2' }];
     expect(() => assertNoKeptRecords(rows, 'move')).toThrow('first move f1,f2');

@@ -7,7 +7,6 @@ import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { registerOwnRightReader } from '../../../../platform/lib/appMemoryLinks.js';
 import { grantReadReachFor, grantReadReachDetailFor } from '../../../../platform/lib/grants/readGrant.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
-import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
 import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits } from '../../../../auth/lib/auth/platformRole.js';
@@ -25,8 +24,6 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // lives here and is re-exported from resolvers.ts for existing importers.
 import type { NodeMergeField } from '../../../lib/nodeMerge.js';
 import type { SnapshotSourceNode } from '../../../lib/nodeRevisionSnapshot.js';
-// Spec 049 Phase 5 — the install-created register row (D2) and its removal on uninstall.
-import { type InstallGrantRequestsReport } from '../../../../platform/lib/grants/installRequests.js';
 import { scopeForOperation } from '../../../../platform/lib/emailOperationScopes.js';
 import {
   canReadMemory,

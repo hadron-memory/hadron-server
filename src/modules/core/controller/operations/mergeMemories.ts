@@ -1,8 +1,9 @@
-import { ENGINE_KEYS } from '../../../platform/lib/chatRootEngineState.js';
 import { softDeleteMemoryAssets } from '../../lib/asset/memoryDelete.js';
 import { resetEmbeddingObligations, stampEmbeddingObligation } from '../../services/embedding/obligation.js';
 import { memoryIsVectorIndexed } from '../../lib/embedding/indexing.js';
-import { assertNoMergeOntoOwnerWrittenNodes, assertNoOwnerWrittenNodes, notOwnerWrittenWhere } from '../../lib/ownedNodeFamilies.js';
+import {
+  assertNoMergeOntoOwnerWrittenNodes, assertNoOwnerWrittenNodes, dataKeysNotFoldedOnto, notOwnerWrittenWhere,
+} from '../../lib/ownedNodeFamilies.js';
 import { resyncDerivedIncludesForNodes } from '../../lib/includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from '../../lib/nodeRoleWriters.js';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
@@ -776,14 +777,15 @@ async function runMerge(
       for (const src of srcRows) {
         const tgt = tgtById.get(survivor.get(src.id)!);
         if (!tgt) continue; // counterpart vanished (concurrent delete) — skip
-        // #3501: a collision keeps the target's operational identity, including
-        // its pre-fold legacy seed or absence. Source DATA may fill content gaps,
-        // but must never become a later lazy engine seed on the surviving root.
+        // A family may name data keys of the source that a fold onto its node must
+        // not carry (#3501 for a chat root): the target keeps its own, and the
+        // source fills only the other gaps.
         let sourceData = src.data;
-        if (tgt.nodeType === 'record' && /^chats:[^:]+$/.test(tgt.loc)
+        const notFolded = dataKeysNotFoldedOnto({ nodeType: tgt.nodeType, loc: tgt.loc });
+        if (notFolded.length > 0
           && sourceData && typeof sourceData === 'object' && !Array.isArray(sourceData)) {
           const contentData = { ...sourceData };
-          for (const key of ENGINE_KEYS) delete contentData[key];
+          for (const key of notFolded) delete contentData[key];
           sourceData = contentData;
         }
         let merged;

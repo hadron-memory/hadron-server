@@ -15,9 +15,12 @@
  * | | Every node of the family (source, rule or compiled; #2043, cor:dmo:150:08) is read with its variables as written. | A direct read resolves its includes and skips the render over data; the bind fills the variables. |
  * | | A node captured before the #5453 rename (the retired compiled type, `boot-prompt` roles) is brought forward to today's type and role. | A restore of a node revision writes today's kind, never the retired type or role. |
  * | `question` (`lib/questions/index.ts`) | A question and a question log are kept records. | No generic door deletes, moves or merges one, nor edits or prunes its history; a clone leaves it out; nothing else is placed directly under a log, whose child addresses are its question codes. |
+ * | `message` (`lib/legacyMessageSeq.ts`) | A chat message's (`chat-message` or `record`) `seq` is the order of its conversation, assigned only by an allocator (#2987, ruling V13). | No generic create, update or restore sets or changes it, nor gives a message one. |
+ * | `chat.root` (`lib/chatRootEngineState.ts`) | A merge's fold onto a chat root (a `record` at `chats:<name>`) leaves the source's engine keys behind (#3501). | The source never seeds the surviving root's engine. |
  *
  * **The order is part of the behaviour.** Where a door asks both families at one place (a move, a delete), the
- * compiled-prompt refusal comes first, as it did when the door called the two guards in that order.
+ * compiled-prompt refusal comes first, as it did when the door called the two guards in that order. The message family
+ * and the chat-root family make no claim another family makes, so their places in the list change no other answer.
  */
 import type { KeptRecordOp, OwnedNodeFamily } from '../../core/needs.js';
 import {
@@ -25,6 +28,8 @@ import {
   assertNoBootPromptMergeCollisions, assertNoBootPromptRows, bootPromptCompiledWriteError, inCompileScope,
   isBootPromptRole, isCompiledBootPrompt, modernBootPromptKind, withBootPromptPartType,
 } from './bootPrompt.js';
+import { assertNoGenericMessageSeqWrite } from './legacyMessageSeq.js';
+import { engineKeysNotFoldedOnto } from './chatRootEngineState.js';
 import {
   NOT_QUESTION_FAMILY_WHERE, QUESTION_FAMILY_WHERE, isQuestionFamilyRole, questionContainedError,
   refuseQuestionFamily, refuseUnderQuestionLog,
@@ -80,8 +85,22 @@ export const questionNodeFamily: OwnedNodeFamily = {
   },
 };
 
+/** The message family: a chat message's `seq` is the order of its conversation, and only an allocator assigns it. */
+export const messageNodeFamily: OwnedNodeFamily = {
+  name: 'message',
+  orderedBySeq: { refuseSeqWrite: assertNoGenericMessageSeqWrite },
+};
+
+/** The chat-root family: a merge's fold onto a chat root leaves the source's engine keys behind. */
+export const chatRootNodeFamily: OwnedNodeFamily = {
+  name: 'chat.root',
+  dataNotFoldedOnto: engineKeysNotFoldedOnto,
+};
+
 /** `platform`'s families, in the order `core` asks them. */
-export const platformNodeFamilies: readonly OwnedNodeFamily[] = [bootPromptNodeFamily, questionNodeFamily];
+export const platformNodeFamilies: readonly OwnedNodeFamily[] = [
+  bootPromptNodeFamily, questionNodeFamily, messageNodeFamily, chatRootNodeFamily,
+];
 
 /** `platform`'s filler of `core`'s slot `ownedNodeFamilies`. */
 export const platformOwnedNodeFamilies = (): readonly OwnedNodeFamily[] => platformNodeFamilies;

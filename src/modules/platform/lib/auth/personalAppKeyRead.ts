@@ -1,6 +1,6 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-import { isPureAppKeyShape } from '../appMemoryLinks.js';
+import { isPureAppKeyShape } from '../../../auth/lib/auth/pureAppKeyShape.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { listAppInstallations } from '../appInstallations.js';

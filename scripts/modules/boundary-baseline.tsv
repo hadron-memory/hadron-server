@@ -4,7 +4,6 @@ import	src/modules/analytics/lib/accountUsage/list.ts	1
 import	src/modules/analytics/lib/accountUsage/load.ts	1
 import	src/modules/analytics/lib/usageRecorder.ts	2
 import	src/modules/billing/lib/metering/index.ts	1
-import	src/modules/core/api/graphql/schema/branchNodeFields.ts	1
 import	src/modules/core/api/graphql/schema/memoryDelete.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.contentValidationReport.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.helpers.ts	18
@@ -13,7 +12,7 @@ import	src/modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.memoryDeleteAccess.ts	2
 import	src/modules/core/api/graphql/schema/resolvers.mutation.asset.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts	6
-import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	6
+import	src/modules/core/api/graphql/schema/resolvers.mutation.node.ts	5
 import	src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.nodeBatchEdges.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.query.memory.ts	7
@@ -21,17 +20,15 @@ import	src/modules/core/api/graphql/schema/resolvers.query.node.ts	3
 import	src/modules/core/api/graphql/schema/resolvers.recovery.ts	1
 import	src/modules/core/api/graphql/schema/resolvers.scope.ts	3
 import	src/modules/core/controller/operations/beginAssetUpload.ts	1
-import	src/modules/core/controller/operations/mergeMemories.ts	1
 import	src/modules/core/lib/asset/publicLink.ts	5
 import	src/modules/core/lib/auth/effectiveAccess.ts	3
 import	src/modules/core/lib/auth/orgReadableMemory.ts	1
 import	src/modules/core/lib/auth/prismaAuthDeps.ts	1
-import	src/modules/core/lib/memoryDataView.ts	2
 import	src/modules/core/lib/mintMemoryUrnV2.ts	1
-import	src/modules/core/lib/scopes.ts	4
+import	src/modules/core/lib/scopes.ts	3
 import	src/modules/core/lib/signing/requests.ts	2
 import	src/modules/core/lib/signing/revisionSignatureCounts.ts	1
-import	src/modules/core/mcp/access-control.ts	15
+import	src/modules/core/mcp/access-control.ts	14
 import	src/modules/core/mcp/commentTools.ts	2
 import	src/modules/core/mcp/readProjection.ts	2
 import	src/modules/platform/api/graphql/schema/appUpdateAccess.ts	1

@@ -37,6 +37,7 @@
  * preserved the bug for every chatbot that never adopts the syntax, which is
  * the wrong direction for a default to fail in.
  */
+import { USERS_KEY } from '../../core/lib/memoryDataView.js';
 
 /** The destinations a v1 extraction spec may name. */
 export const EXTRACTION_DESTINATIONS = ['memory', 'chat', 'user', 'stage'] as const;
@@ -71,7 +72,7 @@ export const EXTRACTED_SUBKEY = 'extracted';
  * the memory-level bag was quietly providing before, and worth keeping once
  * it is attributed.
  */
-export const USERS_SUBKEY = 'users';
+export const USERS_SUBKEY = USERS_KEY;
 
 function isDestination(value: string): value is ExtractionDestination {
   return (EXTRACTION_DESTINATIONS as readonly string[]).includes(value);

@@ -3,9 +3,10 @@
  * of the design discussion `hadron-concept/design-discussions/hadron-platform/2026-12-05-backend-module-surface`).
  *
  * `core`'s doors write any node. A module above can own a family of nodes those doors must treat differently, and
- * `core` may not know the family's words. So `core` states the two general claims a family can make (`../needs.ts`,
+ * `core` may not know the family's words. So `core` states the three general claims a family can make (`../needs.ts`,
  * "Node families a module above owns", where the contract of each function is) and asks every registered family at
- * the place a claim applies. `platform` registers the boot-prompt family and the question family.
+ * the place a claim applies. `platform` registers the boot-prompt family, the question family, the message family and the chat-root
+ * family.
  *
  * | A node only its owner writes | A record that stays where it is |
  * |---|---|
@@ -13,10 +14,13 @@
  * | {@link isOwnerWrittenNode}, {@link ownerIsWritingNode} | {@link isKeptRecordRole} |
  * | {@link notOwnerWrittenWhere} | {@link notKeptRecordWhere}, {@link keptRecordWhere} |
  *
- * Beside the two claims: {@link asStoredByFamily} (how a family's rows are stored),
+ * A node whose `seq` a family orders: {@link assertGenericSeqWriteAllowed}.
+ *
+ * Beside the claims: {@link asStoredByFamily} (how a family's rows are stored),
  * {@link assertNotOwnedFamilyAtInternalCreate} (`core`'s internal create writes none of a family's nodes),
- * {@link isReadWithVariablesAsWritten} (a read resolves a family's includes and leaves its variables as written) and
- * {@link broughtForwardByFamily} (a restore writes a capture in an older spelling of a family's kind as today's).
+ * {@link isReadWithVariablesAsWritten} (a read resolves a family's includes and leaves its variables as written),
+ * {@link broughtForwardByFamily} (a restore writes a capture in an older spelling of a family's kind as today's) and
+ * {@link dataKeysNotFoldedOnto} (a merge's fold leaves out data keys a family names for its node).
  *
  * Every function reads `core`'s required slot `ownedNodeFamilies`. **With the slot empty each of them throws**
  * (`NeedsUnfilledError`; `NeedsNotComposedError` in a process that never loaded the composition): no answer is never
@@ -24,7 +28,10 @@
  * the one the caller sees.
  */
 import type { Prisma } from '../../../generated/prisma/index.js';
-import { coreNeeds, type KeptRecordOp, type NodeFamilyReader, type OwnedNodeFamily, type OwnerWrittenOp } from '../needs.js';
+import {
+  coreNeeds, type FoldTarget, type KeptRecordOp, type NodeFamilyReader, type OwnedNodeFamily, type OwnerWrittenOp,
+  type SeqWriteOp,
+} from '../needs.js';
 
 const families = (): readonly OwnedNodeFamily[] => coreNeeds.use('ownedNodeFamilies')();
 
@@ -121,6 +128,22 @@ export function keptRecordWhere(): Prisma.NodeWhereInput[] {
 }
 
 /**
+ * Refuse a generic write that would set or change the `seq` of a node whose `seq` a family orders, or give one a
+ * `seq`. `prior` is the row at the target address (a soft-deleted row included); `nextType` is the node type the write
+ * names (undefined keeps the row's); `seq` is the `seq` it names (undefined: not named).
+ *
+ * @throws the refusal of the family that orders the node.
+ */
+export function assertGenericSeqWriteAllowed(
+  prior: { nodeType?: string | null; seq?: number | null } | null | undefined,
+  nextType: string | null | undefined,
+  seq: number | null | undefined,
+  op: SeqWriteOp,
+): void {
+  for (const family of families()) family.orderedBySeq?.refuseSeqWrite(prior, nextType, seq, op);
+}
+
+/**
  * The fields a write supplies, as the row will store them, for a writer that compares before it writes. Each family
  * that stores a fixed value for its rows says so in turn; a field no family fixes comes back as supplied.
  */
@@ -151,4 +174,12 @@ export function broughtForwardByFamily<T extends { nodeType?: string | null; rol
   let current = captured;
   for (const family of families()) if (family.broughtForward) current = family.broughtForward(current);
   return current;
+}
+
+/**
+ * The keys of a source node's `data` that a merge's fold onto `target` leaves out: every key any family names for its
+ * node, in the order the families are asked. Empty when no family claims the target.
+ */
+export function dataKeysNotFoldedOnto(target: FoldTarget): string[] {
+  return families().flatMap((family) => family.dataNotFoldedOnto?.(target) ?? []);
 }

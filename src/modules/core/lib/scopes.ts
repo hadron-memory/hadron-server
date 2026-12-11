@@ -37,7 +37,6 @@ import {
   requireOwnerOrOrgRole,
   resolveReadableAgentRef,
 } from '../api/graphql/schema/resolvers.helpers.js';
-import { resolveAgentRef } from '../../platform/lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../platform/lib/entityRef/appRef.js';
 import { resolveMemoryRef } from './entityRef/memoryRef.js';
 import { resolveOrgRef } from '../../auth/lib/entityRef/orgRef.js';

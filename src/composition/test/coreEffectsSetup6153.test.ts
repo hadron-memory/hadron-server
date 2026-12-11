@@ -5,11 +5,15 @@
  * imports the server's resolver map still records a node's use through `analytics`. The setup loads each filler's module
  * before the first test of a file and not when it is imported (tests replace these modules with `vi.mock`, which a
  * module the setup imports would escape), so an announcement while a file is still being collected is refused.
+ *
+ * The last test holds the same for the answer slot `sharedDataFields`: with the setup's filler missing, a test that never
+ * loads the composition would read the stated default (no declared shared field) and still pass.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { nodesUsed } from '../../modules/core/lib/nodeUse.js';
 import { announceNodesMoved } from '../../modules/core/lib/nodesMoved.js';
+import { declaredMemoryWideFields } from '../../modules/core/lib/memoryDataView.js';
 
 const ref = { id: 'n1', loc: 'a', memoryId: 'm1' };
 
@@ -88,5 +92,14 @@ describe("the test setup fills core's effect slots", () => {
   it('nodesUsed: an announcement while the file is collected is refused, never dropped', () => {
     expect(atCollection).toBeInstanceOf(Error);
     expect((atCollection as Error).message).toContain('before the test setup loaded the usage recorder');
+  });
+
+  it("sharedDataFields: under the composition's name, answered by platform's reading of the host Agent", async () => {
+    expect(coreNeeds.providers().sharedDataFields).toEqual(['platform']);
+    // A client that refuses every read: platform's answer reads the Agent's install for a memory with an App and an
+    // Agent, so the refusal comes back; the stated default would answer the empty set without a read.
+    const refusing = new Proxy({}, { get: () => { throw new Error('platform read the client'); } }) as never;
+    const memory = { id: 'm1', class: 'app', appId: 'a1', sharedMemoryOfAgentId: 'g1', userMemoryOfAgentId: null };
+    await expect(declaredMemoryWideFields(refusing, memory)).rejects.toThrow('platform read the client');
   });
 });

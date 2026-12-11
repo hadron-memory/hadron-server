@@ -55,11 +55,11 @@ afterAll(async () => {
 
 describe('who fills what `core` asks', () => {
   it('the composition names `platform` for the removal of a memory, and fills the slot again after it was emptied', () => {
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], beforeMemoryReconfigured: ['platform'], ownedNodeFamilies: ['platform'], nodesUsed: ['analytics'], nodesMoved: ['tools/gh'], embeddingSpent: ['billing'], recordedCall: ['team'], urnKinds: ['platform', 'proj'] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], beforeMemoryReconfigured: ['platform'], ownedNodeFamilies: ['platform'], nodesUsed: ['analytics'], nodesMoved: ['tools/gh'], embeddingSpent: ['billing'], recordedCall: ['team'], urnKinds: ['platform', 'proj'], sharedDataFields: ['platform'] });
     restore = coreNeeds.clearForTests();
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: [], beforeMemoryReconfigured: [], ownedNodeFamilies: [], nodesUsed: [], nodesMoved: [], embeddingSpent: [], recordedCall: [], urnKinds: [] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: [], beforeMemoryReconfigured: [], ownedNodeFamilies: [], nodesUsed: [], nodesMoved: [], embeddingSpent: [], recordedCall: [], urnKinds: [], sharedDataFields: [] });
     provideCoreNeeds();
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], beforeMemoryReconfigured: ['platform'], ownedNodeFamilies: ['platform'], nodesUsed: ['analytics'], nodesMoved: ['tools/gh'], embeddingSpent: ['billing'], recordedCall: ['team'], urnKinds: ['platform', 'proj'] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], beforeMemoryReconfigured: ['platform'], ownedNodeFamilies: ['platform'], nodesUsed: ['analytics'], nodesMoved: ['tools/gh'], embeddingSpent: ['billing'], recordedCall: ['team'], urnKinds: ['platform', 'proj'], sharedDataFields: ['platform'] });
   });
 });
 
@@ -132,7 +132,7 @@ describe('the filler', () => {
 
   it('is one module: a second module that provides is refused, so load order never decides who answers', () => {
     expect(() => coreNeeds.provide('beforeMemoryRemoved', 'another', async () => {})).toThrow(NeedsSlotTakenError);
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], beforeMemoryReconfigured: ['platform'], ownedNodeFamilies: ['platform'], nodesUsed: ['analytics'], nodesMoved: ['tools/gh'], embeddingSpent: ['billing'], recordedCall: ['team'], urnKinds: ['platform', 'proj'] });
+    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], beforeMemoryReconfigured: ['platform'], ownedNodeFamilies: ['platform'], nodesUsed: ['analytics'], nodesMoved: ['tools/gh'], embeddingSpent: ['billing'], recordedCall: ['team'], urnKinds: ['platform', 'proj'], sharedDataFields: ['platform'] });
   });
 });
 

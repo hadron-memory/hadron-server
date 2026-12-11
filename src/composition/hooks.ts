@@ -29,11 +29,12 @@
  * |---|---|
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
  * | `beforeMemoryReconfigured` (required) | `platform` (a memory that contains a question log is never git-mirrored or encrypted) |
- * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family: what `core`'s generic node doors refuse and leave out of a copy) |
+ * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family, the message family and the chat-root family: what `core`'s generic node doors refuse and leave out of a copy or a fold) |
  * | `nodesUsed` (an effect, several) | `analytics` (the usage record of a node read or written) |
  * | `nodesMoved` (an effect, several) | `tools/gh` (a committed move is mirrored into the memories' repositories) |
  * | `embeddingSpent` (an effect, optional) | `billing` (the usage unit of the platform's own embedding of a node) |
  * | `recordedCall` (an effect around a call, optional) | `team` (the use record of a host key's call) |
+ * | `sharedDataFields` (an answer, optional) | `platform` (the fields the host Agent's extraction specs declare memory-wide) |
  * | `urnKinds` (an answer, several) | `platform`, then `proj` (the kinds of thing a URN can name that each owns; a type word is claimed once, checked here at the start) |
  *
  * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
@@ -62,6 +63,7 @@ import { recordedKeyCall } from '../modules/team/lib/hostOperations/hostKey.js';
 import { platformUrnKindList } from '../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../modules/proj/lib/urnKinds.js';
 import { urnKindsByWord } from '../modules/core/lib/urnKinds.js';
+import { declaredMemoryWideFields } from '../modules/platform/lib/declaredMemoryWideFields.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { assertPersonMemoriesMayBeErased } from '../modules/core/controller/operations/erasePersonMemories.js';
@@ -102,7 +104,7 @@ provideAuthNeeds();
  * `core`'s slots (`core/needs.ts`). Required: the module above that can hold a memory against its removal, the one that
  * can hold it against a Git mirror or encryption, and the node families the modules above own. Effects: what follows a
  * node read or write, a committed move, an embedding's spend, and the use an App key's call makes of the key. An answer:
- * the kinds of thing a URN can name that the modules above own.
+ * the kinds of thing a URN can name that the modules above own, and the data fields everyone in a memory shares.
  */
 export function provideCoreNeeds(): void {
   coreNeeds.provide('beforeMemoryRemoved', 'platform', questionsBeforeMemoryRemoved);
@@ -114,6 +116,7 @@ export function provideCoreNeeds(): void {
   coreNeeds.provide('recordedCall', 'team', recordedKeyCall);
   coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
   coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
+  coreNeeds.provide('sharedDataFields', 'platform', declaredMemoryWideFields);
 }
 
 provideCoreNeeds();

@@ -14,7 +14,7 @@
  * |---|---|---|---|
  * | `beforeMemoryRemoved` | A memory's row is about to be hard-deleted or soft-deleted, directly or by its owner's cascade: does a module above hold it? | `platform` (a memory that contains a question) | **Refused.** The slot is required: the server does not start, and every removal of a memory throws. |
  * | `beforeMemoryReconfigured` | A memory is about to be given a Git mirror, or to be encrypted: does a module above hold it against that change? | `platform` (a memory that contains a question log) | **Refused.** The slot is required: the server does not start, and the two doors that ask throw. |
- * | `ownedNodeFamilies` | Which families of nodes do the modules above own, and what does each claim at `core`'s generic node doors? (see "Node families a module above owns" below) | `platform` (the boot-prompt family and the question family, in that order) | **Refused.** The slot is required: the server does not start, and every generic node door that asks throws. |
+ * | `ownedNodeFamilies` | Which families of nodes do the modules above own, and what does each claim at `core`'s generic node doors? (see "Node families a module above owns" below) | `platform` (the boot-prompt family, the question family, the message family and the chat-root family, in that order) | **Refused.** The slot is required: the server does not start, and every generic node door that asks throws. |
  *
  * **Why an empty slot refuses** (Holger, 2026-12-08, turn 137 of the discussion; the LOCAL review of hadron-server#6273):
  * `cor:dmo:140:04` refuses destroying a memory that holds a question log on every path, and no rule says a server
@@ -47,8 +47,8 @@
  * ## Node families a module above owns (decision D3 of the discussion, turns 026, 029 and 083)
  *
  * `core` owns nodes and its doors write any of them: create, update, move, merge, delete, restore, clone. A module
- * above can own a FAMILY of nodes, told apart by their role, that those generic doors must treat differently.
- * `core` does not know the families or their words. It knows two general claims a family can make, and asks every
+ * above can own a FAMILY of nodes, told apart by their role or their node type, that those generic doors must treat
+ * differently. `core` does not know the families or their words. It knows three general claims a family can make, and asks every
  * registered family at the place the claim applies; the functions `core`'s code calls are in
  * `lib/ownedNodeFamilies.ts`.
  *
@@ -56,12 +56,14 @@
  * |---|---|---|
  * | {@link OwnerWrittenNodes} | Only the owner's own operation writes such a node. A generic door never produces one, changes one, or turns one into another node; a copy leaves it out. | The compiled boot prompt, written only by a compile. |
  * | {@link KeptRecords} | Such a node is a record that stays where it is, with its history. A generic door never deletes, moves or merges one, nor edits or prunes its history; a copy leaves it out; and the family may reserve the addresses directly under one. | A question and a question log (a log's child addresses are its question codes). |
+ * | {@link OrderedBySeq} | Such a node's `seq` is an order only the family's own operation assigns. A generic door never sets or changes it, nor gives a node of the family a `seq`. | A chat message outside a Channel (its `seq` is the order of its conversation). |
  *
  * A family may also say how its rows are stored ({@link OwnedNodeFamily.asStored}), that `core`'s internal create
  * writes none of its nodes ({@link OwnedNodeFamily.refuseInternalCreate}), that a direct read of its nodes resolves
  * their includes and leaves their variables as written ({@link OwnedNodeFamily.readsWithVariablesAsWritten}), and how
  * a node captured in an older spelling of its kind is brought forward when it is restored
- * ({@link OwnedNodeFamily.broughtForward}).
+ * ({@link OwnedNodeFamily.broughtForward}), and which data keys of a source node a merge's fold onto one of its nodes
+ * leaves out ({@link OwnedNodeFamily.dataNotFoldedOnto}).
  *
  * **Why an empty slot refuses.** The reason is the one above: an absent module must not mean an absent check. Every
  * one of these is a refusal a door makes, or a filter that keeps rows out of a copy. A composition that fills
@@ -164,12 +166,35 @@
  *   two must not be told apart (cor:api:180:01, cor:api:140:02). Every `visibility` value of the thing is honoured
  *   (a PUBLIC Agent resolves for any caller). A fault is not an absence: it propagates unchanged (cor:api:260:01).
  *   `core` adds no error handling of its own: what the kind returns or throws is `resolveUrn`'s answer.
+ *
+ * ## Which data fields everyone in a memory shares (an answer)
+ *
+ * In a memory with several people (an `app` memory), its `data` node keeps each person's values under
+ * `users.<id>` and the values everyone shares flat (`lib/memoryDataView.ts`, #910). A flat field is shared when it is
+ * listed in the node's `memoryWideKeys`, or when the definition behind the memory declares it shared. `core` owns the
+ * layout and the view; the definition is a module above's.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `sharedDataFields` (one, optional) | Which flat fields of this memory's `data` node does the definition behind it declare shared by everyone? | `platform` (the fields the host Agent's extraction specs declare `memory.<field>`, while the memory's App has the Agent installed and licensed) | Its stated default: the empty set. |
+ *
+ * **Why the empty set is the default, and not a refusal.** The answer only WIDENS what a reader sees and where a
+ * write files a value: a field it names is read flat by everyone (a template's variables, a routing condition's
+ * operands) and filed flat by a chat turn. An empty answer shares nothing beyond `memoryWideKeys`, so every reader
+ * sees no more than a full server would show them, and a value is filed under its speaker: the narrower view, the
+ * same one a full server gives a memory whose App no longer has its Agent. A server composed without the module that
+ * owns the definition has no definition to read. A process that never loaded the composition is refused at the read.
+ *
+ * **What the filler can rely on, and must keep to:** it is called with the caller's client (no transaction) and the
+ * memory's row (`DataHostMemory`), only for a memory whose `data` node is laid out per person, and awaited. It reads
+ * and writes nothing else, and answers a set (empty when nothing is declared). What it throws reaches the caller.
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
 import type { V2UrnType } from '../../shared/lib/urn.js';
 import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
 import type { Context } from './api/graphql/schema/resolvers.helpers.js';
+import type { DataHostMemory } from './lib/memoryDataView.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -225,6 +250,25 @@ export interface OwnerWrittenNodes {
   ownerIsWriting(): boolean;
 }
 
+/** What a generic door is about to do that names or carries a node's `seq`. The family puts it into its refusal. */
+export type SeqWriteOp = 'create' | 'update' | 'restore';
+
+/** The nodes of a family whose `seq` is an order that only the family's own operation assigns. */
+export interface OrderedBySeq {
+  /**
+   * Judge a generic write of one node's `seq`, from the row at the target address (a soft-deleted row included; `null`
+   * or undefined where there is none), the node type the write names (undefined keeps the row's) and the `seq` it names
+   * (undefined: not named). Throws the family's refusal when the write would set or change the `seq` of such a node, or
+   * give one a `seq`. Reads nothing and answers at once.
+   */
+  refuseSeqWrite(
+    prior: { nodeType?: string | null; seq?: number | null } | null | undefined,
+    nextType: string | null | undefined,
+    seq: number | null | undefined,
+    op: SeqWriteOp,
+  ): void;
+}
+
 /** The nodes of a family that are records: they stay where they are, with their history. */
 export interface KeptRecords {
   /** Whether `role` marks one. */
@@ -247,6 +291,7 @@ export interface OwnedNodeFamily {
   readonly name: string;
   readonly ownerWritten?: OwnerWrittenNodes;
   readonly keptRecords?: KeptRecords;
+  readonly orderedBySeq?: OrderedBySeq;
   /**
    * The fields a write supplies, as the family's row will store them, for a writer that compares before it writes:
    * where the database stores a fixed value for the family's rows whatever a write supplies, a value the row never
@@ -272,6 +317,19 @@ export interface OwnedNodeFamily {
    * once; a restore asks it for the revision it writes back.
    */
   broughtForward?<T extends { nodeType?: string | null; role?: string | null }>(captured: T): T;
+  /**
+   * A merge of two memories folds a source node onto the target's node at the same address (the target keeps its
+   * fields; the source fills the gaps). The keys of the source's `data` that a fold onto `target`, a node of the
+   * family, must not carry: the fold leaves them out, and the target keeps its own. None for a node that is not of the
+   * family. Answers at once; a merge asks it for every node it folds.
+   */
+  dataNotFoldedOnto?(target: FoldTarget): readonly string[];
+}
+
+/** A node at the target of a merge's fold, as a family judges which of the source's data keys it takes. */
+export interface FoldTarget {
+  nodeType: string | null;
+  loc: string;
 }
 
 /** A node as a use of it is counted: its id, its address and its memory (the memory is named, not derived from the id). */
@@ -390,6 +448,10 @@ export interface CoreNeeds {
   // An answer: see "What a URN can name" above.
   /** The kinds of thing a URN can name that the filler's module owns. Answers at once; asked on every read of a kind. */
   urnKinds: Several<() => readonly UrnKind[]>;
+
+  // An answer: see "Which data fields everyone in a memory shares" above.
+  /** The flat `data` fields the definition behind `memory` declares shared by everyone; awaited. Default: none. */
+  sharedDataFields: (db: PrismaClient, memory: DataHostMemory) => Promise<ReadonlySet<string>>;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -401,4 +463,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   embeddingSpent: { otherwise: () => Promise.resolve() },
   recordedCall: { otherwise: (_db, _caller, _use, call) => call() },
   urnKinds: { several: true },
+  sharedDataFields: { otherwise: () => Promise.resolve(new Set<string>()) },
 });

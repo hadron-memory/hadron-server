@@ -169,6 +169,12 @@ coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
 coreNeeds.provide('urnKinds', 'platform', platformUrnKindList);
 coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
 
+// `core`'s answer slot `sharedDataFields`, under the composition's name. Loaded on the call, like the slots of a deletion:
+// the reads await it, and a module this file imports is evaluated before a test's mocks apply.
+const sharedFields = () => import('../../modules/platform/lib/declaredMemoryWideFields.js');
+
+coreNeeds.provide('sharedDataFields', 'platform', async (db, memory) => (await sharedFields()).declaredMemoryWideFields(db, memory));
+
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:
 // `core/lib/nodeTrackedFields.ts` imports nothing at run time, `platform/lib/workerReferenceError.ts` imports only

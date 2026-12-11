@@ -1,14 +1,13 @@
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
-import { assertNoGenericMessageSeqWrite } from '../../../../platform/lib/legacyMessageSeq.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
 import {
-  asStoredByFamily, assertGenericNodeWriteAllowed, assertNoKeptRecords, assertNoKeptRecordsAmong, assertNoOwnerWrittenNodes,
-  assertNotPlacedAtReservedLoc, isOwnerWrittenNode, ownerIsWritingNode,
+  asStoredByFamily, assertGenericNodeWriteAllowed, assertGenericSeqWriteAllowed, assertNoKeptRecords, assertNoKeptRecordsAmong,
+  assertNoOwnerWrittenNodes, assertNotPlacedAtReservedLoc, isOwnerWrittenNode, ownerIsWritingNode,
 } from '../../../lib/ownedNodeFamilies.js';
 import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentError, commentGovernedError } from '../../../lib/comments/index.js';
 import { commentIdsAmong, hardDeleteThreadsOfTargets, restoreThreadsOfTargets, softDeleteThreadsOfTargets } from '../../../lib/comments/lifecycle.js';
@@ -731,7 +730,7 @@ async function writeNodeCoreRaw(
       assertNotCommentWrite(existing?.nodeType, input.nodeType, mode === 'update' ? 'update' : 'create');
       // #2987 (V13) — a message outside a Channel (assertLocWritable above already refused one under a
       // Channel) keeps its seq: no generic write sets or changes it. A clone copies the source's seq to a new row.
-      if (!opts?.copiesSeq || existing) assertNoGenericMessageSeqWrite(existing, input.nodeType, input.seq, mode === 'update' ? 'update' : 'create');
+      if (!opts?.copiesSeq || existing) assertGenericSeqWriteAllowed(existing, input.nodeType, input.seq, mode === 'update' ? 'update' : 'create');
       // #2043 — the compiled-node guard: only a compile writes one. #5453 Ask 5: it asks nothing about the caller. A worker
       // session's write of a source or a rule is decided by the memory's write gate above, like any other node's, with no grant.
       assertGenericNodeWriteAllowed(existing, { nodeType: input.nodeType, role: normalizeRole(input.role) }, mode === 'update' ? 'update' : 'create');
@@ -1329,7 +1328,7 @@ async function writeNodeCoreRaw(
         // #1606 — the comment gate, re-checked under the lock with the row it guards.
         assertNotCommentWrite(current.nodeType, input.nodeType, 'update');
         // #2987 — re-checked under the lock with the row it guards, like the comment gate.
-        if (!opts?.copiesSeq) assertNoGenericMessageSeqWrite(current, input.nodeType, input.seq, 'update');
+        if (!opts?.copiesSeq) assertGenericSeqWriteAllowed(current, input.nodeType, input.seq, 'update');
         assertGenericNodeWriteAllowed(current, { nodeType: input.nodeType, role: normalizeRole(input.role) }, 'update');
         assertGovernedWrite(
           current,
@@ -1734,7 +1733,7 @@ async function writeNodeCoreRaw(
               // #2987 — the AUTHORITATIVE row, locked: a message tombstone that appeared after the unlocked probe is
               // still history, so no exemption applies (the clone exemption is for a loc with no row at all) and the
               // refusal comes before any snapshot or revival write (Beckett LOCAL delta 2, Rico P3).
-              assertNoGenericMessageSeqWrite(authoritative, input.nodeType, input.seq, 'create');
+              assertGenericSeqWriteAllowed(authoritative, input.nodeType, input.seq, 'create');
             }
             await enforceNodeSchemaOnWrite(
               tx, input.memoryId,
@@ -5272,7 +5271,7 @@ export const nodeMutations = {
       // surface, and no revision may turn a node into one (cor:dmo:110:04).
       assertNotCommentWrite(node.nodeType, (restoreFields as { nodeType?: string | null }).nodeType, 'restore');
       // #2987 — a revision restores a message's old seq verbatim: that is a reorder (security P2-2).
-      assertNoGenericMessageSeqWrite(node, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
+      assertGenericSeqWriteAllowed(node, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
       assertGenericNodeWriteAllowed(node, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
       assertGovernedWrite(
         node,
@@ -5385,7 +5384,7 @@ export const nodeMutations = {
         // The preflight checks above are useful fast refusals, but they cannot
         // protect a restore that waited behind a concurrent writer.
         assertNotCommentWrite(current.nodeType, (restoreFields as { nodeType?: string | null }).nodeType, 'restore');
-        assertNoGenericMessageSeqWrite(current, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
+        assertGenericSeqWriteAllowed(current, (restoreFields as { nodeType?: string | null }).nodeType, (restoreFields as { seq?: number | null }).seq, 'restore');
         assertGenericNodeWriteAllowed(current, restoreFields as { nodeType?: string | null; role?: string | null }, 'restore');
         assertGovernedWrite(
           current,

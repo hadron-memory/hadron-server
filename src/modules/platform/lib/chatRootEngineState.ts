@@ -8,6 +8,15 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { decryptNodeFields, encryptNodeFields, isAuthenticatedDataEnvelope, type MemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 import { chatDataObject } from './chatRootCounters.js';
 export const ENGINE_KEYS = ['conversationName', 'stageName', 'completedConversations', 'routeHistory', 'goalStack', 'lastOffTrackReason', 'lastOffTrackAt'] as const;
+/**
+ * #3501: the data keys of a source node that a merge's fold onto `target` leaves out. A collision keeps the target's
+ * operational identity, including its pre-fold legacy seed or absence: onto a chat root (a `record` at `chats:<name>`)
+ * the source's DATA may fill content gaps but must never become a later lazy engine seed on the surviving root, so its
+ * engine keys stay behind. None onto any other node.
+ */
+export function engineKeysNotFoldedOnto(target: { nodeType: string | null; loc: string }): readonly string[] {
+  return target.nodeType === 'record' && /^chats:[^:]+$/.test(target.loc) ? ENGINE_KEYS : [];
+}
 const MOVED = ['routeHistory', 'goalStack', 'lastOffTrackReason', 'lastOffTrackAt'] as const;
 const invalid = () => new GraphQLError('Chat state is unavailable.', { extensions: { code: 'CHAT_STATE_INVALID' } });
 /** Calendar validation without Date.parse rollover or database timezone conversion. */
