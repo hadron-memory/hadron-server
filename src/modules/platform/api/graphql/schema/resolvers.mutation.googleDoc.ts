@@ -5,7 +5,8 @@
  * are `platform`'s, and the memory layer imports nothing from the modules above it. The composed `Mutation` map
  * spreads this map; the field, its gates and its answers are unchanged.
  */
-import { type Context, getAccessibleMemoryIds, mapToolDriveFile, requireCallerIdentity, runOwnedEmailOperation } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, requireCallerIdentity } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { mapToolDriveFile, runOwnedEmailOperation } from './resolvers.helpers.connection.js';
 import { GraphQLError } from 'graphql';
 import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import type { ToolDriveFile } from '../../../lib/emailClient.js';

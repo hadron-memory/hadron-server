@@ -6,15 +6,15 @@
  * locks and the audit row are decided once, so the two surfaces cannot drift.
  */
 import { z } from 'zod';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { setAssetPublicLink } from '../lib/asset/publicLink.js';
-import { AssetUploadError } from '../controller/operations/beginAssetUpload.js';
-import type { AuthContext } from '../../auth/middleware/auth.js';
-import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { setAssetPublicLink } from '../../modules/core/lib/asset/publicLink.js';
+import { AssetUploadError } from '../../modules/core/controller/operations/beginAssetUpload.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import type { PrismaClient } from '../../generated/prisma/index.js';
+import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { GraphQLError } from 'graphql';
-import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
+import { mcpDelegatedPrincipal } from '../../modules/auth/mcp/requestSession.js';
 
 export const SHAPE_HADRON_SET_ASSET_PUBLIC_LINK = {
   asset: z.string().min(1).describe('The asset id.'),

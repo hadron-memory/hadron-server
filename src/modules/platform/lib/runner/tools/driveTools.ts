@@ -26,7 +26,7 @@
 
 import { GraphQLError } from 'graphql';
 import type { ToolDriveExport, ToolDriveFile } from '../../emailClient.js';
-import { runOwnedEmailOperation } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { runOwnedEmailOperation } from '../../../api/graphql/schema/resolvers.helpers.connection.js';
 import type { RunToolContext, RunToolDef } from './types.js';
 
 /** Core-side ceiling on exported text entering the model's context. */

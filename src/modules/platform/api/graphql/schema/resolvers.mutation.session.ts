@@ -107,14 +107,13 @@ import {
   resolveReadableAgentRef,
   requireOwnerOrOrgRole,
   resolveReadableNodeByLoc,
-  runOwnedEmailOperation,
   requireEmailConnection,
   ConnectionNotFoundError,
   type UsageEventInput,
   requireCallerIdentity,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
-import { mapToolCalendarEvent } from './resolvers.helpers.connection.js';
+import { mapToolCalendarEvent, runOwnedEmailOperation } from './resolvers.helpers.connection.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
 import { recordSessionOutcome as recordOutcome } from '../../../lib/sessionOutcome.js';
 import { consumeGrant, failOperation, loadLiveGrant, sameHold, type LoadedGrant } from '../../../../team/lib/hostOperations/launch.js';

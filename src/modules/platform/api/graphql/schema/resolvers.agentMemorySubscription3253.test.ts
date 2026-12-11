@@ -4,7 +4,8 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { requireAgentMemoryGrant, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAgentMemoryGrant } from './resolvers.mutation.agentMemory.js';
 import { getOrgReadableMemoryIds } from '../../../../core/lib/auth/orgReadableMemory.js';
 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));

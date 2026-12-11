@@ -113,6 +113,9 @@ import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/s
 import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
 import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
 import { compiledPromptQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.js';
+import { appMemoryQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.appMemory.js';
+import { agentMemoryMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.js';
+import { agentAssetQueries, agentAssetMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.agentAsset.js';
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
 import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
@@ -238,7 +241,9 @@ export const resolvers = {
     ...objectQueries,
     ...edgeQueries,
     ...assetQueries,
+    ...agentAssetQueries,
     ...memoryQueries,
+    ...appMemoryQueries,
     ...usageQueries,
     ...effectiveAccessQueries,
     ...globalSearchQueries,
@@ -317,7 +322,9 @@ export const resolvers = {
     ...connectionGrantMutations,
     ...importNodeMutations,
     ...assetMutations,
+    ...agentAssetMutations,
     ...memoryMutations,
+    ...agentMemoryMutations,
     ...gitMirrorMutations,
     ...memoryTransferMutations,
     ...appMemoryMutations,

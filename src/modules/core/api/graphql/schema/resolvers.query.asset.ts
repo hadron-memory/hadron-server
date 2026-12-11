@@ -1,8 +1,6 @@
 import { projectAuthContext } from '../../../../auth/lib/auth/principalProjection.js';
 // assetQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
 import { listMemoryAssets } from '../../../controller/operations/listMemoryAssets.js';
-import { listAgentAssets } from '../../../../platform/controller/operations/listAgentAssets.js';
-import { AssetUploadError } from '../../../controller/operations/beginAssetUpload.js';
 import { mintAssetDownloadUrl } from '../../../controller/operations/mintAssetDownloadUrl.js';
 import {
   listAssets,
@@ -10,44 +8,10 @@ import {
 } from '../../../controller/operations/listAssets.js';
 import {
   type Context,
-  resolveAssetTargetMemoryId,
-  requireReadableAgentForAssetOp,
 } from './resolvers.helpers.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 export const assetQueries = {
-    agentAssets: async (
-      _: unknown,
-      input: {
-        agentUrn: string;
-        mimeType?: string;
-        skip?: number;
-        count?: number;
-        includeDeleted?: boolean;
-      },
-      ctx: Context,
-    ) => {
-      if (!ctx.userId) throw unauthenticatedError();
-      // #876 (HIGH) — see memoryAssets below. This one resolves the target's
-      // private per-user holding memory (userMemoryOfAgentId + createdBy) and
-      // then filters `uploadedBy: caller.userId`, so every row is by
-      // construction identity-scoped to the target.
-      if (ctx.impersonation) throw forbiddenError();
-      // #1946: an Agent the caller can't read answers the op's own "agent not found".
-      await requireReadableAgentForAssetOp(ctx, input.agentUrn, () => new AssetUploadError('NOT_FOUND', 'agent not found'));
-      const result = await listAgentAssets(
-        ctx.db,
-        { userId: ctx.userId, appId: ctx.appId },
-        input,
-        resolveAssetTargetMemoryId,
-      );
-      return {
-        assets: result.assets,
-        total: result.total,
-        hasMore: result.hasMore,
-      };
-    },
-
     // v2 (spec 006): memory-addressed listing.
     memoryAssets: async (
       _: unknown,

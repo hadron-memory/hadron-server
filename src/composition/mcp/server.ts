@@ -89,13 +89,13 @@ import {
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
 import { registerCommentTools } from '../../modules/core/mcp/commentTools.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
-import { registerAssetTools } from '../../modules/core/mcp/assetTools.js';
+import { registerAssetTools } from './assetTools.js';
 import { signingSurfacePolicy, switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
 import { registerSigningTools } from '../../modules/core/mcp/signingTools.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
-import { registerScopeTools } from '../../modules/core/mcp/scopeTools.js';
+import { registerScopeTools } from './scopeTools.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
 import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';

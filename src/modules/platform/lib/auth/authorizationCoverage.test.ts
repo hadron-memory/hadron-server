@@ -25,8 +25,8 @@ const DIRECT = [
   ['resolvers.appRun.ts', 'createAgentWebhook'],
   ['resolvers.appRun.ts', 'rotateAgentWebhook'],
   ['resolvers.appRun.ts', 'updateAgentSchedule'], // #1643: persisted run-as identity edits are authority writes.
-  ['resolvers.mutation.memory.ts', 'addMemoryToAgent'],
-  ['resolvers.mutation.memory.ts', 'updateAgentMemoryRole'],
+  ['resolvers.mutation.agentMemory.ts', 'addMemoryToAgent'],
+  ['resolvers.mutation.agentMemory.ts', 'updateAgentMemoryRole'],
   ['resolvers.mutation.memory.ts', 'createMemorySubscription'],
   ['resolvers.mutation.memoryTransfer.ts', 'transferMemoryOwnership'],
   ['resolvers.impersonation.ts', 'startImpersonation'],
