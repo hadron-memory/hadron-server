@@ -1,7 +1,7 @@
-/** #3587/#6252: restore atomicity and historically minted retired nodes. Real Postgres throughout. */
+/** #3587/#6252: restore atomicity and retired nodes. Real Postgres throughout. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker } from '../../../../../shared/test/helpers.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
@@ -16,9 +16,6 @@ const rowOf = (loc: string) => db.node.findFirstOrThrow({ where: { memoryId, loc
 const revCount = () => db.node.count({ where: { memoryId, loc: { startsWith: 'revisions:rev-' } } });
 const save = async () => (await M.createRevision({}, { agentRef: agentId, description: 'pre' }, ctx)).revisionLoc as string;
 const restore = (revisionLoc: string, c: Context = ctx) => M.restoreRevision({}, { agentRef: agentId, revisionLoc }, c);
-const MINT = new Date('2026-01-01T00:00:00Z');
-// chk_node_mint_complete wants the mint record whole: a backfilled one (no revision) is the simplest legal shape.
-const mintedFields = { mintedAt: MINT, mintedByInfo: 'backfill' };
 async function refusal(p: Promise<unknown>) {
   try { await p; } catch (e: any) { return e; }
   throw new Error('expected a refusal');
@@ -35,10 +32,10 @@ beforeEach(async () => {
   memoryId = agent.systemMemoryId!;
 });
 
-describe('#6252 restore permits historically minted specs', () => {
-  it('#6252 restores a snapshot over historically minted retired specs', async () => {
-    await mk('specs:a', mintedFields);
-    await mk('specs:b', mintedFields);
+describe('#6252 restore permits retired specs', () => {
+  it('#6252 restores a snapshot over retired specs', async () => {
+    await mk('specs:a');
+    await mk('specs:b');
     const rev = await save();
     await db.node.updateMany({ where: { memoryId, loc: { in: ['specs:a', 'specs:b'] } }, data: { tags: ['superseded'], content: 'banner' } });
     await restore(rev);
@@ -52,13 +49,13 @@ describe('#6252 restore permits historically minted specs', () => {
 
 
 
-  it('P6 controls are not refused: never-minted retired, minted not retired, snapshot keeps superseded, omitted (tombstoned as today)', async () => {
-    await mk('specs:draft');                                   // retired but never minted: the stated limit
-    await mk('specs:live', mintedFields);              // minted, not retired now
-    await mk('specs:kept', { ...mintedFields, tags: ['superseded'] }); // the snapshot keeps the tag
+  it('P6 controls are not refused: retired, not retired, snapshot keeps superseded, omitted (tombstoned as today)', async () => {
+    await mk('specs:draft');                                   // retired
+    await mk('specs:live');              // not retired now
+    await mk('specs:kept', { tags: ['superseded'] }); // the snapshot keeps the tag
     const rev = await save();
     await db.node.updateMany({ where: { memoryId, loc: 'specs:draft' }, data: { tags: ['superseded'] } });
-    await mk('specs:omitted', { ...mintedFields, tags: ['superseded'] }); // retired, minted, not in the snapshot: deletion is unprotected (120:09)
+    await mk('specs:omitted', { tags: ['superseded'] }); // retired, not in the snapshot: deletion is unprotected (120:09)
     await restore(rev);
     expect((await rowOf('specs:draft')).tags).toEqual([]);
     expect((await rowOf('specs:live')).deletedAt).toBeNull();
@@ -66,9 +63,7 @@ describe('#6252 restore permits historically minted specs', () => {
     expect((await rowOf('specs:omitted')).deletedAt).not.toBeNull();
   });
 
-  it('keys on the node\'s own mint record, never the corpus (an unminted retired spec in a minted corpus restores)', async () => {
-    // A mint record elsewhere in the memory (#5063 re-key); 'specs:u' stays unminted.
-    await createMintMarker(db, memoryId, { mintedAt: MINT });
+  it('a retired spec restores', async () => {
     await mk('specs:u');
     const rev = await save();
     await db.node.updateMany({ where: { memoryId, loc: 'specs:u' }, data: { tags: ['superseded'] } });
@@ -77,7 +72,7 @@ describe('#6252 restore permits historically minted specs', () => {
   });
 
   it('matches superseded as a whole, case-sensitive tag', async () => {
-    await mk('specs:c', mintedFields);
+    await mk('specs:c');
     const rev = await save();
     await db.node.updateMany({ where: { memoryId, loc: 'specs:c' }, data: { tags: ['Superseded', 'superseded-by'] } });
     await restore(rev); // neither is the tag
@@ -112,7 +107,7 @@ describe('#6252 restore permits historically minted specs', () => {
   });
 
   it('a caller with no access to the Agent gets no RESTORE_WOULD_UNRETIRE_SPEC and no locs', async () => {
-    await mk('specs:z', mintedFields);
+    await mk('specs:z');
     const rev = await save();
     await db.node.updateMany({ where: { memoryId, loc: 'specs:z' }, data: { tags: ['superseded'] } });
     const other = await db.user.create({ data: { githubId: 3587002, githubUsername: 'unretire-outsider', roles: [] } });
@@ -133,7 +128,7 @@ describe('#3587 concurrency (two real connections)', () => {
 
 
   it('P3 (ancestor key held first, not a retirement): a bare holder of the ancestor key makes the restore queue, then it proceeds, no deadlock; the B-first retirement is P3b', async () => {
-    await mk('specs:p', mintedFields);
+    await mk('specs:p');
     await mk('specs:p:child');
     const rev = await save();
     let aPid = 0;
@@ -198,8 +193,8 @@ describe('#3587 concurrency (two real connections)', () => {
 
 
 describe('#3587 compiled boot prompt carve-out', () => {
-  it('a minted, retired compiled boot prompt is not a retirement the guard judges: restoring a snapshot that lacks the tag succeeds and leaves the row byte-identical (cor:agt:040:12)', async () => {
-    await mk('specs:cb', { nodeType: 'system', role: 'prompt.boot.compiled', ...mintedFields });
+  it('a retired compiled boot prompt is not a retirement the guard judges: restoring a snapshot that lacks the tag succeeds and leaves the row byte-identical (cor:agt:040:12)', async () => {
+    await mk('specs:cb', { nodeType: 'system', role: 'prompt.boot.compiled' });
     const rev = await save();
     await db.node.updateMany({ where: { memoryId, loc: 'specs:cb' }, data: { tags: ['superseded'] } });
     const before = await rowOf('specs:cb');

@@ -18,12 +18,8 @@ let dest: { id: string; urn: string };
 let userId: string;
 const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
 const bare = (m: { urn: string }, loc: string) => `hrn:node:${m.urn.replace(/^hrn:mem:/, '')}:${loc}`;
-/** createDbNode ignores mint fields, so a minted node is made by creating then stamping it. */
-const mk = async (memoryId: string, loc: string, opts: { content?: string; minted?: boolean } = {}) => {
-  const n = await createDbNode(db, { memoryId, loc, content: opts.content });
-  if (opts.minted) await db.node.update({ where: { id: n.id }, data: { mintedAt: new Date('2026-01-01T00:00:00Z'), mintedByInfo: 'test' } });
-  return n;
-};
+const mk = (memoryId: string, loc: string, opts: { content?: string } = {}) =>
+  createDbNode(db, { memoryId, loc, content: opts.content });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -55,7 +51,7 @@ const toDest = (rootId: string) => ({ sourceRef: rootId, targetMemoryRef: dest.i
 describe('#3581 the plan resolves a memory-qualified link to a moved node exactly as the real move', () => {
   // A cross-memory move is the only one that reports link warnings. A link spelled `<org>:<src memory>:<loc>` names the
   // node's OLD address; an ordinary move no longer creates an alias for it.
-  it('N11/N13 an UNMINTED moved node leaves no alias: its old qualified address is MISSING in plan and move', async () => {
+  it('N11/N13 a moved node leaves no alias: its old qualified address is MISSING in plan and move', async () => {
     const root = await mk(src.id, 'a', { content: `[[${bareMem(src)}:a:b]]` });
     await mk(src.id, 'a:b');
     const { plan, real } = await planThenMove(toDest(root.id));
@@ -63,33 +59,19 @@ describe('#3581 the plan resolves a memory-qualified link to a moved node exactl
     expect(brief(plan)).toEqual(brief(real));
   });
 
-  it('N13 a historical mint record leaves no alias in plan or move', async () => {
-    const root = await mk(src.id, 'a', { content: `[[${bareMem(src)}:a:b]]` });
-    await mk(src.id, 'a:b', { minted: true });
+  it('N13 the same through a HISTORICAL memory prefix (the source memory was renamed): the old address is MISSING', async () => {
+    const old = 'proj3581:before-rename';
+    await recordUrnRename(db, { entityType: 'MEMORY', entityId: src.id, oldUrn: old, newUrn: bareMem(src) });
+    const root = await mk(src.id, 'a', { content: `[[${old}:a:b]]` });
+    await mk(src.id, 'a:b');
     const { plan, real } = await planThenMove(toDest(root.id));
-    expect(brief(real)).toEqual([`${bareMem(src)}:a:b:MISSING`]);
+    expect(brief(real)).toEqual([`${old}:a:b:MISSING`]);
     expect(brief(plan)).toEqual(brief(real));
-  });
-
-  it('N13 the same through a HISTORICAL memory prefix (the source memory was renamed): both old mint states are MISSING', async () => {
-    for (const minted of [false, true]) {
-      await cleanDb(db);
-      userId = (await db.user.create({ data: { githubId: 3581, githubUsername: 'plan3581', roles: ['ADMIN'] } })).id;
-      src = (await createDbOrgAndGraph(db, { orgName: 'proj3581', graphName: 'src', visibility: 'PUBLIC' })).graph;
-      dest = (await createDbOrgAndGraph(db, { orgName: 'projd3581', graphName: 'dest', visibility: 'PUBLIC' })).graph;
-      const old = 'proj3581:before-rename';
-      await recordUrnRename(db, { entityType: 'MEMORY', entityId: src.id, oldUrn: old, newUrn: bareMem(src) });
-      const root = await mk(src.id, 'a', { content: `[[${old}:a:b]]` });
-      await mk(src.id, 'a:b', { minted });
-      const { plan, real } = await planThenMove(toDest(root.id));
-      expect(brief(real), `minted=${minted}`).toEqual([`${old}:a:b:MISSING`]);
-      expect(brief(plan), `minted=${minted}`).toEqual(brief(real));
-    }
   });
 
   it('N12 a moved node\'s PROSPECTIVE address wins over an older alias to another node: RETARGETED in plan and move', async () => {
     // X once lived at dest:a:b and moved to the source, leaving an alias `<dest>:a:b` -> X. The moved child lands on dest:a:b.
-    const x = await mk(dest.id, 'a:b', { minted: true });
+    const x = await mk(dest.id, 'a:b');
     await M.moveNode(null, { sourceRef: x.id, targetUrn: bare(src, 'xout') }, ctx());
     await recordUrnRename(db, { entityType: 'NODE', entityId: x.id, oldUrn: `${bareMem(dest)}:a:b`, newUrn: bare(src, 'xout') });
     const root = await mk(src.id, 'a', { content: `[[${bareMem(dest)}:a:b]]` });
@@ -104,7 +86,7 @@ describe('#3581 the plan resolves a memory-qualified link to a moved node exactl
     // the destination's own old-prefix spellings. The moved child's id is reported under the destination, not the source.
     await recordUrnRename(db, { entityType: 'MEMORY', entityId: dest.id, oldUrn: bareMem(src), newUrn: bareMem(dest) });
     const root = await mk(src.id, 'a', { content: '[[a:b]]' });
-    await mk(src.id, 'a:b', { minted: true });
+    await mk(src.id, 'a:b');
     const { plan, real } = await planThenMove({ sourceRef: root.id, targetUrn: bare(dest, 'z') });
     expect(brief(real)).toEqual(['a:b:MISSING']);
     expect(brief(plan)).toEqual(brief(real));
@@ -130,11 +112,11 @@ describe('#3581 the plan resolves a memory-qualified link to a moved node exactl
   });
 
   it('a reused address is missing after moving without a new alias, in plan and move', async () => {
-    const earlier = await mk(src.id, 'a:b', { minted: true });
+    const earlier = await mk(src.id, 'a:b');
     await M.moveNode(null, { sourceRef: earlier.id, targetUrn: bare(src, 'xout') }, ctx());
     await recordUrnRename(db, { entityType: 'NODE', entityId: earlier.id, oldUrn: `${bareMem(src)}:a:b`, newUrn: bare(src, 'xout') });
     const root = await mk(src.id, 'a', { content: `[[${bareMem(src)}:a:b]]` });
-    await mk(src.id, 'a:b', { minted: true });
+    await mk(src.id, 'a:b');
     const { plan, real } = await planThenMove(toDest(root.id));
     expect(brief(real)).toEqual([`${bareMem(src)}:a:b:MISSING`]);
     expect(brief(plan)).toEqual(brief(real));

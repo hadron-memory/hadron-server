@@ -53,8 +53,8 @@ beforeEach(async () => {
 });
 
 describe('searchReplaceInSpecNodes', () => {
-  it('#6252 replaces specs with retained mint records', async () => {
-    const spec = await node('pas:010:01', { mintedAt: new Date(), mintedByInfo: 'legacy' });
+  it('#6252 replaces specs', async () => {
+    const spec = await node('pas:010:01');
     const preview = await call(request([spec.id]));
     expect(preview).toMatchObject({ nodesSelected: 1, nodesScanned: 1, nodesSkipped: 0, nodesChanged: 1, totalReplacements: 2 });
     const applied = await call(request([spec.id], { dryRun: false, expectedPlan: preview.plan }));
@@ -112,7 +112,7 @@ describe('searchReplaceInSpecNodes', () => {
     expect(await db.nodeRevision.count({ where: { nodeId: spec.id } })).toBe(0);
   });
 
-  it('refuses content drift but ignores retained mint records after preview', async () => {
+  it('refuses content drift after preview', async () => {
     const spec = await node('pas:010:01');
     const preview = await call(request([spec.id]));
     await db.node.update({ where: { id: spec.id }, data: { content: 'cat revised' } });
@@ -122,7 +122,6 @@ describe('searchReplaceInSpecNodes', () => {
 
     await resolvers.Query.node({}, { ref: spec.id, raw: true }, ctx());
     const fresh = await call(request([spec.id]));
-    await db.node.update({ where: { id: spec.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
     await expect(call(request([spec.id], { dryRun: false, expectedPlan: fresh.plan }))).resolves.toBeTruthy();
     expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('dog revised');
   });
@@ -264,7 +263,7 @@ describe('searchReplaceInSpecNodes', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('dog dog scatter');
   }, 20_000);
 
-  it('accepts historical mint records, rejects mixed corpora, and the generic door still skips specs', async () => {
+  it('accepts a node of a non-draft memory, rejects mixed corpora, and the generic door still skips specs', async () => {
     const spec = await node('pas:010:01');
     const minted = await memory('minted', false);
     const outside = await node('pas:020:01', {}, minted.id);
@@ -274,9 +273,6 @@ describe('searchReplaceInSpecNodes', () => {
         message: 'Every selected node must belong to the chosen memory.',
         extensions: { code: 'SEARCH_REPLACE_MIXED_CORPUS' },
       });
-    // #1591: per node. An unminted node in any memory is a draft; a minted one is not.
-    await expect(call(request([outside.id], { memoryRef: minted.id }))).resolves.toBeTruthy();
-    await db.node.update({ where: { id: outside.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
     await expect(call(request([outside.id], { memoryRef: minted.id }))).resolves.toBeTruthy();
     const generic = await resolvers.Mutation.searchReplaceInNodes(null, {
       input: { nodeRefs: [spec.id], oldText: 'cat', newText: 'dog', fields: ['content'], dryRun: true },

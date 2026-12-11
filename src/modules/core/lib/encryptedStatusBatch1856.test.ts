@@ -34,8 +34,6 @@ const ids: Record<string, string> = {};
 async function mk(key: string, memoryId: string) {
   ids[key] = (await db.node.create({ data: { id: generateId(), memoryId, loc: key, name: `T ${key}`, content: `B ${key}` } })).id;
 }
-const mint = (key: string) =>
-  db.node.update({ where: { id: ids[key] }, data: { mintedAt: new Date('2026-10-01T00:00:00Z'), mintedBy: admin.id, mintedRevNo: 1, mintedHash: `h-${key}` } });
 
 /** A parent as a list projection hands it over: the full row, or the row without memoryId. */
 async function parent(key: string, withMemoryId = true): Promise<Row> {
@@ -60,7 +58,6 @@ async function fixture() {
   await mk('retained2', secret.id);
   for (const k of ['approved', 'superseded', 'retained', 'retained2']) await M.approveNode(null, { nodeRef: ids[k] }, as());
   await M.updateNode(null, { input: { ref: ids.superseded, content: 'moved on' } }, as());
-  for (const k of ['approved', 'retained', 'retained2']) await mint(k);
   // Encrypt after the records exist: the columns are RETAINED, and must not show.
   await db.memory.update({ where: { id: secret.id }, data: { isEncrypted: true, vectorIndexEnabled: false } });
   return [

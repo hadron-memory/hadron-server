@@ -23,7 +23,7 @@ let mem: { id: string; urn: string };
 let other: { id: string; urn: string };
 const ctx = (): Context => ({ db, userId: mover.id, roles: ['ADMIN'] });
 const node = (memoryId: string, loc: string) => db.node.create({
-  data: { id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}`, mintedAt: new Date(), mintedByInfo: 'test' },
+  data: { id: generateId(), memoryId, loc, name: loc, content: `body of ${loc}` },
 });
 const flag = async (id: string) => (await db.edge.findUniqueOrThrow({ where: { id } })).locAuthored;
 const nodeUrn = (m: { urn: string }, loc: string) => `hrn:node:${m.urn}:${loc}`;

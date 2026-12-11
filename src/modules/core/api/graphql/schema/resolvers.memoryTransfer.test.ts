@@ -441,9 +441,8 @@ describe('transferMemoryOwnership', () => {
     expect(await db.channel.findUniqueOrThrow({ where: { id: channel.id } })).toMatchObject({ deletedAt: expect.any(Date) });
   });
 
-  it('transfers a memory with retained mint records before erasure', async () => {
+  it('transfers a memory holding a spec-tagged node before erasure', async () => {
     await db.orgMember.create({ data: { id: generateId(), organizationId: org.id, userId: receiver.id, role: 'OWNER' } });
-    await db.node.update({ where: { id: node.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
     await db.node.update({ where: { id: node.id }, data: { tags: ['spec'] } });
     expect((await db.memory.findUniqueOrThrow({ where: { id: memory.id } })).ownerUserId).toBe(owner.id);
 
@@ -456,8 +455,6 @@ describe('transferMemoryOwnership', () => {
       organizationId: org.id, ownerUserId: null,
       urn: preview.newUrn, legacyUrn: memory.urn,
     });
-    expect((await db.node.aggregate({ where: { memoryId: memory.id }, _max: { mintedAt: true } }))._max.mintedAt)
-      .toBeInstanceOf(Date);
     expect((await resolveNodeRef(db, `hrn:node:${memory.urn}:${node.loc}`)).id).toBe(node.id);
   });
 

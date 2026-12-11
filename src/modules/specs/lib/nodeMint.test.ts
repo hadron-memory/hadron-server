@@ -1,7 +1,5 @@
-/** Historical mint backfill and bulk approval compatibility after #6252. */
+/** Bulk approval after #6252. The #1591 backfill replay left with the mint columns (#6254). */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'fs';
-import { fileURLToPath } from 'url';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, seedRootNode } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -43,75 +41,12 @@ beforeEach(async () => {
   await seedRootNode(db, memory.id, 'specs');
 });
 
-
-
-
-
-describe('#6252 approveMemoryNodes includes historical mint records', () => {
+describe('#6252 approveMemoryNodes approves every eligible node', () => {
   it('approves every eligible live node', async () => {
-    const minted = await spec('pas:010', { mintedAt: new Date(), mintedByInfo: 'test', mintedRevNo: 1, mintedHash: 'h' });
+    const first = await spec('pas:010');
     await spec('pas:020');
     const result = await approveAll();
     expect(result.approved.map((r: { loc: string }) => r.loc).sort()).toEqual(['pas:010', 'pas:020', 'specs']);
-    expect((await rowOf(minted.id)).approvedRevNo).not.toBeNull();
-  });
-});
-
-
-
-
-
-
-
-describe('the #1591 backfill migration', () => {
-  /** The migration's UPDATE statements, run against seeded rows. */
-  const backfill = async () => {
-    const sql = readFileSync(
-      fileURLToPath(new URL('../../../../prisma/migrations/20261001030000_node_minting/migration.sql', import.meta.url)),
-      'utf8',
-    );
-    const statements = sql.split(';').map((s) => s.replace(/--[^\n]*\n/g, '').trim()).filter((s) => s.startsWith('UPDATE'));
-    expect(statements).toHaveLength(2);
-    for (const statement of statements) await db.$executeRawUnsafe(statement);
-  };
-
-  it('mints a never-draft memory at creation, a stamped corpus at its mint, and leaves an unminted draft alone', async () => {
-    // #5063 PR 2 dropped the three legacy columns this migration reads. Rebuild that historical shape on
-    // this worker's own database for the test (the migration's statements are unqualified and read
-    // `memories`), set the stamps by raw SQL, and drop the columns again afterwards.
-    await db.$executeRawUnsafe(`ALTER TABLE memories ADD COLUMN corpus_draft BOOLEAN NOT NULL DEFAULT false,
-      ADD COLUMN corpus_minted_at TIMESTAMP(3), ADD COLUMN corpus_minted_by TEXT`);
-    try {
-      const created = new Date('2026-01-01T00:00:00.000Z');
-      const stampedAt = new Date('2026-06-01T00:00:00.000Z');
-      const plain = await spec('pas:010', { createdAt: created });
-      const stamped = await db.memory.create({ data: {
-        id: generateId(), organizationId: org.id, urn: `${org.urn}:stamped`, name: 'stamped', class: 'knowledge', visibility: 'ORGANIZATION',
-      } });
-      await db.$executeRaw`UPDATE memories SET corpus_minted_at = '2026-06-01 00:00:00', corpus_minted_by = ${admin.id} WHERE id = ${stamped.id}`;
-      const early = await db.node.create({ data: { id: generateId(), memoryId: stamped.id, loc: 'a', name: 'a', createdAt: created } });
-      const late = await db.node.create({ data: { id: generateId(), memoryId: stamped.id, loc: 'b', name: 'b', createdAt: new Date('2026-07-01T00:00:00.000Z') } });
-      const byClient = await db.memory.create({ data: {
-        id: generateId(), organizationId: org.id, urn: `${org.urn}:by-client`, name: 'by-client', class: 'knowledge', visibility: 'ORGANIZATION',
-      } });
-      await db.$executeRaw`UPDATE memories SET corpus_minted_at = '2026-06-01 00:00:00', corpus_minted_by = 'github:someone' WHERE id = ${byClient.id}`;
-      const clientNode = await db.node.create({ data: { id: generateId(), memoryId: byClient.id, loc: 'a', name: 'a' } });
-      const draft = await db.memory.create({ data: {
-        id: generateId(), organizationId: org.id, urn: `${org.urn}:draft`, name: 'draft', class: 'knowledge', visibility: 'ORGANIZATION',
-      } });
-      await db.$executeRaw`UPDATE memories SET corpus_draft = true WHERE id = ${draft.id}`;
-      const drafted = await db.node.create({ data: { id: generateId(), memoryId: draft.id, loc: 'a', name: 'a' } });
-
-      await backfill();
-
-      expect(await rowOf(plain.id)).toMatchObject({ mintedAt: created, mintedByInfo: 'backfill', mintedBy: null, mintedRevNo: null, mintedHash: null });
-      expect(await rowOf(early.id)).toMatchObject({ mintedAt: stampedAt, mintedBy: admin.id, mintedByInfo: null });
-      // Added after the corpus was minted: permanent from its creation.
-      expect((await rowOf(late.id)).mintedAt).toEqual(new Date('2026-07-01T00:00:00.000Z'));
-      expect(await rowOf(clientNode.id)).toMatchObject({ mintedBy: null, mintedByInfo: 'github:someone' });
-      expect((await rowOf(drafted.id)).mintedAt).toBeNull();
-    } finally {
-      await db.$executeRawUnsafe('ALTER TABLE memories DROP COLUMN corpus_draft, DROP COLUMN corpus_minted_at, DROP COLUMN corpus_minted_by');
-    }
+    expect((await rowOf(first.id)).approvedRevNo).not.toBeNull();
   });
 });

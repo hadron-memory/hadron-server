@@ -17,7 +17,7 @@
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb, createMintMarker } from '../../../shared/test/helpers.js';
+import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { ensureChannelWithRoot } from './channels.js';
@@ -429,7 +429,7 @@ describe('protection (S4)', () => {
 
 
 
-  it('can archive a structural spec tombstoned before its corpus was minted', async () => {
+  it('can archive a tombstoned structural spec', async () => {
     const channels = await Q.channels(null, { filter: { memoryRef: appMem.urn } }, ctx(admin.id));
     const channel = channels.items.find((item: { loc: string }) => item.loc === 'chats:team')!;
     const oldMessages = await db.node.findUniqueOrThrow({
@@ -439,7 +439,6 @@ describe('protection (S4)', () => {
     await db.node.update({ where: { id: oldMessages.id }, data: {
       tags: ['spec'], deletedAt: new Date('2026-08-31T00:00:00Z'),
     } });
-    await createMintMarker(db, appMem.id, { mintedAt: new Date('2026-09-01T00:00:00Z') });
 
     await ensureChannelWithRoot(db, {
       memoryId: appMem.id, loc: 'chats:team', name: 'team', createdBy: admin.id,

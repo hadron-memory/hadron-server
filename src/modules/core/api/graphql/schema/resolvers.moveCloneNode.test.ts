@@ -275,22 +275,17 @@ describe('moveNode (#564)', () => {
 
   it('classifies relative links through source and destination aliases (#1392)', async () => {
     // Seed aliases recorded before mint removal; moves themselves no longer create them.
-    const mintInDb = (id: string) => db.node.update({ where: { id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
     const sourceAliasTarget = await createDbNode(db, { loc: 'old-source', memoryId: memA.id });
-    await mintInDb(sourceAliasTarget.id);
     await db.urnAlias.create({ data: { urn: urnA('old-source').replace('hrn:node:', ''), entityType: 'NODE', entityId: sourceAliasTarget.id, reason: 'RENAME' } });
     await M.moveNode(null, { sourceRef: sourceAliasTarget.id, targetUrn: urnA('new-source') }, asUser());
     const destinationAliasTarget = await createDbNode(db, { loc: 'old-dest', memoryId: memB.id });
-    await mintInDb(destinationAliasTarget.id);
     await db.urnAlias.create({ data: { urn: urnB('old-dest').replace('hrn:node:', ''), entityType: 'NODE', entityId: destinationAliasTarget.id, reason: 'RENAME' } });
     await M.moveNode(null, { sourceRef: destinationAliasTarget.id, targetUrn: urnB('new-dest') }, asUser());
     await createDbNode(db, { loc: 'old-dest', memoryId: memA.id });
     const firstAmbiguous = await createDbNode(db, { loc: 'old-ambiguous', memoryId: memB.id });
-    await mintInDb(firstAmbiguous.id);
     await db.urnAlias.create({ data: { urn: urnB('old-ambiguous').replace('hrn:node:', ''), entityType: 'NODE', entityId: firstAmbiguous.id, reason: 'RENAME' } });
     await M.moveNode(null, { sourceRef: firstAmbiguous.id, targetUrn: urnB('new-ambiguous-1') }, asUser());
     const secondAmbiguous = await createDbNode(db, { loc: 'old-ambiguous', memoryId: memB.id });
-    await mintInDb(secondAmbiguous.id);
     await db.urnAlias.create({ data: { urn: urnB('old-ambiguous').replace('hrn:node:', ''), entityType: 'NODE', entityId: secondAmbiguous.id, reason: 'RENAME' } });
     await M.moveNode(null, { sourceRef: secondAmbiguous.id, targetUrn: urnB('new-ambiguous-2') }, asUser());
     await createDbNode(db, { loc: 'old-ambiguous', memoryId: memA.id });

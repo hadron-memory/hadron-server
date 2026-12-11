@@ -59,7 +59,6 @@ async function richNode(memoryId: string) {
       authorshipKind: 'HUMAN', authoredByHuman: rig.alice, authoredAt: new Date(),
       createdBy: rig.alice, updatedBy: rig.alice, updatedByUserId: rig.alice,
       approvedRevNo: 1, approvedBy: rig.alice, approvedByInfo: 'alice', approvedAt: new Date(), approvalHash: 'h1',
-      mintedAt: new Date(), mintedBy: rig.alice, mintedByInfo: 'alice', mintedRevNo: 1, mintedHash: 'h1',
     } as never,
   });
   await db.edge.create({ data: { id: generateId(), memoryId, sourceId: n.id, targetId: target.id, name: 'relates_to', loc: 'e1' } as never });

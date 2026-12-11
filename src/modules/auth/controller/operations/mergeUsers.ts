@@ -36,7 +36,6 @@ export const DIRECT_USER_REFERENCES: ReadonlyArray<readonly [string, string] | r
   // #1591: the approval of record on the live node (no FK, so nothing
   // else would carry it). The revision-row copy is rewritten above.
   ['nodes', 'approved_by'],
-  ['nodes', 'minted_by'],
   // #1705: a task's owner and assignee are authorization identities
   // (cor:agt:050:08/:09), so they follow the merged person.
   // agent_team_events' actor / acknowledger ids are deliberately NOT

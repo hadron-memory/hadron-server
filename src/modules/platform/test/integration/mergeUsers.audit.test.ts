@@ -339,8 +339,6 @@ describe('mergeUsers audit actor registry', () => {
   // `minted_by` / `validate_by` look like actor columns and are not. Each is classified here by what it holds;
   // a new column of either name fails until it is classified too.
   const MINTED_VALIDATE_BY_CLASSIFICATION: Readonly<Record<string, string>> = {
-    // The node's mint attribution: a User.id, rewritten by DIRECT_USER_REFERENCES.
-    'nodes.minted_by': 'user-id: follows the survivor',
     // ctx.userId ?? ctx.clientId ?? 'unknown' — mixed User / client / sentinel provenance, no FK, no authority
     // consumer. Issuance history; R204 leaves it where it was written.
     'action_tickets.minted_by': 'mixed provenance: preserved',

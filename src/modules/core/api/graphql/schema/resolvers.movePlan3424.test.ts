@@ -261,7 +261,6 @@ describe('planNodeMove #3424', () => {
     const dest = (await createDbOrgAndGraph(db, { orgName: 'dest3424', graphName: 'dest', visibility: 'PUBLIC' })).graph;
     await db.urnAlias.create({ data: { entityType: 'MEMORY', entityId: dest.id, urn: memory.urn, reason: 'RENAME' } });
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a', content: '[[a]]' });
-    await db.node.update({ where: { id: root.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
     const args = { sourceRef: root.id, targetUrn: `hrn:node:${dest.urn}:z` };
     const plan = await M.planNodeMove(null, args, context());
     expect(await db.urnAlias.count({ where: { entityType: 'NODE', entityId: root.id } })).toBe(0);

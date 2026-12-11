@@ -2832,11 +2832,10 @@ describe('#1477 Git placeholder marker', () => {
     expect(await stored()).toMatchObject({ role: 'spec.rule', content: null, isPlaceholder: true });
   });
 
-  it('#6252 honors a placeholder marker on a node with a historical mint record', async () => {
+  it('#6252 honors a placeholder marker on an existing spec node', async () => {
     const id = generateId();
     await db.node.create({ data: {
       id, memoryId: dbGraphId, loc: 'pas:010:01', name: 'Published', role: 'spec', ownerRepo: 'test/repo',
-      mintedAt: new Date(), mintedByInfo: 'test',
     } });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
@@ -2954,10 +2953,9 @@ describe('#6252 — git sync with historical mint records', () => {
     expect(await db.node.findUniqueOrThrow({ where: { id: noteId } })).toMatchObject({ loc: 'pas:010' });
   });
 
-  it("#6252 a repo rename with a historical mint record creates no node alias", async () => {
+  it("#6252 a repo rename creates no node alias", async () => {
     const specId = 'aaaa146800000000000000000000000005';
-    // #1591: a minted node's old address is published, so its rename leaves an alias.
-    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo', mintedAt: new Date(), mintedByInfo: 'test' } });
+    await db.node.create({ data: { id: specId, memoryId: dbGraphId, loc: 'pas:010', name: 'spec', tags: ['spec'], ownerRepo: 'test/repo' } });
     writeFrontmatterNode(join(repoRoot(), 'pas:099.md'), { id: specId, name: 'spec', tags: ['spec'] }, 'Rule text.');
     expect((await syncGraphFromGithub(makeGraph())).error).toBeUndefined();
     expect(await db.node.findUniqueOrThrow({ where: { id: specId } })).toMatchObject({ loc: 'pas:099' });

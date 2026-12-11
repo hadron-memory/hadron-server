@@ -77,14 +77,13 @@ describe('reserveSpecCitation (#1450)', () => {
     expect(await reserve(draft.id, 'pas:010:02', 'Consent')).toMatchObject({ name: 'Consent', isPlaceholder: true });
   });
 
-  it('reserves in any memory, unminted, even one with minted nodes (#1591)', async () => {
-    const published = await db.node.create({ data: {
+  it('reserves in any memory, even one with other spec nodes (#1591)', async () => {
+    await db.node.create({ data: {
       id: generateId(), memoryId: minted.id, loc: 'cor:010', name: 'cor:010', content: 'Body.', role: 'spec',
-      nodeType: 'info', mintedAt: new Date(), mintedByInfo: 'test',
+      nodeType: 'info',
     } });
     const reserved = await reserve(minted.id, 'cor:010:01');
-    expect(await db.node.findUniqueOrThrow({ where: { id: reserved.id } })).toMatchObject({ isPlaceholder: true, mintedAt: null });
-    expect((await db.node.findUniqueOrThrow({ where: { id: published.id } })).mintedAt).not.toBeNull();
+    expect(await db.node.findUniqueOrThrow({ where: { id: reserved.id } })).toMatchObject({ isPlaceholder: true });
   });
 
   it('does not reveal a memory\'s draft state to a caller who cannot write it', async () => {
@@ -140,16 +139,13 @@ describe('a placeholder becomes a real spec when its content is written (#1450)'
 });
 
 describe('placeholders may live in any memory (#1591; was draft-only, @codex P1 on #1452)', () => {
-  // A placeholder is an unminted node, and any memory's mint refuses while one
-  // remains, so moving, copying or merging it publishes nothing.
-  it('moves a placeholder, or a subtree carrying one, into a memory with minted nodes, still a placeholder', async () => {
-    await db.node.updateMany({ where: { memoryId: minted.id }, data: { mintedAt: new Date(), mintedByInfo: 'test' } });
+  it('moves a placeholder, or a subtree carrying one, into another memory, still a placeholder', async () => {
     const reserved = await reserve(draft.id, 'pas:050:01');
     await resolvers.Mutation.moveNode(null, {
       sourceRef: reserved.id, targetUrn: `hrn:node:${minted.urn}:pas:050:01`,
     }, as(admin.id));
     expect(await db.node.findUniqueOrThrow({ where: { id: reserved.id } }))
-      .toMatchObject({ memoryId: minted.id, isPlaceholder: true, mintedAt: null });
+      .toMatchObject({ memoryId: minted.id, isPlaceholder: true });
 
     const parent = await resolvers.Mutation.createSpecNode(null, {
       input: { memoryRef: draft.id, loc: 'pas:060', name: 'Feature', role: 'spec', nodeType: 'info', content: 'Body.' },
@@ -161,11 +157,11 @@ describe('placeholders may live in any memory (#1591; was draft-only, @codex P1 
 });
 
 describe('copies and merges keep a placeholder a placeholder (#1591; was refused, @codex P1 on #1452)', () => {
-  it('clones a memory with a placeholder; the copy is an unminted placeholder', async () => {
+  it('clones a memory with a placeholder; the copy is a placeholder', async () => {
     await reserve(draft.id, 'pas:080:01');
     const clone = await resolvers.Mutation.cloneMemory(null, { ref: draft.id, targetUrn: `hrn:mem:${org.urn}:specs-copy` }, as(admin.id));
     expect(await db.node.findFirstOrThrow({ where: { memoryId: clone.id, loc: 'pas:080:01' } }))
-      .toMatchObject({ isPlaceholder: true, mintedAt: null });
+      .toMatchObject({ isPlaceholder: true });
   });
 
   it('extracts a subtree containing a placeholder; the copy is a placeholder', async () => {
