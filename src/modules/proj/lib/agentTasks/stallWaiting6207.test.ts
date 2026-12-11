@@ -54,6 +54,7 @@ let mia: { id: string };
 let ada: { id: string };
 let anne: { id: string };
 let rook: { id: string };
+let project: { id: string };
 
 const asWorker = (w: { id: string }, fn: () => Promise<any>): Promise<any> =>
   runAsActor({ workerId: w.id, agentId }, fn);
@@ -74,6 +75,10 @@ beforeEach(async () => {
   ada = await worker('Ada');
   anne = await worker('Anne');
   rook = await worker('Rook');
+  project = await db.agentTask.create({
+    data: { appId: app.id, title: 'Project', createdAt: at('09:00'), ownerWorkerId: ada.id, assigneeWorkerId: rook.id, assignedAt: at('09:00'), status: 'started', startedAt: at('09:00') },
+    select: { id: true },
+  });
 });
 
 type TaskData = Record<string, unknown>;
@@ -82,9 +87,13 @@ async function task(data: TaskData) {
   return db.agentTask.create({ data: { appId: app.id, title: 'T', createdAt: at('09:00'), ...data }, select: { id: true } });
 }
 
-/** Anne's started task, owned by Ada, on the scenario clock. */
+/**
+ * Anne's started task, owned by Ada, on the scenario clock: a child of Rook's project, because every top-level task is a
+ * project (agent-task-project-marker-invariants.sql) and a project is already exempt from no-progress (#5915). So the
+ * waiting mark is the only exemption in play.
+ */
 const startedByAnne = (startedAt: string, extra: TaskData = {}) =>
-  task({ ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at('09:30'), createdAt: at('09:30'), status: 'started', startedAt: at(startedAt), ...extra });
+  task({ parentTaskId: project.id, ownerWorkerId: ada.id, assigneeWorkerId: anne.id, assignedAt: at('09:30'), createdAt: at('09:30'), status: 'started', startedAt: at(startedAt), ...extra });
 
 const tick = (t: string) => taskStallTick(db, at(t));
 const noProgress = () => db.agentTeamEvent.findMany({ where: { severity: 'alarm', type: STALL_EVENT_TYPE['no-progress'] } });
@@ -110,7 +119,7 @@ describe('#6207 the no-progress rule skips a task waiting on a gate', () => {
   });
 
   it('(2) a mark whose end passed, not cleared, restarts the clock from that end (S6): none at end + 59, one at end + 60', async () => {
-    await startedByAnne('09:30', { waitingReason: 'merge queue held', waitingUntil: at('12:00') });
+    const t = await startedByAnne('09:30', { waitingReason: 'merge queue held', waitingUntil: at('12:00') });
     await tick('12:59');
     expect(await noProgress()).toEqual([]);
     await tick('13:00');
@@ -118,7 +127,7 @@ describe('#6207 the no-progress rule skips a task waiting on a gate', () => {
     expect(raised).toHaveLength(1);
     expect(raised[0].episodeStart).toEqual(at('12:00'));
     // Treated as not set without a write: the evaluator never clears the row.
-    expect(await db.agentTask.findFirstOrThrow({ where: { appId: app.id }, select: { waitingReason: true } })).toEqual({ waitingReason: 'merge queue held' });
+    expect(await db.agentTask.findUniqueOrThrow({ where: { id: t.id }, select: { waitingReason: true } })).toEqual({ waitingReason: 'merge queue held' });
   });
 
   it('(3) a cleared mark restarts the clock from the clear instant', async () => {

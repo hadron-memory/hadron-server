@@ -2,6 +2,7 @@ import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerd
 import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
+import { effectiveWindows } from '../../../lib/agentTasks/stall.js';
 import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
@@ -216,6 +217,11 @@ export const taskNotFound = notFound;
 /** #2664: the longest `text` filter, after trimming. */
 const TASK_TEXT_FILTER_MAX = 200;
 const badInput = (message: string): GraphQLError => taskError('BAD_USER_INPUT', message);
+/** #6207: a waiting mark's reason, trimmed (chk_agent_tasks_waiting_mark). */
+const TASK_WAITING_REASON_MAX = 2000;
+/** #6207: the task's waiting mark is set and its end has not passed (the evaluator's reading, stall.ts `waitingEndedAt`). */
+const waitingInEffect = (t: Pick<TaskRow, 'waitingReason' | 'waitingUntil'>): boolean =>
+  t.waitingReason != null && t.waitingUntil != null && t.waitingUntil.getTime() > Date.now();
 /**
  * #4291 (cor:agt:050:01, Proposed): a task's run settings refused by their shape or against the task's own requirements.
  * One code, with the closed `reason` (src/lib/agentTasks/runSettings.ts RUN_SETTINGS_REFUSALS); the refusal depends only
@@ -2739,6 +2745,73 @@ export const agentTaskMutations = {
     return recorded;
   },
 
+  /**
+   * #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"; Holger QEA A, QEB A, QEC B):
+   * set, or renew, the waiting mark on a STARTED task. While it is set and not past its end, stall.no-progress skips the task
+   * (cor:agt:060:07). The assignee, or whoever may assign the task (cor:agt:050:01); anyone else TASK_NOT_OWNER (S7). `until`
+   * defaults to now plus the App's cap (`waitingMaxMinutes`); one later than the cap, or not in the future, is refused. A set
+   * on a marked task replaces its reason and end. One `task.waiting.set` event naming the actor; never the reason text
+   * (cor:agt:050:11).
+   */
+  setAgentTaskWaiting: async (
+    _: unknown,
+    { taskRef, reason, until }: { taskRef: string; reason: string; until?: Date | string | null },
+    ctx: Context,
+  ) => {
+    const text = typeof reason === 'string' ? reason.trim() : '';
+    if (text.length < 1 || text.length > TASK_WAITING_REASON_MAX) {
+      throw badInput(`reason is required: 1 to ${TASK_WAITING_REASON_MAX} characters, not blank.`);
+    }
+    const askedUntil = until == null ? null : new Date(until);
+    if (askedUntil && Number.isNaN(askedUntil.getTime())) throw badInput('until is not a valid time.');
+    return mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
+      if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
+        throw taskError('TASK_NOT_OWNER', "Only the task's assignee, or whoever may assign it, marks it waiting.", { taskId: task.id });
+      }
+      refuseEnded(task);
+      if (task.status !== 'started') {
+        throw taskError('TASK_INVALID_TRANSITION', 'Only a started task can be marked waiting.', { taskId: task.id, status: task.status });
+      }
+      const { waitingMaxMinutes } = effectiveWindows(
+        await tx.agentTaskStallSchedule.findUnique({ where: { appId: app.id }, select: { waitingMaxMinutes: true } }),
+      );
+      const now = new Date();
+      const cap = new Date(now.getTime() + waitingMaxMinutes * 60_000);
+      if (askedUntil && (askedUntil.getTime() <= now.getTime() || askedUntil.getTime() > cap.getTime())) {
+        throw badInput(
+          `until must be in the future and no later than the App's cap of ${waitingMaxMinutes} minutes from now (waitingMaxMinutes); ` +
+            'omit it for the cap, and set the mark again to renew it.',
+        );
+      }
+      const end = askedUntil ?? cap;
+      await tx.agentTask.update({ where: { id: task.id }, data: { waitingReason: text, waitingUntil: end, ...updatedStamp(ctx) } });
+      await appendTaskEvent(tx, {
+        appId: app.id, taskId: task.id, actor: eventActor(ctx.userId),
+        event: { type: 'task.waiting.set', until: end, renewed: task.waitingReason != null },
+      });
+    });
+  },
+
+  /**
+   * #6207: clear a task's waiting mark: the same setters as {@link setAgentTaskWaiting}. The no-progress window then counts
+   * from this instant (`waitingEndedAt`), or from the mark's own end if that had already passed. Idempotent: a clear of an
+   * unmarked task changes nothing and writes no event; otherwise one `task.waiting.cleared` event naming the actor.
+   */
+  clearAgentTaskWaiting: async (_: unknown, { taskRef }: { taskRef: string }, ctx: Context) =>
+    mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
+      if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
+        throw taskError('TASK_NOT_OWNER', "Only the task's assignee, or whoever may assign it, clears its waiting mark.", { taskId: task.id });
+      }
+      if (task.waitingReason == null) return;
+      const now = new Date();
+      const ended = task.waitingUntil && task.waitingUntil.getTime() < now.getTime() ? task.waitingUntil : now;
+      await tx.agentTask.update({
+        where: { id: task.id },
+        data: { waitingReason: null, waitingUntil: null, waitingEndedAt: ended, ...updatedStamp(ctx) },
+      });
+      await appendTaskEvent(tx, { appId: app.id, taskId: task.id, actor: eventActor(ctx.userId), event: { type: 'task.waiting.cleared' } });
+    }),
+
   /** #2663 / hrn:node:hadronmemory.com:specs:cor:agt:050:30: assigners dispose a finished finding, never its result. */
   disposeAgentTaskFinding: async (
     _: unknown,
@@ -4202,6 +4275,9 @@ export const agentTaskFieldResolvers = {
       t.handBackReasonCode && t.handedBackAt
         ? { code: t.handBackReasonCode.toUpperCase(), text: t.handBackReasonText, handedBackAt: t.handedBackAt }
         : null,
+    /** #6207 (cor:agt:050:15): the waiting mark while it is in effect; null when unset or past its end (it has ended). */
+    waitingReason: (t: TaskRow) => (waitingInEffect(t) ? t.waitingReason : null),
+    waitingUntil: (t: TaskRow) => (waitingInEffect(t) ? t.waitingUntil : null),
     requirements: (t: TaskRow) => {
       const r = (t.requirements ?? null) as Record<string, unknown> | null;
       if (!r) return null;

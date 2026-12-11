@@ -44,6 +44,9 @@ export const TASK_EVENT_TYPES = [
   'task.handed-back',
   // #4084 (cor:agt:120:02, V87 Proposed): a task's external id released; the payload names the released id.
   'task.external-id-released',
+  // #6207 (cor:agt:050:15, "A task waiting on a gate"): a waiting mark set or renewed, and cleared; the end only, never the reason.
+  'task.waiting.set',
+  'task.waiting.cleared',
 ] as const;
 export type TaskEventType = (typeof TASK_EVENT_TYPES)[number];
 
@@ -125,6 +128,9 @@ export type TaskEventPayload =
   | { type: 'task.properties-changed'; from: PropertiesFingerprint | null; to: PropertiesFingerprint | null }
   | { type: 'task.started' }
   | { type: 'task.progress' }
+  /** #6207: the mark's end and whether it replaced a mark already set; never the reason text (cor:agt:050:11). */
+  | { type: 'task.waiting.set'; until: Date; renewed: boolean }
+  | { type: 'task.waiting.cleared' }
   | { type: 'task.finding-disposed'; findingId: string; disposition: 'fixed' | 'accepted' | 'deferred' | 'rejected' }
   /**
    * #5910: `finishedByChildTaskId` is set only on a finish the PLATFORM made for a task marked finishWithChild (its actor is
@@ -214,7 +220,9 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
     case 'task.released':
     case 'task.started':
     case 'task.progress':
+    case 'task.waiting.cleared':
       return {};
+    case 'task.waiting.set': return { until: e.until.toISOString(), renewed: e.renewed };
     case 'task.finding-disposed': return { findingId: e.findingId, disposition: e.disposition };
     case 'task.finished':
       return {
