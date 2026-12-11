@@ -38,6 +38,8 @@ import {
   type MirrorErrorClass, type MirrorObligationRef, type MirrorSettlement,
 } from './mirrorObligations.js';
 
+const MIRROR_CLONE_TIMEOUT_MS = 120_000;
+
 /** The prepared checkout handed to a mutate callback. */
 export interface MirrorRepo {
   /** Resolved checkout memory, including legacy ownerRepo-only callers. */
@@ -62,7 +64,7 @@ export interface MirrorMutationResult {
 /**
  * Why a mirror attempt ended. Only `mirrored` means the repository changed.
  * `skipped` covers every "this memory isn't mirrored here" reason (DB-only
- * memory or user-owned memory with no org).
+ * memory, user-owned memory with no org, or an uncloneable missing checkout).
  */
 /** `refused-encrypted`: R206 — an encrypted memory never syncs to Git (see encryptedGitSync.ts). */
 export type MirrorOutcome = 'mirrored' | 'no-changes' | 'skipped' | 'failed' | 'refused-encrypted';
@@ -288,8 +290,6 @@ export async function withMirrorCheckout(
       }
 
       if (needsClone) {
-        // A template requires a known client context; never create a checkout for it.
-        if (!fixedBranch) return fail('NOT_CLONED');
         if (!token) return fail('TOKEN_UNAVAILABLE');
         let temporary: string | undefined;
         try {
@@ -297,7 +297,7 @@ export async function withMirrorCheckout(
           if (existsSync(localPath)) throw new Error('Checkout destination exists');
           mkdirSync(dirname(localPath), { recursive: true });
           temporary = mkdtempSync(join(dirname(localPath), '.mirror-clone-'));
-          await execGit(['clone', '--', toHttpsUrl(memory.source, token), temporary]);
+          await execGit(['clone', '--', toHttpsUrl(memory.source, token), temporary], { timeout: MIRROR_CLONE_TIMEOUT_MS });
           // Restore before publishing the checkout; failed cleanup never exposes a token in logs.
           await execGit(['remote', 'set-url', 'origin', memory.source], { cwd: temporary, timeout: RESTORE_DEADLINE_MS });
           if (existsSync(localPath)) throw new Error('Checkout destination appeared');

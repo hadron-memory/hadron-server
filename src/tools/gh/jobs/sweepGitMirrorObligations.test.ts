@@ -231,12 +231,51 @@ it('does not clone without an installation token',async()=>{
  await tick();expect(await rows()).toHaveLength(1);
  expect(commands.some(a=>a[0]==='clone')).toBe(false);
 });
+it('records token acquisition failure without attempting a clone',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);rmSync(local,{recursive:true,force:true});env.tokenFails=true;
+ await tick();
+ expect((await rows())[0].errorClass).toBe('TOKEN_UNAVAILABLE');
+ expect(commands.some(a=>a[0]==='clone')).toBe(false);expect(errors.join('\n')).not.toContain(TOKEN);
+});
+it('removes the temporary clone when origin restoration fails',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);rmSync(local,{recursive:true,force:true});
+ env.failOn=(args)=>{commands.push(args);return args[0]==='remote' && args[1]==='set-url';};
+ await tick();
+ expect((await rows())[0].errorClass).toBe('BRANCH_SETUP');expect(existsSync(local)).toBe(false);
+ expect(readdirSync(join(env.root,'mirror430-org')).filter(x=>x.startsWith('.mirror-clone-'))).toEqual([]);
+ expect(errors.join('\n')).not.toContain(TOKEN);
+});
+it('backs off a pending templated branch without a checkout',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id,{state:'PENDING',errorClass:'PENDING',branch:'clients/alice',attempts:1});
+ await db.memory.update({where:{id:memoryId},data:{writeBranch:'clients/{client}'}});
+ rmSync(local,{recursive:true,force:true});await tick();
+ const [row]=await rows();expect(row.state).toBe('NOT_CLONED');expect(row.attempts).toBe(2);
+ expect(commands.some(a=>a[0]==='clone')).toBe(false);
+});
+it('serializes competing ordinary writers through one clone',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();rmSync(local,{recursive:true,force:true});
+ await Promise.all([writeNodeToGit({...n,outgoingEdges:[]},'',null,memoryId),
+   writeNodeToGit({...n,outgoingEdges:[]},'',null,memoryId)]);
+ expect(commands.filter(a=>a[0]==='clone')).toHaveLength(1);expect(remoteFile()).toContain('current content');
+});
 it.each(['encrypted','no-source','templated'])('does not clone a missing checkout for %s',async(kind)=>{
  await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
  const n=await makeNode();await owe(n.id);rmSync(local,{recursive:true,force:true});
  await db.memory.update({where:{id:memoryId},data:kind==='encrypted' ? {isEncrypted:true} :
    kind==='no-source' ? {source:null} : {writeBranch:'clients/{client}'}});
  await tick();expect(commands.some(a=>a[0]==='clone')).toBe(false);
+});
+it.each(['encrypted','no-source','templated'])('ordinary writer refuses to clone for %s',async(kind)=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();rmSync(local,{recursive:true,force:true});
+ await db.memory.update({where:{id:memoryId},data:kind==='encrypted' ? {isEncrypted:true} :
+   kind==='no-source' ? {source:null} : {writeBranch:'clients/{client}'}});
+ await writeNodeToGit({...n,outgoingEdges:[]},'', 'alice', memoryId);
+ expect(commands.some(a=>a[0]==='clone')).toBe(false);expect(existsSync(local)).toBe(false);
 });
 it('loads current content, not the snapshot from the failed write',async()=>{
  const n=await makeNode();await owe(n.id);await db.node.update({where:{id:n.id},data:{content:'new content after failure'}});

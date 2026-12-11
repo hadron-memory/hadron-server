@@ -30,10 +30,10 @@ type DueRow = { nodeId: string; kind: 'WRITE' | 'REMOVE'; removeLoc: string; bra
 
 /**
  * #425 review: settle a skipped memory's CAPTURED debts instead of leaving them PENDING. A capture is due the
- * moment it exists and has no backoff arm, and a skip runs no attempt, so a memory this pass must skip (no clone and no installation, an
- * invalid stored source) had its PENDING rows selected on EVERY later tick, `validate` reading "waiting for the next mirror
+ * moment it exists and has no backoff arm, and a skip runs no attempt, so a memory this pass must skip (an invalid source,
+ * or no clone with no installation or a templated write branch) had its PENDING rows selected on every later tick, `validate` reading "waiting for the next mirror
  * sweep" forever. Through the one fenced settle writer they take the shape every other un-runnable obligation already has:
- *  - no local clone and no installation: NOT_CLONED. The debt is KEPT — it backs off,
+ *  - no clone and no installation or a templated branch: NOT_CLONED. The debt is KEPT — it backs off,
  *    applies when the clone returns, and an un-cloned skip then leaves it byte-identical (#3060);
  *  - an invalid stored source: cleared. The memory is not mirrored (configuration, not a failure), exactly what
  *    withMirrorCheckout settles for an ordinary writer's obligations there.
@@ -95,7 +95,8 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
           await settleCapturedOnSkip(db, candidate, { result: 'cleared' });
           continue;
         }
-        if (!candidate.installationId && !existsSync(join(memoryLocalPath(candidate.orgUrn, candidate.memoryUrn), '.git'))) {
+        if ((!candidate.installationId || candidate.writeBranch?.includes('{client}')) &&
+            !existsSync(join(memoryLocalPath(candidate.orgUrn, candidate.memoryUrn), '.git'))) {
           await settleCapturedOnSkip(db, candidate, { result: 'failed', errorClass: 'NOT_CLONED' });
           continue;
         }
