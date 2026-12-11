@@ -26,9 +26,10 @@ The source is split into modules (#6153). The rules, the tools and what to do wh
 - **Place code by its idea**, in the module the idea belongs to, not in the file that was convenient.
 - **Asking a module above** goes through a slot, hook or event the lower module declares (`needs.ts`,
   `src/composition/hooks.ts`). A new one is a design decision: raise it before you build it.
-- **Counts may only fall.** `pnpm modules:check` holds before every push. Never raise a number in
-  `scripts/modules/boundary-baseline.tsv`; when one fell, lower it in the same pull request
-  (`node scripts/modules/check-boundaries.mjs --lower`).
+- **Counts may only fall.** `pnpm modules:check` holds before every push. Do not raise a number in
+  `scripts/modules/boundary-baseline.tsv` to let a new tie pass: move the code or ask through a slot instead. A rise
+  that is right is a hand edit with its reason in the pull request, for the reviewers to judge (README, "The boundary
+  check"). When a count fell, lower it in the same pull request (`node scripts/modules/check-boundaries.mjs --lower`).
 - **Rows travel with files.** A new or moved file has its row in `scripts/modules/map.tsv`, a new Prisma model its
   owner in `scripts/modules/table-owners.tsv`. No check enforces these: `pnpm modules:report` lists what is missing.
 - **Tests** sit in the folder of the highest module they need and do not `vi.mock` another module's file.
@@ -136,7 +137,7 @@ Details (DB table, schema fingerprints, run scoping and cleanup, collation oracl
 pnpm test                     # whole suite in parallel; LEAVES OUT the slow tests (src/shared/test/slowTestList.ts)
 pnpm test src/modules/auth/lib/rateLimit  # naming files/dirs runs their slow tests too; run the files you touch by name
 pnpm test:all                 # everything (what CI and the merge train run); pnpm test:slow = slow tests only
-NODE_OPTIONS=--max-old-space-size=12288 pnpm tsc --noEmit -p .   # as CI runs it; a smaller heap runs out
+NODE_OPTIONS=--max-old-space-size=12288 pnpm tsc --noEmit -p .   # CI's heap; the default heap runs out
 NODE_OPTIONS=--max-old-space-size=4096 pnpm tsc --noEmit -p tsconfig.scripts.json   # scripts/
 pnpm modules:check            # module boundaries; also pnpm modules:slots and pnpm modules:report
 pnpm db:dev-setup             # sync the dev DB schema without wiping (push + post-push.sql)
