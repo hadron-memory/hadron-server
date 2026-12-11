@@ -304,6 +304,8 @@ describe('collisions: numeric tail, aliases, tombstones', () => {
       urn: 'alice:tutor-alice-private', name: 'x', class: 'private', tags: [], deletedAt: new Date(),
     } as never });
     const live = await db.memory.create({ data: { id: generateId(), ownerUserId: alice.id, urn: 'alice:bystander', name: 'b', class: 'knowledge', tags: [] } as never });
+    const providersBefore = coreNeeds.providers();
+    expect(providersBefore.beforeMemoryRemoved).toEqual(['platform']);
     const raised = await withReclaimFault('SOMETHING_ELSE', async () => {
       await expect(mk(alice, 'private')).rejects.toSatisfy((e) => code(e) === 'SOMETHING_ELSE');
       // The fault is the reclaim's alone: any other removal asked meanwhile is answered as `platform` answers it.
@@ -315,7 +317,7 @@ describe('collisions: numeric tail, aliases, tombstones', () => {
     expect(raised).toBe(1);
     expect(await db.memory.count({ where: { userId: alice.id, class: 'private', deletedAt: null } })).toBe(0);
     // And it ends with its test: the same create now reclaims the tombstone and succeeds.
-    expect(coreNeeds.providers()).toEqual({ beforeMemoryRemoved: ['platform'], beforeMemoryReconfigured: ['platform'], ownedNodeFamilies: ['platform'] });
+    expect(coreNeeds.providers()).toEqual(providersBefore);
     expect((await mk(alice, 'private')).urn).toBe('alice:tutor-alice-private');
   });
 

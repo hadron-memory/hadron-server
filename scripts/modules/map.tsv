@@ -97,10 +97,15 @@ src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	comp
 src/composition/test/authEndpoint6153.test.ts	composition
 src/composition/test/authNeeds6153.test.ts	composition
 src/composition/test/cleanDbInFlightWriter3835.test.ts	composition
+src/composition/test/coreEffectsSetup6153.test.ts	composition
+src/composition/test/coreEmbeddingSpent6153.test.ts	composition
 src/composition/test/coreMemoryReconfigured6153.test.ts	composition
 src/composition/test/coreNeeds6153.test.ts	composition
 src/composition/test/coreNodeFamilies6153.test.ts	composition
 src/composition/test/coreNodeFamiliesSetup6153.test.ts	composition
+src/composition/test/coreNodesMoved6153.test.ts	composition
+src/composition/test/coreNodesUsed6153.test.ts	composition
+src/composition/test/coreRecordedCall6153.test.ts	composition
 src/composition/test/coreNodeFamilyDoors6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
@@ -132,6 +137,7 @@ src/composition/test/partialIndexes4334.test.ts	composition
 src/composition/test/postPushManifest.test.ts	composition
 src/composition/test/postPushTextArrayNotNull4336.test.ts	composition
 src/composition/test/registerHooks.ts	composition
+src/composition/test/resolverKeysOnce6153.test.ts	composition
 src/composition/test/schemaCoordinates6253.ts	composition
 src/composition/test/startServerFixture.guard3066.test.ts	composition
 src/composition/test/startServerFixture.test.ts	composition
@@ -376,6 +382,7 @@ src/modules/auth/jobs/sweepPasskeyCeremonies.test.ts	auth
 src/modules/auth/jobs/sweepPasskeyCeremonies.ts	auth
 src/modules/auth/lib/auth/activeOrg.test.ts	auth
 src/modules/auth/lib/auth/activeOrg.ts	auth
+src/modules/auth/lib/auth/appKeyCaller.ts	auth
 src/modules/auth/lib/auth/authRequest.test.ts	auth
 src/modules/auth/lib/auth/authRequest.ts	auth
 src/modules/auth/lib/auth/orgScope.ts	auth
@@ -574,6 +581,7 @@ src/modules/billing/lib/metering/costCorrectionsBench5024.test.ts	billing
 src/modules/billing/lib/metering/creditGateBench5023.test.ts	billing
 src/modules/billing/lib/metering/creditLedgerAppendOnly5010.test.ts	billing
 src/modules/billing/lib/metering/creditLedgerOwnerClear5238.test.ts	billing
+src/modules/billing/lib/metering/embeddingSpend.ts	billing
 src/modules/billing/lib/metering/expiry.ts	billing
 src/modules/billing/lib/metering/expiry5011.test.ts	billing
 src/modules/billing/lib/metering/expiryBench5011.test.ts	billing
@@ -1131,6 +1139,7 @@ src/modules/core/lib/embedding/index.test.ts	core
 src/modules/core/lib/embedding/index.ts	core
 src/modules/core/lib/embedding/indexing.ts	core
 src/modules/core/lib/embedding/queryTimeout439.test.ts	core
+src/modules/core/lib/embedding/spent.ts	core
 src/modules/core/lib/encryptedStatusBatch1856.test.ts	core
 src/modules/core/lib/enforceNodeSchema.ts	core
 src/modules/core/lib/entityRef/edgeRef.test.ts	core
@@ -1213,6 +1222,7 @@ src/modules/core/lib/includes/writeAccess2041.test.ts	core
 src/modules/core/lib/includes/writeIncludes.ts	core
 src/modules/core/lib/includes/writeNodeCoreIncludes.test.ts	core
 src/modules/core/lib/instructionRoles.ts	core
+src/modules/core/lib/keyCallUse.ts	core
 src/modules/core/lib/literalLocPrefix.ts	core
 src/modules/core/lib/lockAcquisitionOrder.test.ts	core
 src/modules/core/lib/lockSetOfCore6153.test.ts	core
@@ -1276,6 +1286,8 @@ src/modules/core/lib/nodeTypes909.test.ts	core
 src/modules/core/lib/nodeUrnDiagnostic.test.ts	core
 src/modules/core/lib/nodeUrnDiagnostic.ts	core
 src/modules/core/lib/nodeUrnTokens.ts	core
+src/modules/core/lib/nodesMoved.ts	core
+src/modules/core/lib/nodeUse.ts	core
 src/modules/core/lib/objectStore.test.ts	core
 src/modules/core/lib/objectStore.ts	core
 src/modules/core/lib/ownedNodeFamilies.ts	core
@@ -3676,6 +3688,7 @@ src/tools/gh/integrations/github/mirrorObligations.ts	tools/gh
 src/tools/gh/integrations/github/mirrorObligations3183.test.ts	tools/gh
 src/tools/gh/integrations/github/mirrorObligations430.test.ts	tools/gh
 src/tools/gh/integrations/github/nodeDeleteMirror425.test.ts	tools/gh
+src/tools/gh/integrations/github/nodesMovedFiller.ts	tools/gh
 src/tools/gh/integrations/github/nodeFrontmatter.test.ts	tools/gh
 src/tools/gh/integrations/github/nodeFrontmatter.ts	tools/gh
 src/tools/gh/integrations/github/nodeWriteMirror5469.test.ts	tools/gh

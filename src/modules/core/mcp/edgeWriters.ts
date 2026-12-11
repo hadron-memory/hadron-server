@@ -9,7 +9,7 @@
 import { GraphQLError } from 'graphql';
 import { assertEdgeSourceWritersById, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { recordNodeWrite } from '../../analytics/lib/usageRecorder.js';
+import { nodesUsed } from '../lib/nodeUse.js';
 import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { validateLoc, InvalidLocError } from '../lib/validateLoc.js';
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
@@ -352,7 +352,7 @@ export async function addEdge(args: {
   // same rule as the GraphQL createEdge). This helper also backs the edge set
   // hadron_update_node replaces, but that path already records its own write on
   // the node, so it is called only from hadron_create_edge.
-  recordNodeWrite(db, sourceNode, auth);
+  nodesUsed(db, 'write', sourceNode, auth);
   await mirrorEdgeSourceAfterCommit(db, sourceNode, auth.clientId);
 
   const savedSourceUrn = await nodeUrn(sourceNode.loc, sourceNode.memoryId);

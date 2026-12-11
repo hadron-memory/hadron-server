@@ -74,9 +74,60 @@
  * which is the caller's transaction wherever the caller has one; they take no lock and write nothing. A refusal is
  * the family's own error, thrown or returned as stated on each function, and reaches the caller unchanged. The
  * functions that read nothing are called inside loops over rows and must answer at once.
+ *
+ * ## What follows `core`'s own work (effects)
+ *
+ * The slots above are CHECKS and answers: a door cannot act correctly without them. The slots below are EFFECTS: what a
+ * module above does because `core`'s work happened (it counts a use, it mirrors a change). `core`'s answer and its
+ * rows are the same whether an effect happens or not.
+ *
+ * | Slot | The moment `core` announces | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `nodesUsed` (several) | A caller read nodes (their content was returned) or wrote them (the write committed). | `analytics` (the usage record) | Nothing more happens. |
+ * | `nodesMoved` (several) | Nodes changed address, and the move committed. | `tools/gh` (the move is mirrored into the memories' repositories) | Nothing more happens. |
+ * | `embeddingSpent` (one, optional) | The platform's own embedding service embedded a node's text. | `billing` (the usage unit of the spend) | Its stated default: nothing is recorded, and the embedding goes on. |
+ * | `recordedCall` (one, optional) | An App key alone calls a door (a read, or a signing write): the call is a use of the key, recorded apart from it. | `team` (the use record of a host key) | Its stated default: the call runs, and nothing is recorded. |
+ *
+ * **Why an empty effect slot does not refuse**, unlike the checks above: its absence drops only something that would
+ * have happened BESIDES the work, and nothing a door decides depends on it. A server composed without the module that
+ * records a use has no use to record. So these slots are optional (several fillers, or one with a stated default),
+ * and a composition fills them only with the modules it has. A process that never loaded the composition is still
+ * refused (`NeedsNotComposedError`), so "no filler" always means "no such module", never "a script forgot".
+ *
+ * **What an effect's filler can rely on, and must keep to:**
+ * - `core` calls it at the place, in the order and on the client its work has always used for that effect, and
+ *   awaits it or not as stated on the slot. `core`'s reader adds no error handling and no wait of its own: what the
+ *   filler throws or rejects reaches the caller exactly as it would have from a direct call.
+ * - `nodesUsed`: called with the request's OUTER client (never a transaction client), after a read returned its rows
+ *   or after a write committed, and NOT awaited: it returns at once and must never throw (it starts its own work and
+ *   swallows that work's failures), because a use is never allowed to fail or delay the read or write it counts. A
+ *   door that both reads and writes, or that announces another effect at the same place, calls them in the order
+ *   it states. An impersonated caller is the filler's to judge (`user.impersonation`). Authorization is the caller's:
+ *   `core` names only nodes the caller was allowed to read or write.
+ * - `nodesMoved`: called once per committed move, after the move's transaction committed, with the request's OUTER
+ *   client, and NOT awaited (its promise is dropped): it must never throw and its promise must never reject (it
+ *   catches its own failures), because the move has already landed. `moved` lists EVERY node the move relocated, each
+ *   with the address it left (captured inside the transaction) and the one it has now. Not announced for a plan,
+ *   nor when the door's caller announces the move itself (`moveNode`'s `mirrorAfterMove: false`, which the spec corpus
+ *   passes). The move's `nodesUsed` write comes first, at the same place.
+ * - `embeddingSpent`: called by the embedding job for one node, after the node's vectors were written AND its pending
+ *   marker cleared (a node a newer write re-stamped records nothing), only when text was actually sent, on the job's
+ *   client (no transaction), and AWAITED inside the job's own error handling: a rejection would count as a failure of
+ *   the embedding and reschedule the node, so the filler must resolve whatever happens to its record (it logs and
+ *   returns). `tokensIn` is an estimate (about four characters a token; the endpoint reports no usage). The spend
+ *   names the memory's organization, or none for a memory a person owns; what to charge, and to whom, is the
+ *   filler's. One module answers it.
+ * - `recordedCall`: it WRAPS the call rather than following it. The door hands it the call; the filler runs it
+ *   exactly once and answers the call's own answer, unchanged, or rethrows the call's own error, unchanged, after it
+ *   has recorded the use (from the OUTER client given, never a transaction of the call, so a rollback of the call cannot
+ *   erase it). A failure of the record must not change the answer (the filler logs it). `countOf` is the door's own
+ *   count of the rows its answer carried (null: the use has no count; may answer null). Only a call an App key makes
+ *   alone reaches it (`auth`'s `appKeyCaller`); every other caller runs the door directly. The default runs the call and
+ *   records nothing. One module answers it.
  */
-import type { Prisma } from '../../generated/prisma/index.js';
-import { defineNeeds } from '../../shared/lib/needs.js';
+import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
+import { defineNeeds, type Several } from '../../shared/lib/needs.js';
+import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -181,16 +232,91 @@ export interface OwnedNodeFamily {
   broughtForward?<T extends { nodeType?: string | null; role?: string | null }>(captured: T): T;
 }
 
+/** A node as a use of it is counted: its id, its address and its memory (the memory is named, not derived from the id). */
+export interface NodeRef {
+  id: string;
+  loc: string;
+  memoryId: string;
+}
+
+/**
+ * Who used the nodes: the request's principal as the door holds it (the GraphQL context or the MCP auth context),
+ * passed unchanged. A filler reads only the fields it names here.
+ */
+export interface NodeUser {
+  userId?: string | null;
+  appId?: string | null;
+  clientId?: string | null;
+  sessionId?: string | null;
+  /** The App key that authenticated the request, when one did. */
+  appKeyId?: string | null;
+  /** Set during an administrator's impersonation of the user. */
+  impersonation?: unknown;
+}
+
+/** A committed move of nodes: the memory they left, the one they are in, and every node relocated. */
+export interface NodesMoved {
+  fromMemoryId: string;
+  toMemoryId: string;
+  /** Every relocated node (the named one and its rebased descendants), with the address it left and its new one. */
+  moved: Array<{ id: string; previousLoc: string; loc: string }>;
+  /** The request's client id, or null. */
+  clientId: string | null;
+}
+
+/** What the platform's own embedding service spent on one node. */
+export interface EmbeddingSpend {
+  nodeId: string;
+  nodeLoc: string;
+  memoryId: string;
+  /** The memory's organization, or null for a memory a person owns. */
+  organizationId: string | null;
+  /** The embedding client's provider and model. */
+  provider: string;
+  model: string;
+  /** Estimated input tokens of the text sent. */
+  tokensIn: number;
+}
+
+/** What an App key's call to a door is, for its use record: a read, or a signing write. */
+export type KeyCallUse = 'read' | 'signing';
+
+/** Run `call` for the App key `caller` and record the use; answers (or throws) exactly what the call does. */
+export type RecordedCall = <T>(
+  db: PrismaClient,
+  caller: AppKeyCaller,
+  use: KeyCallUse,
+  call: () => Promise<T>,
+  countOf: ((answer: T) => number | null) | null,
+) => Promise<T>;
+
+/** Whether a use read the nodes' content or wrote the nodes. */
+export type NodeUse = 'read' | 'write';
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
   beforeMemoryReconfigured: (tx: Prisma.TransactionClient, reconfiguration: MemoryReconfiguration) => Promise<void>;
   /** The families the modules above own, in the order they are asked. Answers at once; called on every door. */
   ownedNodeFamilies: () => readonly OwnedNodeFamily[];
+
+  // Effects: see "What follows `core`'s own work" above.
+  /** Nodes a caller read or wrote, on the outer client, after the work; not awaited, returns at once, never throws. */
+  nodesUsed: Several<(db: PrismaClient, use: NodeUse, nodes: readonly NodeRef[], user: NodeUser) => void>;
+  /** A committed move, on the outer client, after the commit; its promise is not awaited and must never reject. */
+  nodesMoved: Several<(db: PrismaClient, move: NodesMoved) => Promise<void>>;
+  /** One node's embedding spend, after its marker cleared; awaited, and must resolve (its answer is not read). */
+  embeddingSpent: (db: PrismaClient, spend: EmbeddingSpend) => Promise<unknown>;
+  /** An App key's call to a door, run once by the filler and recorded apart from it; the call's answer and error unchanged. */
+  recordedCall: RecordedCall;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   beforeMemoryRemoved: { required: true },
   beforeMemoryReconfigured: { required: true },
   ownedNodeFamilies: { required: true },
+  nodesUsed: { several: true },
+  nodesMoved: { several: true },
+  embeddingSpent: { otherwise: () => Promise.resolve() },
+  recordedCall: { otherwise: (_db, _caller, _use, call) => call() },
 });

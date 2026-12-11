@@ -91,7 +91,7 @@ import {
   SubtreeMoveSchemaViolationError,
   type MoveNodeSubtreeResult,
 } from '../../../lib/nodeSubtreeMove.js';
-import { mirrorNodeMoveToGit } from '../../../../../tools/gh/integrations/github/mirrorNodeMove.js';
+import { announceNodesMoved } from '../../../lib/nodesMoved.js';
 import {
   NodeLocConflictError,
   NodeNotFoundError,
@@ -116,13 +116,7 @@ import {
 } from '../../../../../shared/integrations/db/provider.js';
 import { mirrorEdgeSourceAfterCommit } from '../../../lib/events/mirrorEdgeSource.js';
 import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
-import {
-  recordNodeRead,
-  recordNodeUsage,
-  recordNodeWrite,
-  toUsageNodeRef,
-  toUsageNodeRefs,
-} from '../../../../analytics/lib/usageRecorder.js';
+import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { assertRootAllocationAllowed, lockRootSiblings, markNodeWrittenInTx, nextSiblingSeq } from '../../../lib/nodeSeq.js';
 import { assertAuthoring, attestedAuthoring, authoringFromRequest, type AuthoredWith, type AuthoringContext } from '../../../lib/authoringAttestation.js';
 import { authoredContentChanged, carryNodeAuthorship, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../lib/nodeAuthorship.js';
@@ -2001,8 +1995,9 @@ async function writeNodeCoreRaw(
 
         // #1061 — the one place a `write` event is recorded for every caller
         // that reaches the shared write core. A refused write records nothing.
-        recordNodeWrite(
+        nodesUsed(
           pooledDb,
+          'write',
           { id: finalNode.id, loc: finalNode.loc, memoryId: input.memoryId },
           ctx,
         );
@@ -2750,16 +2745,17 @@ export const nodeMoveOps = {
         // lives in): that is where a reader of the usage series will look for
         // it. As with a recursive delete, the rebased descendants are not
         // counted individually — one caller edit, one event.
-        recordNodeWrite(ctx.db, toUsageNodeRef(moved), ctx);
-        // #1095 — mirror the move into the affected repos: the destination gains
+        nodesUsed(ctx.db, 'write', toNodeRef(moved), ctx);
+        // #1095 — mirror the move into the affected repos (#6153: announced through core's effect slot `nodesMoved`,
+        // which tools/gh fills with the mirror): the destination gains
         // the files, the source loses them. Fired AFTER the commit (the mirror
         // re-reads the post-move rows) and NOT awaited — a mirror never fails a
         // write that already landed. This is what replaced the blanket refusal
         // of any cross-memory move touching a git-backed memory.
         if (mirrorAfterMove) {
-          void mirrorNodeMoveToGit(ctx.db, {
-            srcMemoryId: source.memoryId,
-            destMemoryId,
+          announceNodesMoved(ctx.db, {
+            fromMemoryId: source.memoryId,
+            toMemoryId: destMemoryId,
             moved: relocated,
             clientId: ctx.clientId ?? null,
           });
@@ -3707,10 +3703,10 @@ export const nodeMutations = {
       // ── Post-commit side effects (best-effort, mirror upsertNode) ──
       // #1061 — one `write` event per node the bulk edit actually rewrote. The
       // dry run above returns before this point, so a preview records nothing.
-      recordNodeUsage(
+      nodesUsed(
         ctx.db,
         'write',
-        toUsageNodeRefs(plans.map((p) => p.raw)),
+        toNodeRefs(plans.map((p) => p.raw)),
         ctx,
       );
       for (const p of plans) {
@@ -4040,8 +4036,9 @@ export const nodeMutations = {
       // recorder's swallowed catch) — and unlike the soft case there is no
       // surviving node whose usage series the event belongs to.
       if (!hard) {
-        recordNodeWrite(
+        nodesUsed(
           ctx.db,
+          'write',
           { id: resolvedId, loc: node.loc, memoryId: node.memoryId },
           ctx,
         );
@@ -4226,8 +4223,9 @@ export const nodeMutations = {
       // no edge dimension. Attributing to the target instead would file the
       // event in another memory on a cross-memory edge. Recorded after the
       // create so a loc conflict records nothing.
-      recordNodeWrite(
+      nodesUsed(
         ctx.db,
+        'write',
         { id: resolvedSourceId, loc: src.loc, memoryId: src.memoryId },
         ctx,
       );
@@ -4359,7 +4357,7 @@ export const nodeMutations = {
         });
       });
       // #1061 — attributed to the source node, as createEdge is.
-      recordNodeWrite(ctx.db, toUsageNodeRef(updatedEdge.source), ctx);
+      nodesUsed(ctx.db, 'write', toNodeRef(updatedEdge.source), ctx);
       await mirrorEdgeSourceAfterCommit(ctx.db, updatedEdge.source, ctx.clientId);
       return updatedEdge;
     },
@@ -4423,7 +4421,7 @@ export const nodeMutations = {
         await deleteEdgeInDoorTx(tx, txCtx, { edgeId: resolvedEdgeId, edgeRef, memoryId: edgeMem.memoryId });
       });
       // #1061 — attributed to the source node, as createEdge is.
-      recordNodeWrite(ctx.db, toUsageNodeRef(edgeMem.source), ctx);
+      nodesUsed(ctx.db, 'write', toNodeRef(edgeMem.source), ctx);
       await mirrorEdgeSourceAfterCommit(ctx.db, edgeMem.source, ctx.clientId);
       return true;
     },
@@ -4579,7 +4577,7 @@ export const nodeMutations = {
         // #1061 — a clone is both: the source's content was returned to this
         // caller (a read of the SOURCE memory, which may differ from the
         // destination's) and writeNodeCore records the write of the new node.
-        effects.push(() => recordNodeRead(ctx.db, toUsageNodeRef(source), ctx));
+        effects.push(() => nodesUsed(ctx.db, 'read', toNodeRef(source), ctx));
         // The generic write refuses governed signals, while open roles and all
         // other authored fields are copied. A stale abstract is re-fingerprinted
         // by writeNodeCore, so only that case changes the copied authored state.
@@ -5143,8 +5141,9 @@ export const nodeMutations = {
       // been HARD deleted above (`deleteSource`), so an event naming it would
       // fail the `nodeId` FK on insert; the merge is recorded where its result
       // lives.
-      recordNodeWrite(
+      nodesUsed(
         ctx.db,
+        'write',
         { id: finalNode.id, loc: finalNode.loc, memoryId: target.memoryId },
         ctx,
       );
@@ -5154,8 +5153,9 @@ export const nodeMutations = {
       // only when the source SURVIVES: on `deleteSource` the row is gone and
       // the FK has nothing to point at.
       if (!deleteSource) {
-        recordNodeRead(
+        nodesUsed(
           ctx.db,
+          'read',
           { id: source.id, loc: source.loc, memoryId: source.memoryId },
           ctx,
         );
@@ -5519,7 +5519,7 @@ export const nodeMutations = {
       // #1061 — a restore rewrites the live node, so it is a write like any
       // other. The revision-pruning mutations below (delete/label/clear
       // history) are NOT: they touch snapshot rows, never the node.
-      recordNodeWrite(ctx.db, toUsageNodeRef(restored), ctx);
+      nodesUsed(ctx.db, 'write', toNodeRef(restored), ctx);
       const result = destinationEncrypted
         ? decryptNodeFieldsWithKey({ ...restored }, requireKey(restored.memoryId))
         : restored;

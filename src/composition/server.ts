@@ -86,7 +86,6 @@ import { signedOutRefDoorsPlugin } from '../modules/auth/api/graphql/signedOutRe
 import { billingOnlyPlugin } from '../modules/billing/api/graphql/billingOnlyPlugin.js';
 import { isBillingOnlyPrincipal } from '../modules/auth/lib/auth/billingRole.js';
 import { taskWarningsPlugin } from '../modules/proj/api/graphql/taskWarningsPlugin.js';
-import { requireOrgRole } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
 import { querySourceCap, readGraphqlAdmissionConfig } from './api/graphql/admission.js';
 import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults.js';

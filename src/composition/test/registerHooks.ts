@@ -15,8 +15,8 @@
 import { beforeAll } from 'vitest';
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../modules/auth/lib/hooks/ownerRoot.js';
 import { authNeeds } from '../../modules/auth/needs.js';
-import { coreNeeds, type OwnedNodeFamily } from '../../modules/core/needs.js';
-import { markNeedsComposed } from '../../shared/lib/needs.js';
+import { coreNeeds, type CoreNeeds, type OwnedNodeFamily } from '../../modules/core/needs.js';
+import { markNeedsComposed, type SlotFunction } from '../../shared/lib/needs.js';
 import { refuseReservedTeamHandle } from '../../modules/platform/lib/teamTagSnapshot.js';
 import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
@@ -91,6 +91,73 @@ coreNeeds.provide('ownedNodeFamilies', 'platform', () => {
     );
   }
   return nodeFamilies;
+});
+
+// `core`'s effect slot `nodesUsed`, under the composition's name. `core`'s doors call it synchronously and it returns at
+// once, so it cannot load its module on the call (a filler that loaded first would start the use record later than a
+// server does); and it must not be imported here either, because a test mocks `analytics/lib/usageRecorder.js` and a
+// module this file imports is evaluated before a test's mocks apply. So, like the families above, the recorder is
+// loaded before the first test of each file, when the file's mocks are in place, and it is the instance the test file's
+// own imports bound (the one whose writes `cleanDb` waits for).
+let recordNodeUsage: SlotFunction<CoreNeeds['nodesUsed']> | null = null;
+
+beforeAll(async () => {
+  recordNodeUsage = (await import('../../modules/analytics/lib/usageRecorder.js')).recordNodeUsage;
+});
+
+coreNeeds.provide('nodesUsed', 'analytics', (db, use, nodes, user) => {
+  if (recordNodeUsage === null) {
+    throw new Error(
+      "core's slot nodesUsed was called before the test setup loaded the usage recorder (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
+    );
+  }
+  recordNodeUsage(db, use, nodes, user);
+});
+
+// `core`'s effect slot `nodesMoved`, under the composition's name, for the same reasons: `moveNode` calls it
+// synchronously right after its commit (a test asserts the mirror was asked as soon as the move answers), and many
+// tests mock `tools/gh/integrations/github/mirrorNodeMove.js`, which the filler's file imports. So the filler is loaded
+// before the first test of each file, when that file's mocks are in place.
+let mirrorMovedNodes: SlotFunction<CoreNeeds['nodesMoved']> | null = null;
+
+beforeAll(async () => {
+  mirrorMovedNodes = (await import('../../tools/gh/integrations/github/nodesMovedFiller.js')).mirrorMovedNodes;
+});
+
+coreNeeds.provide('nodesMoved', 'tools/gh', (db, move) => {
+  if (mirrorMovedNodes === null) {
+    throw new Error(
+      "core's slot nodesMoved was called before the test setup loaded the mirror (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
+    );
+  }
+  return mirrorMovedNodes(db, move);
+});
+
+// `core`'s effect slot `embeddingSpent`, under the composition's name. Loaded on the call, like the slots of a deletion:
+// the embedding job awaits it, and tests mock `billing/lib/metering/index.js`, which the filler's file imports.
+const embeddingSpend = () => import('../../modules/billing/lib/metering/embeddingSpend.js');
+
+coreNeeds.provide('embeddingSpent', 'billing', async (db, spend) => (await embeddingSpend()).recordEmbeddingSpend(db, spend));
+
+// `core`'s slot `recordedCall`, under the composition's name. It wraps a door's call, so a filler that loaded its module
+// first would start the call later than a server does; and a module this file imports is evaluated before a test's
+// mocks apply. So, like the slots above, `team`'s recorder is loaded before the first test of each file.
+let recordedKeyCall: CoreNeeds['recordedCall'] | null = null;
+
+beforeAll(async () => {
+  recordedKeyCall = (await import('../../modules/team/lib/hostOperations/hostKey.js')).recordedKeyCall;
+});
+
+coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
+  if (recordedKeyCall === null) {
+    throw new Error(
+      "core's slot recordedCall was called before the test setup loaded team's recorder (src/composition/test/registerHooks.ts " +
+        'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
+    );
+  }
+  return recordedKeyCall(db, caller, use, call, countOf);
 });
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called

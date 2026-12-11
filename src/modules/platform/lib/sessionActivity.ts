@@ -155,7 +155,8 @@ export function mostRecentlyActive<T extends { id: string; startedAt: Date; upda
 // ---------------------------------------------------------------------------
 
 /**
- * Every `SessionType`, for the per-type window overrides below.
+ * Every `SessionType`, for the per-type cutoffs below (each window read by `idleWindowMsFor` of
+ * `shared/lib/sessionIdleWindow.ts`).
  */
 const SESSION_TYPES: SessionType[] = ['DEVELOPER', 'CHATBOT', 'AUTOMATION', 'EDGE'];
 
