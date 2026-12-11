@@ -3236,6 +3236,7 @@ src/modules/specs/lib/specDocument/unterminatedHtml5428.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml5457.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml5966.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtml6033.test.ts	specs
+src/modules/specs/lib/specDocument/unterminatedHtml6105.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlBareCr6022.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlRender5151.test.ts	specs
 src/modules/specs/lib/specDocument/unterminatedHtmlTemplate5289.test.ts	specs
