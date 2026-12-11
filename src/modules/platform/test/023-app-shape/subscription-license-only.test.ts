@@ -34,7 +34,7 @@ import {
   resolveMemoryAuthorization,
   type MemoryForAuth,
 } from '@hadron-memory/access-control';
-import { prismaAuthDeps } from '../../../core/lib/auth/prismaAuthDeps.js';
+import { prismaAuthDeps } from '../../lib/auth/prismaAuthDeps.js';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Fixture

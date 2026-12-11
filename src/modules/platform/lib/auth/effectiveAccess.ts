@@ -1,4 +1,4 @@
-import { systemMemoryReadGrants } from '../../../platform/lib/auth/systemMemoryRead.js';
+import { systemMemoryReadGrants } from './systemMemoryRead.js';
 /**
  * effectiveAccess — the authoritative "what access does user X have to
  * resource Y?" composition (issue #323).
@@ -40,7 +40,7 @@ import { systemMemoryReadGrants } from '../../../platform/lib/auth/systemMemoryR
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
-import { isActiveAgentSubscription } from '../../../platform/lib/agentSubscription.js';
+import { isActiveAgentSubscription } from '../agentSubscription.js';
 // The pure half — grant/capability vocabulary, isPlatformAdmin, and the
 // assemble() roll-up — lives in the shared package so every consumer
 // (server, portal, CLI, clients) renders identical results.
@@ -70,8 +70,8 @@ export type {
 } from '@hadron-memory/access-control';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { orgRoleAtLeast } from '../../../auth/lib/auth/orgRole.js';
-import { SUBSCRIPTION_EXCLUDED_CLASSES, SUBSCRIPTION_WRITE_CLASSES } from './memorySubscriptionAccess.js';
-import { isUserOwnedTeamSpaceMember } from '../../../platform/lib/auth/appParticipation.js';
+import { SUBSCRIPTION_EXCLUDED_CLASSES, SUBSCRIPTION_WRITE_CLASSES } from '../../../core/lib/auth/memorySubscriptionAccess.js';
+import { isUserOwnedTeamSpaceMember } from './appParticipation.js';
 
 // #329: MEMORY_SUBSCRIPTION exists on the wire (the AccessSource SDL enum)
 // ahead of the shared package's union — @hadron-memory/access-control 0.3.0

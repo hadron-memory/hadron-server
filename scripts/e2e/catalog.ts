@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
+// Loads the composition first: an import below reaches a reader of a module's register (scripts/modules/README.md).
+import '../../src/composition/hooks.js';
 export const orgs = ['e2e-alpha', 'e2e-beta'];
 export { workerNames } from '../../src/modules/platform/test/e2eWorkerNames.js';
 import { e2eFlowFixturesEnabled } from '../../src/modules/platform/test/e2eScriptFlow.js';

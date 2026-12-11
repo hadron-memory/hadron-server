@@ -1,5 +1,5 @@
 import { legacyMessageCount } from '../lib/chatRootCounters.js';
-import { appTenantRowFilter } from '../lib/auth/teamSpace.js';
+import { appTenantRowFilter } from '../../core/lib/auth/appIdTenant.js';
 import { listAppInstallations } from '../lib/appInstallations.js';
 /**
  * Spec 049 Phase 4 — the one-shot Channel backfill (plan §8.7, closes the

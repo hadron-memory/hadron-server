@@ -24,6 +24,7 @@ import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js'
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
 import { platformUrnKindList } from '../../modules/platform/lib/urnKinds.js';
 import { projUrnKindList } from '../../modules/proj/lib/urnKinds.js';
+import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -174,6 +175,13 @@ coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
 const sharedFields = () => import('../../modules/platform/lib/declaredMemoryWideFields.js');
 
 coreNeeds.provide('sharedDataFields', 'platform', async (db, memory) => (await sharedFields()).declaredMemoryWideFields(db, memory));
+
+// `core`'s required slot `memoryAccessRules`, the composition's record under its name. The record states each rule's key
+// and loads the body of an answer when it is asked (`platform/lib/auth/memoryAccessRules.ts` imports only types), so
+// importing it here loads none of `platform`'s modules, and a test's `vi.mock` of a module a body uses (the
+// installations of an App, the authority anchors) still applies when the body is loaded. Every member it answers on
+// the call is awaited by the gate; the one synchronous read, the record itself, answers at once.
+coreNeeds.provide('memoryAccessRules', 'platform', platformAccessRules);
 
 // The database client's two slots (`shared/integrations/db/needs.ts`), under the composition's names. Both are called
 // inside a statement and answer at once, so neither can load its module on the call. Neither needs to:

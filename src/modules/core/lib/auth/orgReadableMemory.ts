@@ -34,7 +34,7 @@
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { getManagedSystemMemoryIds } from '../../../platform/lib/auth/managedSystemMemory.js';
+import { memoryAccessRules } from './memoryAccessRules.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { subscribedMemoryWhere } from './memorySubscriptionAccess.js';
 import { memoryIdFilter, type OnlyMemoryIds } from './memoryIdScope.js';
@@ -158,6 +158,6 @@ export async function getOrgReadableMemoryIds(
   });
   // #1808: a live Agent's manager reads its matching system definition.
   // Shared by GraphQL search/scope projection and MCP, never org-member-wide.
-  const managed = await getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId);
+  const managed = await memoryAccessRules().definitionManagers.managed({ db, userId, onlyMemoryId, restrictToOrgId });
   return [...new Set([...memories.map((m: { id: string }) => m.id), ...managed])];
 }

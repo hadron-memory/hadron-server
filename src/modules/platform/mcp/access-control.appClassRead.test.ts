@@ -1,4 +1,4 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../platform/lib/workerSignature.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 /**
  * #1003 — an App's own members must be able to READ the App's team space: the
  * `class='app'` memory hosting `chats:team` and the `worklog` ledger.
@@ -40,14 +40,14 @@ import {
   createDbAppAgent,
   createDbAppMember,
 } from '../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { canReadMemory, canWriteToMemory, getMemoryAccess, getWorkerMemoryAccess } from './access-control.js';
+import { canReadMemory, canWriteToMemory, getMemoryAccess, getWorkerMemoryAccess } from '../../core/mcp/access-control.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { canReadMemoryRecord, getAccessibleMemoryIds, requireMemoryWriteAccess, type Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { canReadMemoryRecord, getAccessibleMemoryIds, requireMemoryWriteAccess, type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { computeEffectiveAccess } from '../lib/auth/effectiveAccess.js';
-import { sessionScopedMemoryIds } from '../../platform/lib/auth/sessionScopedMemoryIds.js';
+import { sessionScopedMemoryIds } from '../lib/auth/sessionScopedMemoryIds.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({

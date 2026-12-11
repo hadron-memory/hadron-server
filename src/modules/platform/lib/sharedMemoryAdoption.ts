@@ -31,7 +31,7 @@ import { listAppInstallations } from './appInstallations.js';
  * keyed row still waiting for it so the operator knows to run it.
  */
 
-import { isAppTenantRow } from './auth/teamSpace.js';
+import { isAppTenantRow } from '../../core/lib/auth/appIdTenant.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import {
   agentSlugCandidates,

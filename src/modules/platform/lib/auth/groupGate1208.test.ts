@@ -20,14 +20,14 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { getOrgReadableMemoryIds } from './orgReadableMemory.js';
-import { canReadMemory } from '../../mcp/access-control.js';
+import { getOrgReadableMemoryIds } from '../../../core/lib/auth/orgReadableMemory.js';
+import { canReadMemory } from '../../../core/mcp/access-control.js';
 import {
   getAccessibleMemoryIds,
   type Context,
-} from '../../api/graphql/schema/resolvers.helpers.js';
+} from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { requireMemoryWriteAccess } from '../../api/graphql/schema/resolvers.helpers.js';
+import { requireMemoryWriteAccess } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { computeEffectiveAccess } from './effectiveAccess.js';
 
 let org: { id: string; urn: string };

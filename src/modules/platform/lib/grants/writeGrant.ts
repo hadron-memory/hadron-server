@@ -25,28 +25,16 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import { isAppTenantRow } from '../auth/teamSpace.js';
+import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';
 import { isUserHolding } from '../../../core/lib/auth/userHolding.js';
 import { grantLiveSql } from './live.js';
+import { prefixCoversLoc } from '../../../core/lib/auth/locPrefix.js';
+import type { WriteDestination } from '../../../core/lib/auth/writeDestination.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 export const MEMORY_WRITE_ACTION = 'memory.write';
 /** The `prefix` value that opens the whole of every named memory. */
 export const WHOLE_MEMORY = '*';
-
-/**
- * What a node write is about to do and where. Passed by the node write door (`writeNodeCore`) and by the run write pre-check; no
- * other verb names one, which is what keeps delete, move, edge and settings writes out of reach. `upsert` is create-or-update.
- */
-export interface WriteDestination {
-  loc: string;
-  verb: 'create' | 'update' | 'upsert';
-}
-
-/** `reports:team-progress` covers itself and `reports:team-progress:<anything>`; never `reports:team-progressX`. */
-export function grantCoversLoc(prefix: string, loc: string): boolean {
-  return loc === prefix || loc.startsWith(`${prefix}:`);
-}
 
 /**
  * A headless AppRun acting for its App alone: the run client id, an App, and NO user, session or impersonation. A user-backed run
@@ -159,7 +147,7 @@ export async function userlessRunHoldsMemoryWriteGrant(
     FOR SHARE OF g`;
   const covering = rows.filter((r) => {
     const v = parseWriteGrantValues(r.action_values);
-    return v !== null && v.memoryIds.includes(memoryId) && (v.prefix === WHOLE_MEMORY || grantCoversLoc(v.prefix, loc));
+    return v !== null && v.memoryIds.includes(memoryId) && (v.prefix === WHOLE_MEMORY || prefixCoversLoc(v.prefix, loc));
   });
   if (covering.length === 0) return false;
 

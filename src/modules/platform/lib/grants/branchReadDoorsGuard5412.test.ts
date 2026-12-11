@@ -131,7 +131,8 @@ const HELPER_CALL = /\b(nodeBranchScopes|isBranchOnlyMemory|mcpNodeBranchScopes|
  * Definitions are not excluded by syntax: the defining modules are listed with their own internal uses.
  */
 const HELPER_CALLERS: Record<string, { calls: Record<string, number>; because: string }> = {
-  'src/modules/platform/lib/grants/readGrant.ts': { calls: { appReadGrantReachDetail: 3, branchAdmitsLoc: 1, grantReadReachDetailFor: 2 }, because: 'defines the detail judge; grantReadReachFor (every per-memory gate) reads `.whole` only' },
+  'src/modules/platform/lib/grants/readGrant.ts': { calls: { appReadGrantReachDetail: 3, grantReadReachDetailFor: 2 }, because: 'defines the detail judge; grantReadReachFor (every per-memory gate) reads `.whole` only' },
+  'src/modules/core/lib/auth/locPrefix.ts': { calls: { branchAdmitsLoc: 1 }, because: 'defines branchAdmitsLoc (#6153: moved down from readGrant.ts unchanged)' },
   'src/modules/core/lib/auth/branchRead.ts': { calls: { branchNodeWhereArms: 3, branchRestrictionWhere: 1, branchAwareScopeWhere: 1, branchSqlClause: 1, branchSqlRows: 1 }, because: 'defines the shared arm (JS, Prisma, SQL)' },
   'src/modules/core/lib/retrieval/postgres.ts': { calls: { branchSqlClause: 1 }, because: 'every retrieval leg carries NodeSqlFilter.branches (search, browse, totals, vector)' },
   'src/modules/core/api/graphql/schema/resolvers.helpers.ts': { calls: { nodeBranchScopes: 2, grantReadReachDetailFor: 1, isBranchOnlyMemory: 1 }, because: 'defines nodeBranchScopes / isBranchOnlyMemory' },

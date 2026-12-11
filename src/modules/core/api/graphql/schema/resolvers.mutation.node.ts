@@ -71,7 +71,7 @@ import {
   decryptNodeFieldsWithKey,
   getMemoryEncryptionInfo,
 } from '../../../lib/nodeCrypto.js';
-import type { WriteDestination } from '../../../../platform/lib/grants/writeGrant.js';
+import type { WriteDestination } from '../../../lib/auth/writeDestination.js';
 import { splitWholeNodeUrn } from '../../../lib/splitNodeUrnTolerant.js';
 import { validateLocOrThrow } from '../../../lib/validateLocOrThrow.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';

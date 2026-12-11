@@ -188,6 +188,54 @@
  * **What the filler can rely on, and must keep to:** it is called with the caller's client (no transaction) and the
  * memory's row (`DataHostMemory`), only for a memory whose `data` node is laid out per person, and awaited. It reads
  * and writes nothing else, and answers a set (empty when nothing is declared). What it throws reaches the caller.
+ *
+ * ## Who may read or write a memory (an answer the gate asks; required)
+ *
+ * `core` owns the gate that decides who may read or write a memory, and the ORDER of its checks (the owner's ruling on
+ * #6153). Some of its checks rest on facts a module above keeps: who manages the definition a `system` memory holds,
+ * and whether a strict owner's memory made under an `app_id` is still held where the owner reaches it. `core` asks
+ * those facts through one register of access rules, in its own words, and a module above answers them.
+ *
+ * | Slot | What `core` asks | Filled by | When nothing fills it |
+ * |---|---|---|---|
+ * | `memoryAccessRules` | The record of access rules: one member per rule, each carrying its key as data (`kind`, `operation`, `effect`) and answering its questions. | `platform` (`platform/lib/auth/memoryAccessRules.ts`) | **Refused.** The slot is required: the server does not start, and every gate function that reaches a rule throws (`NeedsUnfilledError`). |
+ *
+ * The rules asked through the record so far ({@link MemoryAccessRules}); every other check that rests on a module above
+ * still calls it directly and moves into the record in a later slice:
+ *
+ * | Rule | Kind | Operations | Effect | Asked where |
+ * |---|---|---|---|---|
+ * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`), the platform-admin arm of the record gate for an owner-owned `system` row |
+ * | `strictOwnerHold` | a personal or private row | read, write | narrows | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`, point and batch), after the call's `app_id` is fixed |
+ *
+ * **Why an empty slot refuses.** A rule that narrows is a check: a composition that has not said who holds a strict
+ * owner's row must not answer as if every such row were held. A rule that widens is not, but the record is one answer and
+ * one required slot, so a composition states every rule on purpose. A server composed without `platform` provides the
+ * record that `src/composition/memoryOnlyAccessRules.ts` writes down: every widening rule answers nothing, every
+ * narrowing rule refuses. A process that never loaded the composition is refused at the read (`NeedsNotComposedError`).
+ *
+ * **How an answer combines with the gate (fixed here, never by a filler):**
+ * - `widens`: a yes admits at the place it is asked, or adds to the set it is asked for; a no lets the gate's next check
+ *   run. A widening rule never refuses.
+ * - `narrows`: a no refuses at that place; a yes lets the gate's next check run. A narrowing rule never admits.
+ * - `replaces`: the rule's answer is the gate's answer for the rows or callers the gate's own test selects for it,
+ *   and nothing after it runs. (No rule in the record has this effect yet.)
+ * - Registration order decides nothing: there is one provider, and `core` fixes where each member is asked.
+ *
+ * **What a filler can rely on, and must keep to:**
+ * - **Where asked.** `core` asks each member at the place where its gate called the function the member holds, with
+ *   the same arguments, so the order of the gate's checks is `core`'s code.
+ * - **Client.** A member reads with `ask.db` and nothing else: the client the gate holds, which may be a transaction
+ *   client (a write's recheck inside its transaction, after `definitionManagers`' authority is locked). It opens no
+ *   transaction, takes no lock and writes nothing.
+ * - **Answers.** A member answers a value and never a refusal: every refusal and its code are the gate's. What it
+ *   throws is a fault and reaches the gate's caller unchanged.
+ * - **Memo.** A member keeps nothing between calls. A batch's answers live in what `batch` returns, which `core` keeps
+ *   for that one batch. `core`'s request memos stay where they are (`*Cache` keys of the request context, which
+ *   `withoutRequestCaches` strips); a filler that memoized elsewhere would make a fresh recheck replay a stale answer.
+ * - **Answers at once.** `memoryAccessRules()` answers the record at once (it is read on every gate call), and so do
+ *   the answers a `batch` returns (they are asked per row). The other members are awaited, and may load their module
+ *   on the call.
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
@@ -195,6 +243,7 @@ import type { V2UrnType } from '../../shared/lib/urn.js';
 import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
 import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
+import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -428,6 +477,81 @@ export interface UrnKind {
   resolveForCaller(ctx: Context, named: NamedByUrn): Promise<UrnResolution | null>;
 }
 
+// ── Who may read or write a memory: the access rules the gate asks (see the section above) ──
+
+/** One question to a rule. `db` is the client the gate holds: the request's, or the transaction the gate runs in. */
+export interface AccessAsk {
+  db: PrismaClient;
+}
+
+/** The caller as the gate holds it (`auth`'s context, or the GraphQL request's); a rule reads only these fields. */
+export interface AccessCaller {
+  userId?: string | null;
+  roles?: readonly string[] | null;
+  impersonation?: unknown;
+  clientId?: string | null;
+}
+
+/** How a rule's answer combines with the gate (see "How an answer combines with the gate"). */
+export type AccessEffect = 'widens' | 'narrows' | 'replaces';
+/** The rows a rule is about, by `core`'s columns: a `system` row, or a personal or private row (a strict owner's). */
+export type AccessKind = 'system-row' | 'strict-owner-row';
+/** What the gate decides when it asks: read a memory's content, open its record, write it. */
+export type AccessOperation = 'read' | 'record' | 'write';
+
+/** A rule's key, carried as data: what rows it is about, which operations ask it, and how its answer combines. */
+export interface AccessRuleKey<K extends AccessKind, O extends readonly AccessOperation[], E extends AccessEffect> {
+  readonly kind: K;
+  readonly operation: O;
+  readonly effect: E;
+}
+
+/** A strict owner's row as the batch read gate loaded it: `core`'s columns only. */
+export interface StrictOwnerHoldRow {
+  class: string;
+  userId: string | null;
+  appId: string | null;
+  userMemoryOfAgentId: string | null;
+}
+
+/** A batch's answers to {@link MemoryAccessRules.strictOwnerHold}, loaded once for the batch; each answers at once. */
+export interface StrictOwnerHoldBatch {
+  legacyRowHeld(userMemoryOfAgentId: string): boolean;
+  ownerHolds(userMemoryOfAgentId: string): boolean;
+}
+
+/**
+ * The access rules `core`'s gate asks a module above, one member per rule. A rule added here must be stated by every
+ * record that fills the slot (`platform`'s, and the memory-only record of `src/composition/memoryOnlyAccessRules.ts`):
+ * the compiler refuses a record that leaves one out.
+ */
+export interface MemoryAccessRules {
+  /**
+   * Who manages the definition a `system` row holds. WIDENS: a yes admits the write, a managed id joins the readable
+   * set; a no lets the gate's next check run.
+   */
+  definitionManagers: AccessRuleKey<'system-row', readonly ['write', 'read', 'record'], 'widens'> & {
+    /** Write: may this caller write the row as whoever manages its definition? Re-reads the caller's live roles. */
+    manages(ask: AccessAsk & { caller: AccessCaller; memoryId: string }): Promise<boolean>;
+    /** Read: the `system` rows whose definition this user manages, narrowed as `onlyMemoryId` says (an empty string matches none). */
+    managed(ask: AccessAsk & { userId: string; onlyMemoryId?: OnlyMemoryIds; restrictToOrgId?: string }): Promise<readonly string[]>;
+    /** Record: is this owner-owned `system` row a definition (the platform-admin arm of the record gate)? */
+    personOwnedDefinition(ask: AccessAsk & { memoryId: string }): Promise<boolean>;
+  };
+  /**
+   * The hold on a strict owner's row made under an `app_id` (or under `user_memory_of_agent_id` alone), reached under
+   * the `app_id` the call is evaluated as. NARROWS: a no refuses at that place; a yes lets the gate's next check run.
+   */
+  strictOwnerHold: AccessRuleKey<'strict-owner-row', readonly ['read', 'write'], 'narrows'> & {
+    /** A row with no `app_id`: does the call's `app_id` still hold its `user_memory_of_agent_id`? */
+    legacyRowHeld(ask: AccessAsk & { callAppId: string; userMemoryOfAgentId: string }): Promise<boolean>;
+    /** Does the row's owner still hold its `user_memory_of_agent_id`? */
+    ownerHolds(ask: AccessAsk & { userId: string; userMemoryOfAgentId: string }): Promise<boolean>;
+    /** The two answers above, loaded once for a batch of rows read by a caller with an `app_id` and a user. */
+    batch(ask: AccessAsk & { appId: string; userId: string; rows: readonly StrictOwnerHoldRow[] }): Promise<StrictOwnerHoldBatch>;
+  };
+}
+
 export interface CoreNeeds {
   beforeMemoryRemoved: (tx: Prisma.TransactionClient, removal: MemoryRemoval) => Promise<void>;
   /** Runs in the door's transaction, under the memory row's lock; the filler throws its own refusal or returns. */
@@ -452,6 +576,10 @@ export interface CoreNeeds {
   // An answer: see "Which data fields everyone in a memory shares" above.
   /** The flat `data` fields the definition behind `memory` declares shared by everyone; awaited. Default: none. */
   sharedDataFields: (db: PrismaClient, memory: DataHostMemory) => Promise<ReadonlySet<string>>;
+
+  // An answer the gate asks: see "Who may read or write a memory" above.
+  /** The access rules a module above answers for `core`'s memory gate. Answers at once; read wherever the gate asks a rule. */
+  memoryAccessRules: () => MemoryAccessRules;
 }
 
 export const coreNeeds = defineNeeds<CoreNeeds>('core', {
@@ -464,4 +592,5 @@ export const coreNeeds = defineNeeds<CoreNeeds>('core', {
   recordedCall: { otherwise: (_db, _caller, _use, call) => call() },
   urnKinds: { several: true },
   sharedDataFields: { otherwise: () => Promise.resolve(new Set<string>()) },
+  memoryAccessRules: { required: true },
 });

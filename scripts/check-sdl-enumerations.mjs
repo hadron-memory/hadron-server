@@ -47,6 +47,8 @@
  * Run: pnpm check:sdl-enums   (CI runs this exact command)
  */
 
+// Loads the composition first: an import below reaches a reader of a module's register (scripts/modules/README.md).
+import '../src/composition/hooks.js';
 import { parse, visit } from 'graphql';
 import { pathToFileURL } from 'node:url';
 import { typeDefs } from '../src/composition/api/graphql/schema/typeDefs.js';

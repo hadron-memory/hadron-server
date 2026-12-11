@@ -1,7 +1,7 @@
 import { GraphQLError } from 'graphql';
 import type { Memory, Prisma } from '../../../../../generated/prisma/index.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
-import { isInstallMemoryRow } from '../../../../platform/lib/auth/installMemory.js';
+import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
 import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';

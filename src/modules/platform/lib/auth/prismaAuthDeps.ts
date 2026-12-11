@@ -1,4 +1,4 @@
-import { resolveAppInstallation } from '../../../platform/lib/appInstallations.js';
+import { resolveAppInstallation } from '../appInstallations.js';
 /**
  * Prisma-backed `AuthDeps` factory for `resolveMemoryAuthorization`.
  *

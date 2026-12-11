@@ -9,7 +9,8 @@ import { resolveUserApps } from '../../../auth/auth/user-app-resolution.js';
 import { getAppMemoryCandidates, participantSystemMemoryFolds } from '../../../core/mcp/access-control.js';
 import { getManagedSystemMemoryIds } from './managedSystemMemory.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
-import { installMemoryAudience, isInstallMemoryRow } from './installMemory.js';
+import { installMemoryAudience } from './installMemory.js';
+import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
 
 type GrantPrincipal = { userId?: string | null; roles?: readonly string[]; impersonation?: { orgId: string } | null; clientId?: string | null };
 

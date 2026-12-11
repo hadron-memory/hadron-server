@@ -32,7 +32,6 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js
 import { isUserHolding } from '../../../core/lib/auth/userHolding.js';
 import { RUN_CLIENT_PREFIX } from '../../../auth/lib/auth/runPrincipal.js';
 import { rootTriggerOfRun } from '../automation/rootTrigger.js';
-import { grantCoversLoc } from './writeGrant.js';
 import { InvalidLocError, validateLoc } from '../../../core/lib/validateLoc.js';
 import { LOC_MAX_TOTAL_LENGTH } from '../../../core/lib/validateLocOrThrow.js';
 
@@ -267,11 +266,6 @@ export async function appReadGrantReachDetail(
     }
   }
   return result;
-}
-
-/** #5412: is `loc` inside one of a memory's branch prefixes (the prefix itself, or below it on a `:` boundary, as `memory.write` judges)? */
-export function branchAdmitsLoc(prefixes: readonly string[] | undefined, loc: string): boolean {
-  return (prefixes ?? []).some((p) => grantCoversLoc(p, loc));
 }
 
 /**

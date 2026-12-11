@@ -40,6 +40,7 @@ import { skillQueries } from '../../../../modules/platform/api/graphql/schema/re
 import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.edge.js';
 import { assetQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.asset.js';
 import { memoryQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.memory.js';
+import { installMemoryQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.installMemory.js';
 import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.js';
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
@@ -243,6 +244,7 @@ export const resolvers = {
     ...assetQueries,
     ...agentAssetQueries,
     ...memoryQueries,
+    ...installMemoryQueries,
     ...appMemoryQueries,
     ...usageQueries,
     ...effectiveAccessQueries,
