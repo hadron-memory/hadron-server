@@ -6,7 +6,7 @@
  *  3. An App the read gate denies takes no admission slot in either pass and is absent from hits and `total`.
  *  4. The hard scan bound (`maxScanned`) bounds both passes together, so a broad query stays bounded.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -15,8 +15,6 @@ import { globalSearch } from '../../../../platform/lib/global-search/index.js';
 import type { SearchPrincipal } from '../../../../platform/lib/global-search/types.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const Q = resolvers.Query as any;
 
@@ -136,8 +134,9 @@ describe('#6013 item 3: a denied App takes no admission slot and contributes not
 describe('#6013 item 4: the scan bound covers both passes together', () => {
   it('the gate is asked about at most maxScanned App rows across the direct and the broad pass', async () => {
     await withLimits({ page: 1, admittedApps: 5, maxScanned: 3 }, async () => {
-      // Two denied direct Apps, then a stream of broad Apps: unbounded per pass, the walk would ask about all six.
-      for (let i = 0; i < 2; i++) await mkTask((await mkApp(`0000000${i}`, `scanneedle-d${i}`)).id, 'scanneedle direct');
+      // Two denied direct Apps that sort LAST, and four broad Apps that sort first: with a bound per pass, the broad walk
+      // would ask about three fresh Apps after the direct walk asked about two.
+      for (let i = 0; i < 2; i++) await mkTask((await mkApp(`fffffff${i}`, `scanneedle-d${i}`)).id, 'scanneedle direct');
       await broadCrowd('scanneedle', 4);
       let asked = 0;
       const gate = async () => {

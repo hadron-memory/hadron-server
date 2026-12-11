@@ -308,7 +308,8 @@ describe('the App-only URN fetch is bounded by the room the direct candidates le
     const broadCalls = calls.filter(isBroadFetch);
     expect(broadCalls).toHaveLength(1);
     expect(broadCalls[0]!.take).toBe(1);
-    expect(calls).toHaveLength(4); // the admitted-App page, exact, direct and the one App-only fetch
+    // #6013: the direct admission page, exact, direct, the broad admission page (its own walk) and the one App-only fetch.
+    expect(calls).toHaveLength(5);
     expect(hits).toHaveLength(4);
     // The one slot goes to a task of the App-only fixture, not to another direct row.
     const wideIds = (await db.agentTask.findMany({ where: { appId: wide.id }, select: { id: true } })).map((t) => t.id);
