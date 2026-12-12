@@ -87,6 +87,11 @@ export type StallWindows = {
   noProgressMinutes: number;
   ownerReactionMinutes: number;
   assignmentMinutes: number;
+  /**
+   * #6207 (cor:agt:050:15 "What Can Change", Holger QEC B): the latest a waiting mark may end, in minutes from when it is
+   * set, and the end of a mark set with none. Not a stall window: no rule's alarm is due after it.
+   */
+  waitingMaxMinutes: number;
 };
 
 /** The platform defaults (Holger, 2026-10-08, D-2026-10-07-002) — tunables per App, not contract. */
@@ -95,6 +100,7 @@ export const STALL_WINDOW_DEFAULTS: StallWindows = {
   noProgressMinutes: 60,
   ownerReactionMinutes: 20,
   assignmentMinutes: 30,
+  waitingMaxMinutes: 1440,
 };
 
 const RULE_WINDOW: Record<StallRule, keyof StallWindows> = {
@@ -118,6 +124,7 @@ export function effectiveWindows(row: Partial<Record<keyof StallWindows, number 
     noProgressMinutes: row?.noProgressMinutes ?? STALL_WINDOW_DEFAULTS.noProgressMinutes,
     ownerReactionMinutes: row?.ownerReactionMinutes ?? STALL_WINDOW_DEFAULTS.ownerReactionMinutes,
     assignmentMinutes: row?.assignmentMinutes ?? STALL_WINDOW_DEFAULTS.assignmentMinutes,
+    waitingMaxMinutes: row?.waitingMaxMinutes ?? STALL_WINDOW_DEFAULTS.waitingMaxMinutes,
   };
 }
 
@@ -139,9 +146,11 @@ const TASK_SELECT = {
   id: true, appId: true, status: true, matchFailedAt: true, parentTaskId: true, blocked: true, releasedAt: true,
   ownerWorkerId: true, ownerUserId: true, assigneeWorkerId: true, assigneeUserId: true,
   startBy: true, finishBy: true, assignedAt: true, startedAt: true, createdAt: true, isProject: true,
+  waitingReason: true, waitingUntil: true, waitingEndedAt: true,
 } as const;
 type SelectedTaskState = Prisma.AgentTaskGetPayload<{ select: typeof TASK_SELECT }>;
-type TaskState = Omit<SelectedTaskState, 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt'> & Partial<Pick<SelectedTaskState, 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt'>>;
+type OptionalState = 'blocked' | 'releasedAt' | 'finishBy' | 'matchFailedAt' | 'waitingReason' | 'waitingUntil' | 'waitingEndedAt';
+type TaskState = Omit<SelectedTaskState, OptionalState> & Partial<Pick<SelectedTaskState, OptionalState>>;
 
 /** Everything one task's rules read. */
 export type StallInputs = {
@@ -525,10 +534,18 @@ function candidatesFor(inputs: StallInputs, windows: StallWindows, now: Date, ru
   // a project, the task carrying the `isProject` marker of cor:agt:050:01 (not a task inside a project), raises NO
   // no-progress alarm, so its assignee is never marked for it (cor:agt:060:07). Only this alarm: the not-started,
   // finish-by and owner-unreactive alarms above and below still apply to a project, and its children raise their own.
-  if (task.status === 'started' && inputs.openChildCount === 0 && task.startedAt && !task.isProject) {
+  // #6207 (cor:agt:050:15, exception "A task waiting on a gate"; Holger QDS A, QEA A, QEC B): a started task whose waiting
+  // mark is set and not past its end raises no no-progress alarm, so its assignee is not marked for it (cor:agt:060:07).
+  // Only this alarm. A mark whose end has passed is treated as not set, without a write (a stalled evaluator cannot keep
+  // one alive), and the window then counts from the moment the wait ended: that passed end, or `waitingEndedAt` (a clear,
+  // or the end trigger), whichever is later.
+  const wait = waitingEndedAt(task, now);
+  const waiting = wait === WAITING;
+  const waitEndedAt = wait === WAITING ? null : wait;
+  if (task.status === 'started' && inputs.openChildCount === 0 && task.startedAt && !task.isProject && !waiting) {
     const since = latest(
       task.startedAt, task.assignedAt, inputs.lastChildEndedAt, inputs.lastProgressAt, inputs.assigneeActivityAt, task.releasedAt,
-      inputs.finishByEditedAt, gapEnd,
+      inputs.finishByEditedAt, gapEnd, waitEndedAt,
     ) as Date;
     const stopped = stopOf(inputs, task.assigneeWorkerId);
     add('no-progress', since, countedDueAt(since, windows.noProgressMinutes * MINUTE, stopped), {}, stopped);
@@ -544,6 +561,25 @@ function candidatesFor(inputs: StallInputs, windows: StallWindows, now: Date, ru
     }, stopped);
   }
   return out;
+}
+
+/** #6207: the answer of {@link waitingEndedAt} for a mark still in effect. */
+const WAITING = Symbol('waiting');
+
+/**
+ * #6207 (cor:agt:050:15, Holger QEC B): is the task's waiting mark in effect at `now` ({@link WAITING}), or when did its
+ * latest wait end (null: it never waited)? A set mark is in effect strictly before its end time; at or after it, it has
+ * ended at that time. The stored end of an earlier wait (`waitingEndedAt`, a clear or the end trigger) is the other end.
+ */
+export function waitingEndedAt(
+  task: Pick<TaskState, 'waitingReason' | 'waitingUntil' | 'waitingEndedAt'>,
+  now: Date,
+): Date | null | typeof WAITING {
+  if (task.waitingReason != null && task.waitingUntil) {
+    if (task.waitingUntil.getTime() > now.getTime()) return WAITING;
+    return latest(task.waitingUntil, task.waitingEndedAt);
+  }
+  return task.waitingEndedAt ?? null;
 }
 
 /**
@@ -930,7 +966,7 @@ export async function endedAlarmEpisodeInstants(
   // carries `payload.fields` (the changed field names), assignment is `task.assigned`, `task.reassigned` or
   // `assignment.matched`, a release is `task.released`, a note is `task.progress`.
   const pairs = [...new Map(endedSubject.map((a) => [`${a.taskId}|${fromOf(a).getTime()}`, { taskId: a.taskId, from: fromOf(a) }])).values()];
-  const firsts = await db.$queryRaw<{ taskId: string; start: Date; note: Date | null; startByEdit: Date | null; finishByEdit: Date | null; assigned: Date | null; released: Date | null; handedBack: Date | null; started: Date | null }[]>`
+  const firsts = await db.$queryRaw<{ taskId: string; start: Date; note: Date | null; startByEdit: Date | null; finishByEdit: Date | null; assigned: Date | null; released: Date | null; handedBack: Date | null; started: Date | null; waitingSet: Date | null }[]>`
     SELECT p.task_id AS "taskId", p.start AS "start",
       min(e.created_at) FILTER (WHERE e.type = 'task.progress') AS "note",
       min(e.created_at) FILTER (WHERE e.type = 'task.edited' AND jsonb_exists(e.payload -> 'fields', 'startBy')) AS "startByEdit",
@@ -938,11 +974,12 @@ export async function endedAlarmEpisodeInstants(
       min(e.created_at) FILTER (WHERE e.type IN ('task.assigned', 'task.reassigned', 'assignment.matched')) AS "assigned",
       min(e.created_at) FILTER (WHERE e.type = 'task.released') AS "released",
       min(e.created_at) FILTER (WHERE e.type = 'task.handed-back') AS "handedBack",
-      min(e.created_at) FILTER (WHERE e.type = 'task.started') AS "started"
+      min(e.created_at) FILTER (WHERE e.type = 'task.started') AS "started",
+      min(e.created_at) FILTER (WHERE e.type = 'task.waiting.set') AS "waitingSet"
     FROM unnest(${pairs.map((a) => a.taskId)}::text[], ${pairs.map((a) => toNaiveUtc(a.from))}::timestamp[]) AS p(task_id, start)
     JOIN agent_tasks pt ON pt.id = p.task_id
     JOIN agent_team_events e ON e.task_id = p.task_id AND e.app_id = pt.app_id AND e.created_at > p.start
-      AND e.type IN ('task.progress', 'task.edited', 'task.assigned', 'task.reassigned', 'assignment.matched', 'task.released', 'task.handed-back', 'task.started')
+      AND e.type IN ('task.progress', 'task.edited', 'task.assigned', 'task.reassigned', 'assignment.matched', 'task.released', 'task.handed-back', 'task.started', 'task.waiting.set')
     GROUP BY p.task_id, p.start`;
   const firstOf = new Map(firsts.map((f) => [`${f.taskId}|${new Date(f.start).getTime()}`, f]));
   // The first child to end after each episode began (a finish or a cancellation), from the children's own stamps.
@@ -1055,7 +1092,8 @@ export async function endedAlarmEpisodeInstants(
       // The FIRST start from the events: a hand-back clears the row's startedAt, so the row alone would lose an earlier start.
       'stall.not-started': [f?.started ?? row.startedAt, assigned, released, f?.startByEdit, f?.finishByEdit],
       // A hand-back leaves `started`, which ends every ordinary stall episode of the task (cor:agt:050:13); a finish-by one is kept.
-      'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstChildEnd, f?.handedBack],
+      // #6207: a waiting mark set on the task ends its no-progress episode (cor:agt:050:15, "A task waiting on a gate").
+      'stall.no-progress': [assigned, released, f?.note, f?.finishByEdit, firstChildEnd, f?.handedBack, f?.waitingSet],
       'assignment.unassignable': [assigned, released, f?.finishByEdit],
       'stall.owner-unreactive': [assigned, f?.handedBack],
       'stall.finish-by': [f?.finishByEdit],

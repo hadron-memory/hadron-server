@@ -863,9 +863,14 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- migration 20261101160000_agent_task_external_id (pinned by src/lib/agentTasks/invariants.test.ts).
 \ir agent-task-external-id-invariants.sql
 
+-- #6207: a task's waiting mark (a reason and an end, on a started task only) and its end when the task leaves `started` or
+-- changes assignee. One source, shared verbatim with migration 20261211160000_agent_task_waiting_mark (pinned by
+-- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
+\ir agent-task-waiting-invariants.sql
+
 -- #1706: stall alarms (one per episode), alarm wakes, availability for work and
 -- per-App stall windows. One source, shared verbatim with migration
--- 20261024100200_context_reset_availability (the newest to carry it) (pinned by src/lib/agentTasks/invariants.test.ts).
+-- 20261211160000_agent_task_waiting_mark (the newest to carry it) (pinned by src/modules/proj/lib/agentTasks/invariants.test.ts).
 \ir agent-task-stall-invariants.sql
 
 -- #1707: a session's model family and host registrations. One source, shared

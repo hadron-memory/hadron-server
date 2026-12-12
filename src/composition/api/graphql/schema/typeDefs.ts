@@ -13006,6 +13006,27 @@ const restTypeDefs = `#graphql
     """
     recordAgentTaskProgress(taskRef: ID!): AgentTask!
 
+    """
+    #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"; hrn:node:hadronmemory.com:specs:cor:agt:060:07):
+    mark a STARTED task as waiting on a gate it does not own, or renew the mark (a set on a marked task replaces its reason
+    and end). While the mark is in effect the no-progress alarm skips the task and its assignee is not marked stalled for
+    it; every other stall alarm still applies. The task's assignee, or whoever may assign it (hrn:node:hadronmemory.com:specs:cor:agt:050:01).
+    reason: 1 to 2000 characters, readable as the task is and never put into an event. until: in the future and no later
+    than the App's waitingMaxMinutes (agentTaskStallSchedule) from now; omitted, it is exactly that cap. The mark ends at
+    until, on clearAgentTaskWaiting, or when the task finishes, is cancelled, is handed back or is reassigned; the
+    no-progress window then counts from that end. One task.waiting.set event (payload until and renewed) naming the actor.
+    Refusals: TASK_NOT_FOUND, TASK_NOT_OWNER, TASK_ENDED, TASK_INVALID_TRANSITION (not started), BAD_USER_INPUT, APP_UNINSTALLED.
+    """
+    setAgentTaskWaiting(taskRef: ID!, reason: String!, until: DateTime): AgentTask!
+
+    """
+    #6207: clear a task's waiting mark; the same callers as setAgentTaskWaiting. The no-progress window counts from the
+    clear (or from the mark's own end, if that had passed). Idempotent: on a task with no mark it changes nothing and
+    writes no event; otherwise one task.waiting.cleared event naming the actor. Refusals: TASK_NOT_FOUND, TASK_NOT_OWNER,
+    APP_UNINSTALLED.
+    """
+    clearAgentTaskWaiting(taskRef: ID!): AgentTask!
+
     "#2663: finished tasks only, their assigners only; never an App key or impersonation. Records a new disposition value, never clears it; omitted/null reference means no reference on the new value. Unknown finding TASK_FINDING_NOT_FOUND; open task TASK_NOT_FINISHED; non-assigner TASK_NOT_OWNER; unreadable task TASK_NOT_FOUND; result unchanged (hrn:node:hadronmemory.com:specs:cor:agt:050:30). #3323: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only."
     disposeAgentTaskFinding(taskRef: ID!, findingId: String!, disposition: AgentTaskFindingDispositionCode!, reference: AgentTaskReferenceInput, instruction: ActInstructionInput): AgentTask!
 
@@ -18335,6 +18356,10 @@ const restTypeDefs = `#graphql
     findingDisposition(findingId: String!): AgentTaskFindingDisposition
     "#2651: the task's latest hand-back by its assignee (hrn:node:hadronmemory.com:specs:cor:agt:050:29); null when it was never handed back. A later hand-back replaces it; every earlier code stays in the task.handed-back events."
     handBack: AgentTaskHandBack
+    "#6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception A task waiting on a gate): why the started task waits on a gate it does not own (a merge gate, a freeze). While set, the no-progress alarm skips the task and its assignee is not marked stalled for it. Null when the task carries no mark or the mark's end has passed. Set and cleared with setAgentTaskWaiting / clearAgentTaskWaiting."
+    waitingReason: String
+    "#6207: when the waiting mark ends on its own (at most the App's waitingMaxMinutes after it was set); the no-progress window then counts from that end. Null when waitingReason is."
+    waitingUntil: DateTime
     tags: [String!]!
     """
     #2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01): the task's ordered, typed references to other things. Each
@@ -19850,11 +19875,13 @@ const restTypeDefs = `#graphql
     hostReportTimeoutMinutes: Int!
     "#5704 — how many minutes a host may go on reporting that it cannot bring a worker back (a refused or failed relaunch, its cap reached, no launch snapshot) before the platform raises alarm.relaunch-stuck, and that alarm's climb step (hrn:node:hadronmemory.com:specs:cor:agt:070:01): 1 to 10080, default 60. A change applies from the next pass to episodes not yet raised; a raised alarm keeps the step it was raised with."
     relaunchAlarmMinutes: Int!
+    "#6207 — the latest a task's waiting mark may end, in minutes from when it is set, and the end of a mark set with no until (hrn:node:hadronmemory.com:specs:cor:agt:050:15): 1 to 10080, default 1440 (24 hours). A change applies to marks set after it; a mark already set keeps its end."
+    waitingMaxMinutes: Int!
     "When the App last changed them; null while every window is the default."
     updatedAt: DateTime
   }
 
-  "An omitted field keeps its value; null returns it to the platform default. Each window is 1 to 10080 minutes; hostLapseCheckIns is 2 to 10; sessionEndGraceMinutes is 1 to 1440; hostReportTimeoutMinutes is 5 to 1440; relaunchAlarmMinutes is 1 to 10080."
+  "An omitted field keeps its value; null returns it to the platform default. Each window is 1 to 10080 minutes; hostLapseCheckIns is 2 to 10; sessionEndGraceMinutes is 1 to 1440; hostReportTimeoutMinutes is 5 to 1440; relaunchAlarmMinutes is 1 to 10080; waitingMaxMinutes is 1 to 10080."
   input AgentTaskStallScheduleInput {
     notStartedMinutes: Int
     noProgressMinutes: Int
@@ -19864,6 +19891,7 @@ const restTypeDefs = `#graphql
     sessionEndGraceMinutes: Int
     hostReportTimeoutMinutes: Int
     relaunchAlarmMinutes: Int
+    waitingMaxMinutes: Int
   }
 
   input SetWorkerAvailabilityInput {
