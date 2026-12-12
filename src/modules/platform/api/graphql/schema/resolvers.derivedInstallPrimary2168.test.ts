@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant, createDbAgentImport } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { getAppMemoryAccess } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 beforeEach(async()=>{await cleanDb(db);});

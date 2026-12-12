@@ -33,7 +33,10 @@ import {
   createDbAppMember,
 } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
-import { getMemoryAccess, getPrincipalAppMemoryAccess } from './access-control.js';
+import { getMemoryAccess } from './access-control.js';
+import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
+import type { AppIdCaller } from '../needs.js';
+
 import { participantAppIds } from '../../platform/lib/auth/appParticipation.js';
 import {
   getAccessibleMemoryIds,
@@ -42,6 +45,9 @@ import {
 } from '../api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
+
+/** The App fold as `core`'s gate asks it: the register's `appIdReach` (#6153 S4), which `platform` fills. */
+const appIdReach = (caller: AppIdCaller) => memoryAccessRules().appIdReach.reach({ db, caller });
 
 vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
@@ -150,7 +156,7 @@ describe('#1196 — the App fold implements participation, not the member table'
     const { agentMemory } = await fixture();
     const contributor = await makeOrgUser('org-contributor', 'CONTRIBUTOR');
 
-    const fold = await getPrincipalAppMemoryAccess(db, { userId: contributor.id });
+    const fold = await appIdReach({ userId: contributor.id });
     expect(fold.has(agentMemory.id)).toBe(false);
 
     // Nothing the participation fold contributes is ever writable.
@@ -190,14 +196,14 @@ describe('#1196 — the App fold implements participation, not the member table'
     for (const principal of [contributor, member]) {
       expect(await isAppParticipant(userCtx(principal.id), appRow)).toBe(true);
       expect((await participantAppIds(db, { userId: principal.id }, { includeMemberships: true }))).toContain(app.id);
-      expect((await getPrincipalAppMemoryAccess(db, { userId: principal.id })).has(teamSpace.id)).toBe(true);
+      expect((await appIdReach({ userId: principal.id })).has(teamSpace.id)).toBe(true);
     }
 
     await db.organization.update({ where: { id: orgId }, data: { deletedAt: new Date() } });
     for (const principal of [contributor, member]) {
       expect(await isAppParticipant(userCtx(principal.id), appRow)).toBe(false);
       expect((await participantAppIds(db, { userId: principal.id }, { includeMemberships: true }))).not.toContain(app.id);
-      expect((await getPrincipalAppMemoryAccess(db, { userId: principal.id })).has(teamSpace.id)).toBe(false);
+      expect((await appIdReach({ userId: principal.id })).has(teamSpace.id)).toBe(false);
       expect((await getMemoryAccess(db, userAuth(principal.id))).has(teamSpace.id)).toBe(false);
     }
   });
@@ -231,7 +237,7 @@ describe('#1196 — the App fold implements participation, not the member table'
       data: { id: generateId(), appId: app.id, type: 'CHATBOT' as never },
     });
 
-    const fold = await getPrincipalAppMemoryAccess(db, { appId: app.id, sessionId: session.id });
+    const fold = await appIdReach({ appId: app.id, sessionId: session.id });
     expect(fold.has(teamSpace.id)).toBe(false);
   });
 
@@ -253,7 +259,7 @@ describe('#1196 — the App fold implements participation, not the member table'
 
       // And the fold itself, so the bound is pinned where it is implemented
       // rather than only where an earlier branch happens to short-circuit.
-      const fold = await getPrincipalAppMemoryAccess(db, {
+      const fold = await appIdReach({
         userId: target.id,
         impersonation: { orgId: otherOrg.id },
       });
@@ -279,11 +285,11 @@ describe('#1196 — the App fold implements participation, not the member table'
       });
 
       expect(
-        (await getPrincipalAppMemoryAccess(db, { userId: owner.id })).has(teamSpace.id),
+        (await appIdReach({ userId: owner.id })).has(teamSpace.id),
       ).toBe(true);
       expect(
         (
-          await getPrincipalAppMemoryAccess(db, {
+          await appIdReach({
             userId: owner.id,
             impersonation: { orgId },
           })

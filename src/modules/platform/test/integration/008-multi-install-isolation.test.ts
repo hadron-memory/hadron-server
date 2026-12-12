@@ -28,13 +28,8 @@ import {
   createDbAppMember,
 } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import {
-  EXPLICIT_REF,
-  canReadMemory,
-  canWriteToMemory,
-  getAppMemoryAccess,
-  getAccessibleMemoryIds,
-} from '../../../core/mcp/access-control.js';
+import { EXPLICIT_REF, canReadMemory, canWriteToMemory, getAccessibleMemoryIds } from '../../../core/mcp/access-control.js';
+import { getAppMemoryAccess } from '../../lib/auth/appIdFold.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 
 // ─────────────────────────────────────────────────────────────────────────

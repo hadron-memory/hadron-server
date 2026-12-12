@@ -20,7 +20,8 @@ import { GraphQLError } from 'graphql';
 import type { MemoryVisibility } from '../../../../../generated/prisma/index.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { effectiveScope, type EffectiveScope } from '../../../lib/effectiveSystemMemory.js';
-import { getAppMemoryCandidates, filterReadableMemoryIds, type AgentProvenance } from '../../../../core/mcp/access-control.js';
+import { filterReadableMemoryIds } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryCandidates, type AgentProvenance } from '../../../lib/auth/appIdFold.js';
 import { type AuthContext } from '../../../../auth/middleware/auth.js';
 import {
   MEMORY_RECORD_GATE_SELECT,

@@ -197,7 +197,10 @@
  * `core` owns the gate that decides who may read or write a memory, and the ORDER of its checks (the owner's ruling on
  * #6153). Some of its checks rest on facts a module above keeps: who manages the definition a `system` memory holds,
  * whether a strict owner's memory made under an `app_id` is still held where the owner reaches it, what a caller may do
- * with an installed row (`class = 'system'` and `is_install_memory`), and which locks a write's authority rests on.
+ * with an installed row (`class = 'system'` and `is_install_memory`), which memories a caller reaches through the
+ * `app_id`s it takes part in, which working memories it holds or manages, whether it is a member of the person-owned
+ * App whose team space a row is, whether it holds a member row of a row's `app_id`, and which locks a write's authority
+ * rests on.
  * `core` asks those facts through one register of access rules, in its own words, and a module above answers them.
  *
  * | Slot | What `core` asks | Filled by | When nothing fills it |
@@ -212,6 +215,10 @@
  * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`), the platform-admin arm of the record gate for an owner-owned `system` row |
  * | `strictOwnerHold` | a personal or private row | read, write | narrows | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`, point and batch), after the call's `app_id` is fixed |
  * | `installedRow` | an installed row (`isInstallMemoryRow`) | read, write, delete, list | replaces | the row read gate (`canReadMemoryRow`), the MCP access map (`getMemoryAccess`), the GraphQL readable set (`getAccessibleMemoryIds`), both branches of `requireMemoryWriteAccess`, `requireMemoryDeleteAccess`, the `Query.memories` listing, and a write's response (`concealWriteBeyondRead`) |
+ * | `appIdReach` | any row | read, write, list, record | widens | the MCP access map (`getMemoryAccess`: the reach, and the `app` rows a participant writes), MCP `canWriteToMemory` for an `app` row, a write refusal's hint (`explainWriteRefusal`), and the GraphQL App-derived set (`appDerivedMemoryIds`, read by `getAccessibleMemoryIds` and so by the record gate) |
+ * | `workingMemoryReach` | an `app` row | read, write, list, record | widens | the MCP access map, MCP `canWriteToMemory` (a person-owned row, and an organization's working memory), the row read gate (`canReadMemoryRow`, point and batch: `filterReadableMemoryIds`), the GraphQL App-derived set, and the platform-administrator branch of the GraphQL readable set |
+ * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
+ * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  *
  * One member of the record is not a rule but a fence, and carries no key: `writeAuthorityLocks`. A door asks it as the
  * first statements of a transaction that will write or delete a memory (the memory delete, the node restore, the node
@@ -240,10 +247,12 @@
  *   the same arguments, so the order of the gate's checks is `core`'s code.
  * - **Client.** A member reads with `ask.db` and nothing else: the client the gate holds, which may be a transaction
  *   client (a write's recheck inside its transaction, after `definitionManagers`' authority is locked). It opens no
- *   transaction and writes nothing. Two members take locks, and only these: `installedRow.fencedAudience` and
- *   `writeAuthorityLocks`. `fencedAudience` is handed the GraphQL request context and reads with its `ctx.db`: on a
- *   transaction client (a client with no `$transaction`) it takes the authority locks of the row `FOR SHARE` before it
- *   decides; on the pooled client it takes none, and its write answer counts only when the context says
+ *   transaction and writes nothing. Three members take locks, and only these: `installedRow.fencedAudience`,
+ *   `writeAuthorityLocks`, and `personOwnedAppIdMembers.isMember` asked with `hold` (the write's form: on a transaction
+ *   client it keeps the App and member rows it decided on `FOR SHARE` to the commit). `fencedAudience` is handed the
+ *   GraphQL request context and reads with its `ctx.db`: on a transaction client (a client with no `$transaction`) it
+ *   takes the authority locks of the row `FOR SHARE` before it decides; on the pooled client it takes none, and its
+ *   write answer counts only when the context says
  *   `installWritePreflight` (a door that rechecks inside its own transaction), or the context says
  *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first` and `allFirst` lock on the
  *   transaction they are handed; `anchors` only reads.
@@ -260,6 +269,7 @@ import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
 import type { V2UrnType } from '../../shared/lib/urn.js';
 import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
+import type { AuthContext } from '../auth/middleware/auth.js';
 import type { AuthorityAnchor } from '../auth/lib/auth/authorityAnchors.js';
 import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
@@ -515,10 +525,10 @@ export interface AccessCaller {
 /** How a rule's answer combines with the gate (see "How an answer combines with the gate"). */
 export type AccessEffect = 'widens' | 'narrows' | 'replaces';
 /**
- * The rows a rule is about, by `core`'s columns: a `system` row, a personal or private row (a strict owner's), or an
- * installed row (`class = 'system'` and `is_install_memory`, `isInstallMemoryRow`).
+ * The rows a rule is about, by `core`'s columns: a `system` row, a personal or private row (a strict owner's), an
+ * installed row (`class = 'system'` and `is_install_memory`, `isInstallMemoryRow`), an `app` row, or any row.
  */
-export type AccessKind = 'system-row' | 'strict-owner-row' | 'installed-row';
+export type AccessKind = 'system-row' | 'strict-owner-row' | 'installed-row' | 'app-row' | 'any-row';
 /** What the gate decides when it asks: read a memory's content, open its record, write it, delete it, list its record. */
 export type AccessOperation = 'read' | 'record' | 'write' | 'delete' | 'list';
 
@@ -576,6 +586,29 @@ export interface InstalledRowAudience {
 }
 
 /**
+ * The caller as the App rules read it (`auth`'s context, the GraphQL request's, or a narrower one): the person, the App
+ * and the session it acts through, an impersonation (its organization), and the client id (which marks a run).
+ */
+export interface AppIdCaller {
+  userId?: string | null;
+  appId?: string | null;
+  sessionId?: string | null;
+  impersonation?: { orgId: string } | null;
+  clientId?: string | null;
+}
+/** The caller as {@link MemoryAccessRules.workingMemoryReach} reads it: the person, and an impersonation. */
+export type WorkingMemoryCaller = Pick<AuthContext, 'userId' | 'impersonation'>;
+
+/** An `app` row as the gate loaded it, for {@link MemoryAccessRules.personOwnedAppIdMembers}: `core`'s columns only. */
+export interface AppIdMemberRow {
+  id: string;
+  class: string;
+  appId: string | null;
+  ownerUserId: string | null;
+  userMemoryOfAgentId: string | null;
+}
+
+/**
  * The access rules `core`'s gate asks a module above, one member per rule. A rule added here must be stated by every
  * record that fills the slot (`platform`'s, and the memory-only record of `src/composition/memoryOnlyAccessRules.ts`):
  * the compiler refuses a record that leaves one out.
@@ -622,6 +655,42 @@ export interface MemoryAccessRules {
     readable(ask: AccessAsk & { caller: InstalledRowCaller }): Promise<readonly string[]>;
     /** List set: the installed rows whose record a listing shows this caller. */
     listable(ask: AccessAsk & { caller: InstalledRowCaller }): Promise<readonly string[]>;
+  };
+  /**
+   * The memories a caller reaches through the `app_id`s it takes part in, and those `app_id`s. WIDENS: a memory in the
+   * reach joins the access map and the App-derived set at its level; an `app_id` in the set admits the participant's
+   * write at the place it is asked. A miss lets the gate's next check run.
+   */
+  appIdReach: AccessRuleKey<'any-row', readonly ['read', 'write', 'list', 'record'], 'widens'> & {
+    /** Memory id → `READ_ONLY` or `READ_WRITE`: what the caller reaches through the Apps it takes part in (the App fold). */
+    reach(ask: AccessAsk & { caller: AppIdCaller }): Promise<ReadonlyMap<string, string>>;
+    /** The `app_id`s the caller takes part in, member rows included (a live, installed App). */
+    participatingAppIds(ask: AccessAsk & { caller: AppIdCaller }): Promise<string[]>;
+  };
+  /**
+   * The `app` rows that are a working memory (a Worker's) the caller holds or manages. WIDENS: a row in the set is read
+   * and written at the place it is asked; a miss lets the gate's next check run.
+   */
+  workingMemoryReach: AccessRuleKey<'app-row', readonly ['read', 'write', 'list', 'record'], 'widens'> & {
+    reach(ask: AccessAsk & { caller: WorkingMemoryCaller }): Promise<readonly string[]>;
+  };
+  /**
+   * Whether the caller is a member of the person-owned App whose team space an `app` row is (not its owner). WIDENS: a
+   * yes admits at the place it is asked; a no lets the gate's next check run.
+   */
+  personOwnedAppIdMembers: AccessRuleKey<'app-row', readonly ['read', 'write'], 'widens'> & {
+    /** One row. With `hold` (the write's form) it keeps the rows it decided on `FOR SHARE` (see "Client" above). */
+    isMember(ask: AccessAsk & { caller: AppIdCaller; row: AppIdMemberRow; hold?: boolean }): Promise<boolean>;
+    /** The rows of `rows` it is a member for. */
+    members(ask: AccessAsk & { caller: AppIdCaller; rows: readonly AppIdMemberRow[] }): Promise<ReadonlySet<string>>;
+  };
+  /**
+   * The record gate's App-member fast path: the App of the caller's member row of an `app_id`, as far as the gate reads
+   * it (its organization), or null when the caller holds no such row. WIDENS: the gate admits the record when the row
+   * sits in that App's tenant (its own comparison); a null lets its next check run.
+   */
+  appIdMemberRecord: AccessRuleKey<'any-row', readonly ['record'], 'widens'> & {
+    memberApp(ask: AccessAsk & { userId: string; appId: string }): Promise<{ organizationId: string | null } | null>;
   };
   /**
    * Not a rule (no key): before a transaction writes or deletes memories, the locks the authority of `installedRow` and

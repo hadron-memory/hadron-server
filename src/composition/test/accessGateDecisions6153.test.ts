@@ -90,7 +90,9 @@ const EXCEPTIONS: Record<string, string> = {};
 function except(reason: string, check: string, callerNames: string[], memoryNames: string[]): void {
   for (const c of callerNames) for (const m of memoryNames) EXCEPTIONS[`${check} | ${c} | ${m}`] = reason;
 }
-const NO_USER_PRINCIPALS = ['key:app1', 'key:app1+session', 'key:app2', 'key:app-gone', 'key:solo-app', 'run:app1:userless'];
+const NO_USER_PRINCIPALS = [
+  'key:app1', 'key:app1+session', 'key:app2', 'key:app-gone', 'key:solo-app', 'run:app1:userless', 'key:app-x', 'key:po-app',
+];
 const PUBLIC_KNOWLEDGE = ['k:o1:public', 'k:o2:public'];
 const CONTRIB_STRICT = ['p:free:o1', 'p:in-app1', 'pv:free:o1', 'pv:in-app1'];
 const PUBLIC_POINT_ONLY =
@@ -104,6 +106,17 @@ const PERSONAL_FREE_MAP =
   'add the owner\'s own strict memories by their own query';
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1', 'o1-contrib+worker-session'], CONTRIB_STRICT);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+worker-session'], ['p:in-app-gone', 'p:in-app1:no-sub']);
+// A worker session bound through the MCP REQUEST session (mcpRequestSessionContext) answers as one bound through the
+// transport (auth.sessionId): o1-contrib+worker-session's exceptions, for the same reasons.
+except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib+mcp-request-session'], [
+  ...CONTRIB_STRICT, 'p:free:o1:reader-share', 'p:in-app-gone', 'p:in-app1:no-sub',
+]);
+except('a chat holding\'s creator writes it through GraphQL (requireMemoryWriteAccess "creator-scoped" arm); MCP ' +
+  'canWriteToMemory has no creator arm: as KNOWN-2 for o1-contrib+worker-session, the session bound through the MCP ' +
+  'request session', 'gql-write=mcp-write', ['o1-contrib+mcp-request-session'], ['k:o1:holding']);
+except('GraphQL\'s user branch reads the creator\'s holding (its createdBy clause excludes only run principals); MCP ' +
+  'readsOwnNoAppHolding refuses any bound session, the MCP request session\'s included (cor:agt:050:08): as KNOWN-3 for ' +
+  'o1-contrib+worker-session', 'gql-read=mcp-read', ['o1-contrib+mcp-request-session'], ['k:o1:holding']);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib+app1'], ['p:in-app1:no-sub']);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['run:app1:o1-contrib'], ['p:free:o1', 'p:in-app1']);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1', 'o1-contrib+worker-session', 'run:app1:o1-contrib'],
@@ -179,8 +192,11 @@ const PLAIN_USERS = ['padmin', 'o1-owner', 'o1-admin', 'o1-contrib', 'o1-reader'
 const READ_COLUMNS: Column[] = ['mR', 'mRx', 'mF', 'gN', 'gRec'];
 const reads = (row: Row) => READ_COLUMNS.some((c) => row[c] === 'Y') || row.mL === 'Y' || row.gL === 'Y';
 const writes = (row: Row) => row.mW === 'Y' || row.gW === 'W' || row.gWp === 'W';
-/** Callers with no membership in O1: a member of O2, a user with none, an App member with none, O2's App key. */
-const OUTSIDERS_OF_O1 = ['o2-contrib', 'nobody', 'app-member', 'key:app2'];
+/**
+ * Callers with no membership in O1: a member of O2, a user with none, an App member with none, O2's App key, and a member
+ * of a person-owned App (po-app, owned by an O1 reader) with none.
+ */
+const OUTSIDERS_OF_O1 = ['o2-contrib', 'nobody', 'app-member', 'key:app2', 'po-member-out'];
 /** O1's memories that are not PUBLIC, by the seeded rows' owner and visibility (every class, whatever the name). */
 const o1NonPublicMemories = (): string[] =>
   Object.keys(memories).filter((m) => memories[m]!.organizationId === ids.o1 && memories[m]!.visibility !== 'PUBLIC').sort(byCode);
@@ -271,7 +287,8 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     expect(o1NonPublicMemories()).toEqual([
       'app:session:app1', 'app:team:app1', 'app:worker:app1', 'g:o1', 'g:o1:in-app1', 'install:app1', 'k:o1:deleted',
       'k:o1:holding', 'k:o1:in-app-gone', 'k:o1:in-app1', 'k:o1:item-r', 'k:o1:item-rw', 'k:o1:org', 'p:free:o1',
-      'p:free:o1:reader-share', 'p:in-app-gone', 'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentA', 'sys:agentPub',
+      'p:free:o1:reader-share', 'p:in-app-gone', 'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentA', 'sys:agentPo',
+      'sys:agentPo2', 'sys:agentPub', 'sys:agentZ',
     ]);
     const { unexplained, stale } = crossCheck(table);
     expect(unexplained, `unexplained:\n${unexplained.join('\n')}`).toEqual([]);

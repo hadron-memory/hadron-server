@@ -16,7 +16,8 @@ import { createDbAppWithKey } from '../../../test/appWithKey.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { getOrgReadableMemoryIds } from '../../../../core/lib/auth/orgReadableMemory.js';
-import { canReadMemory, getAppMemoryAccess, getAppMemoryCandidates } from '../../../../core/mcp/access-control.js';
+import { canReadMemory } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryAccess, getAppMemoryCandidates } from '../../../lib/auth/appIdFold.js';
 import { requireMemoryWriteAccess, getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 // Prevent git writes (createMemoryInApp creates a root node).

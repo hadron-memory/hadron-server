@@ -19,6 +19,10 @@ const installAudience = () => import('./installMemory.js');
 // the locks that door itself takes; they were not moved for the register (#6153 keeps each body where it was). Loaded
 // on the call like the others, so this file still loads no value at start.
 const installFence = () => import('../../api/graphql/schema/installMemory.js');
+const appIdFold = () => import('./appIdFold.js');
+const participation = () => import('./appParticipation.js');
+const workingMemory = () => import('./workingMemoryReach.js');
+const appMemberRecord = () => import('./appIdMemberRecord.js');
 
 export const platformMemoryAccessRules: MemoryAccessRules = {
   definitionManagers: {
@@ -46,6 +50,34 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     fencedAudience: async ({ ctx, row }) => (await installFence()).fencedInstallAudience(ctx, row),
     readable: async ({ db, caller }) => (await installAudience()).readableInstallMemoryIds(db, caller),
     listable: async ({ db, caller }) => (await installAudience()).listableInstallMemoryIds(db, caller),
+  },
+  appIdReach: {
+    kind: 'any-row',
+    operation: ['read', 'write', 'list', 'record'],
+    effect: 'widens',
+    reach: async ({ db, caller }) => (await appIdFold()).getPrincipalAppMemoryAccess(db, caller),
+    participatingAppIds: async ({ db, caller }) => (await participation()).participantAppIds(db, caller, { includeMemberships: true }),
+  },
+  workingMemoryReach: {
+    kind: 'app-row',
+    operation: ['read', 'write', 'list', 'record'],
+    effect: 'widens',
+    reach: async ({ db, caller }) => (await workingMemory()).getWorkerMemoryAccess(db, caller),
+  },
+  personOwnedAppIdMembers: {
+    kind: 'app-row',
+    operation: ['read', 'write'],
+    effect: 'widens',
+    // `hold` absent is the read gate's call, which passed no options; present, the write gate's `{ hold: true }`.
+    isMember: async ({ db, caller, row, hold }) =>
+      (await participation()).isUserOwnedTeamSpaceMember(db, caller, row, hold === undefined ? undefined : { hold }),
+    members: async ({ db, caller, rows }) => (await participation()).userOwnedTeamSpaceIdsForMember(db, caller, rows),
+  },
+  appIdMemberRecord: {
+    kind: 'any-row',
+    operation: ['record'],
+    effect: 'widens',
+    memberApp: async ({ db, userId, appId }) => (await appMemberRecord()).appMemberRowApp(db, userId, appId),
   },
   writeAuthorityLocks: {
     first: async ({ tx, ctx, memoryId }) => (await installFence()).lockInstallAuthorityFirst(tx, ctx, memoryId),

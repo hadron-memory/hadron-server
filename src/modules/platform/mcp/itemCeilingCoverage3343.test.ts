@@ -4,7 +4,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../../core/mcp/access-control.js';
+import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
 import { independentUserItemAccess } from '../../core/lib/auth/independentUserItemAccess.js';
 import { systemMemoryReadGrants } from '../lib/auth/systemMemoryRead.js';
 

@@ -21,7 +21,7 @@ import { createServer } from '../../../../composition/server.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, seedRootNode, createDbAppAgent, createDbAppMember } from '../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../appWithKey.js';
-import { getPrincipalAppMemoryAccess } from '../../../core/mcp/access-control.js';
+import { getPrincipalAppMemoryAccess } from '../../lib/auth/appIdFold.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../../auth/middleware/auth.js';
 
