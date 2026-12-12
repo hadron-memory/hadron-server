@@ -45,7 +45,7 @@ import { SUBSCRIBABLE_ALARM_TYPES } from '../../../team/lib/tickers/alarmReasons
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-export type TaskWakeEvent = 'ASSIGNED' | 'REASSIGNED' | 'MATCHED' | 'CHILD_FINISHED' | 'CHILD_CANCELLED' | 'ALARM' | 'END_SESSION' | 'ANSWERED';
+export type TaskWakeEvent = 'ASSIGNED' | 'REASSIGNED' | 'MATCHED' | 'CHILD_FINISHED' | 'CHILD_CANCELLED' | 'ALARM' | 'END_SESSION' | 'ANSWERED' | 'REJECTED';
 
 /** One event a worker is due a wake for. `chainIndex` is 0 except for an alarm's woken position. */
 export type PendingTaskWake = {
@@ -61,6 +61,7 @@ export type PendingTaskWake = {
   at: Date;
   /** #4431: for ANSWERED, the code of the question answered (from the event; never the answer). Absent otherwise. */
   questionCode?: string | null;
+  rejectionCode?: string | null;
   /** S7 (R90): the held count the assignment raise stored on the event (assigned events only). */
 };
 
@@ -129,7 +130,7 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
   const assignedTypes = Prisma.join([...ASSIGNED_EVENT_TYPES]);
 
   type Row = { workerId: string; taskId: string; eventId: string; type: string; title: string; handle: string; at: Date };
-  const [assigned, finished, alarms, endSession, darkAlarms, answered, saturationAlarms] = await Promise.all([
+  const [assigned, finished, alarms, endSession, darkAlarms, answered, saturationAlarms, rejected] = await Promise.all([
     // The task's LATEST assignment event, to its current worker assignee, who has not acted on the task since
     // (an assignment the worker made itself counts as acting: `>=` includes the event).
     db.$queryRaw<Row[]>(Prisma.sql`
@@ -254,6 +255,16 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
         AND (e.chain -> s.chain_index ->> 'workerId') IN (${ids})
         AND ${liveApp('e')}
         AND ${undelivered("(e.chain -> s.chain_index ->> 'workerId')", 'e.id', 's.chain_index')}`),
+    // A rejection is delivered to its snapshotted worker recipients once each, regardless of later task moves.
+    db.$queryRaw<(Row & { rejectionCode: string })[]>(Prisma.sql`
+      SELECT w.id AS "workerId", t.id AS "taskId", e.id AS "eventId", e.type, t.title, t.handle, e.created_at AS at,
+             e.payload ->> 'code' AS "rejectionCode"
+      FROM agent_team_events e
+      JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
+      JOIN worker_delivery_task_events d ON d.event_id = e.id AND d.chain_index = 0 AND d.delivered_at IS NULL
+      JOIN workers w ON w.id = d.worker_id AND w.app_id = t.app_id
+      WHERE e.type = 'task.rejected' AND w.id IN (${ids}) AND ${liveApp('t')}
+        AND ${undelivered('w.id', 'e.id', '0')}`),
   ]);
 
   const current = await currentAlarmEpisodes(db, alarms, now);
@@ -265,6 +276,7 @@ export async function pendingTaskWakes(db: Db, workerIds: string[], now: Date): 
   for (const r of finished) push({ ...r, chainIndex: 0, event: CHILD_END_KIND[r.type as keyof typeof CHILD_END_KIND] });
   for (const r of endSession) push({ ...r, chainIndex: 0, event: 'END_SESSION' });
   for (const r of answered) push({ ...r, chainIndex: 0, event: 'ANSWERED' });
+  for (const r of rejected) push({ ...r, chainIndex: 0, event: 'REJECTED' });
   for (const r of alarms) {
     if (!r.episodeStart || !current.has(alarmEpisodeKey(r.taskId, r.type, r.episodeStart))) continue;
     push({ workerId: r.workerId, taskId: r.taskId, eventId: r.eventId, title: r.title, handle: r.handle, at: r.at, chainIndex: r.chainIndex, event: 'ALARM' });
@@ -411,6 +423,8 @@ export async function recordUndeliverableTaskWakes(db: PrismaClient, now = new D
         w.id IN (SELECT assignee_worker_id FROM agent_tasks WHERE status IN ${OPEN} AND assignee_worker_id IS NOT NULL)
         OR w.id IN (SELECT c.owner_worker_id FROM agent_tasks c JOIN agent_tasks p ON p.id = c.parent_task_id
                     WHERE c.status IN ('finished', 'cancelled') AND p.status IN ${OPEN} AND c.owner_worker_id IS NOT NULL)
+        OR w.id IN (SELECT d.worker_id FROM worker_delivery_task_events d JOIN agent_team_events e ON e.id = d.event_id
+                    WHERE e.type = 'task.rejected' AND d.delivered_at IS NULL AND d.undeliverable_at IS NULL)
         OR w.id IN (SELECT jsonb_array_elements(e.chain) ->> 'workerId' FROM agent_team_events e
                     WHERE e.severity = 'alarm' AND e.acknowledged_at IS NULL AND e.chain IS NOT NULL)
       )`);

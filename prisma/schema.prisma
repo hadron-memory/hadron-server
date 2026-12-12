@@ -7801,6 +7801,10 @@ model AgentTask {
   handBackReasonCode   String?   @map("hand_back_reason_code")
   handBackReasonText   String?   @map("hand_back_reason_text")
   handedBackAt         DateTime? @map("handed_back_at")
+  /// #6054: the latest rejection, readable with the task; free text never enters the event or wake.
+  rejectionReasonCode  String?   @map("rejection_reason_code")
+  rejectionReasonText  String?   @map("rejection_reason_text")
+  rejectedAt           DateTime? @map("rejected_at")
   tags                 String[]  @default([])
   /// #2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01 References, :09): the task's ordered typed references, a JSON array of
   /// {kind, target, label} (at most 20, chk_agent_tasks_references). Targets are stored as given and never resolved.

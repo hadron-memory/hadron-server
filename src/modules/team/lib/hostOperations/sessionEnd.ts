@@ -54,8 +54,8 @@ export const SESSION_END_GRACE_MAX_MINUTES = 1440;
 
 export const SESSION_END_REQUESTED_EVENT = 'task.session-end-requested';
 
-/** How a task left its worker assignee WITHOUT ending (#4223 reassigned away, #4265 handed back). */
-export type SessionEndCause = 'reassigned' | 'handed-back';
+/** How a task left its worker assignee without ending: reassigned, handed back, or rejected (#6054). */
+export type SessionEndCause = 'reassigned' | 'handed-back' | 'rejected';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -101,7 +101,8 @@ export async function requestSessionEnd(
     now: Date;
     /**
      * The task did not end. `reassigned`: it moved to another assignee (the caller holds the former assignee's
-     * per-worker lock too). `handed-back` (#4265): its assignee returned it to the queue. Only the lifecycle asks
+     * per-worker lock too). `handed-back` (#4265): its assignee returned it to the queue. `rejected` (#6054):
+     * its assignee parked it in the backlog. Only the lifecycle asks
      * then; `closeSessionWhenDone` is about the task's end.
      */
     cause?: SessionEndCause;

@@ -452,6 +452,28 @@ describe('task hand-back SQL parity (#2651)', () => {
   });
 });
 
+// #6054: the rejection columns use the same closed reason vocabulary as hand-back.
+describe('task rejection SQL parity (#6054)', () => {
+  it('the migration ends with the canonical invariant', () => {
+    const source = readFileSync(new URL('../../../../../prisma/agent-task-rejection-invariants.sql', import.meta.url), 'utf8');
+    const migration = readFileSync(new URL('../../../../../prisma/migrations/20261207120000_agent_task_rejection/migration.sql', import.meta.url), 'utf8');
+    expect(migration.endsWith(source)).toBe(true);
+  });
+  it('rejects invalid codes, text and partial records', async () => {
+    const org = await db.organization.create({ data: { name: 'reject-sql', urn: `reject-sql-${Date.now()}.example` } });
+    const app = await db.app.create({ data: { organizationId: org.id, name: 'A', urn: `${org.urn}:a` } });
+    const u = await db.user.create({ data: { githubId: 7_000_000 + Math.floor(Math.random() * 1_000_000), roles: ['READER'] } });
+    const t = await db.agentTask.create({ data: { appId: app.id, title: 'T', ownerUserId: u.id } });
+    const set = (data: Record<string, unknown>) => db.agentTask.update({ where: { id: t.id }, data });
+    const now = new Date();
+    await expect(set({ rejectionReasonCode: 'bored', rejectedAt: now })).rejects.toThrow(/chk_agent_tasks_rejection/);
+    await expect(set({ rejectionReasonCode: 'refused', rejectionReasonText: '', rejectedAt: now })).rejects.toThrow(/chk_agent_tasks_rejection/);
+    await expect(set({ rejectionReasonCode: 'refused', rejectionReasonText: 'x'.repeat(2001), rejectedAt: now })).rejects.toThrow(/chk_agent_tasks_rejection/);
+    await expect(set({ rejectionReasonCode: 'refused' })).rejects.toThrow(/chk_agent_tasks_rejection/);
+    await set({ rejectionReasonCode: 'refused', rejectionReasonText: 'x'.repeat(2000), rejectedAt: now });
+  });
+});
+
 // #2649: the references column's CHECK, one source shared with its migration.
 describe('task references SQL parity (#2649)', () => {
   it('the references migration carries a byte-identical copy of the invariants file', () => {

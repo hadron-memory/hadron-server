@@ -470,7 +470,8 @@ describe('#3934 — escalationEndedAt and alarmsInEffect on a task alarm', () =>
     await pause();
     await M.assignAgentTask({}, { taskRef: t.id, assignee: { worker: anne.id } }, ctx(admin.id));
     const types = (await db.agentTeamEvent.findMany({ where: { taskId: t.id }, select: { type: true } })).map((e) => e.type);
-    expect(types).toEqual(expect.arrayContaining([...ASSIGNEE_CLEARED_EVENT_TYPES, 'task.assigned']));
+    expect(ASSIGNEE_CLEARED_EVENT_TYPES).toContain('task.handed-back');
+    expect(types).toEqual(expect.arrayContaining(['task.handed-back', 'task.assigned']));
     const handBack = await db.agentTeamEvent.findFirstOrThrow({ where: { taskId: t.id, type: 'task.handed-back' } });
     await record('23:59');
     // The hand-back leaves `started`, which ends the no-progress episode right there; the later assignment (and the gap activity) are not the end.

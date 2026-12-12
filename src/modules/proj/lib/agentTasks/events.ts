@@ -42,6 +42,7 @@ export const TASK_EVENT_TYPES = [
   'task.properties-changed',
   // #2651 (cor:agt:050:29): a started task handed back by its assignee; the reason code only, never its text.
   'task.handed-back',
+  'task.rejected',
   // #4084 (cor:agt:120:02, V87 Proposed): a task's external id released; the payload names the released id.
   'task.external-id-released',
 ] as const;
@@ -65,11 +66,11 @@ export const ASSIGNED_EVENT_TYPES = ['task.assigned', 'task.reassigned', 'assign
 
 /**
  * #3934 (cor:agt:050:02): the events that CLEAR a task's assignee, so whoever held it stops holding it there. A hand-back to the
- * queue is the only writer that does (a park to backlog refuses an assigned task, and a worker cannot be deleted while it holds
+ * queue and a rejection to backlog clear it (an ordinary park refuses an assigned task, and a worker cannot be deleted while it holds
  * one). Typed against the event union below, so renaming the event type on the writer side breaks the build here instead of
  * silently desynchronising the reader of the holding stints (`endedAlarmEpisodeInstants`).
  */
-export const ASSIGNEE_CLEARED_EVENT_TYPES = ['task.handed-back'] as const satisfies readonly TaskEventPayload['type'][];
+export const ASSIGNEE_CLEARED_EVENT_TYPES = ['task.handed-back', 'task.rejected'] as const satisfies readonly TaskEventPayload['type'][];
 
 /** Passive history must be excluded from EVERY later-event/activity predicate when a kind is added here. */
 // #4286: a defect link (review.defect-linked) is a QA fact about the task, not its assignee acting on it, so it never
@@ -134,6 +135,7 @@ export type TaskEventPayload =
   | { type: 'task.cancelled'; fromStatus: 'backlog' | 'pending' | 'started'; openChildCount: number }
   /** #2651: the code only. The optional reason text is on the task row, never here (cor:agt:050:29). */
   | { type: 'task.handed-back'; code: TaskHandBackCode }
+  | { type: 'task.rejected'; code: TaskHandBackCode }
   /**
    * #4280 (S12b): a defect found after the PR merged traces to this build task's PR. `defect`
    * is the issue URL as given; `introducedAtHead` a head frozen on this task, or null. Never a readiness input.
@@ -224,6 +226,9 @@ function payloadJson(e: TaskEventPayload): Prisma.InputJsonObject {
       };
     case 'task.cancelled':
       return { fromStatus: e.fromStatus, openChildCount: e.openChildCount };
+    case 'task.rejected':
+      if (!(TASK_HAND_BACK_CODES as readonly string[]).includes(e.code)) throw new Error('Unsupported task rejection code');
+      return { code: e.code };
     case 'task.handed-back':
       if (!(TASK_HAND_BACK_CODES as readonly string[]).includes(e.code)) throw new Error('Unsupported task hand-back code');
       return { code: e.code };
@@ -261,9 +266,9 @@ export async function appendTaskEvent(
      */
     forParty?: TaskParty | null;
   },
-): Promise<void> {
+): Promise<string> {
   const subject = subjectWorkerId(args.event) ?? args.forParty?.workerId ?? null;
-  await tx.agentTeamEvent.create({
+  const created = await tx.agentTeamEvent.create({
     data: {
       appId: args.appId,
       taskId: args.taskId,
@@ -278,7 +283,9 @@ export async function appendTaskEvent(
       payload: payloadJson(args.event),
       ...(args.createdAt ? { createdAt: args.createdAt } : {}),
     },
+    select: { id: true },
   });
+  return created.id;
 }
 
 // ── #1706: alarms and availability ─────────────────────────────────────────

@@ -10012,7 +10012,7 @@ const restTypeDefs = `#graphql
     """
     #4084 (hrn:node:hadronmemory.com:specs:cor:agt:120, minimal write-back) — what changed on this App's tasks that carry an
     external id, for a team's reconcile pass: an assignment (by hand or by the platform), a reassignment, a hand-back, a
-    cancel, a finish and a release of the id. Each change is one team event, read inside the same gate as agentTeamEvents
+    rejection, a cancel, a finish and a release of the id. Each change is one team event, read inside the same gate as agentTeamEvents
     (hrn:node:hadronmemory.com:specs:cor:agt:050:21); anyone else is refused APP_NOT_FOUND. A RELEASED change carries the id
     the release cleared (its task no longer holds it); a change before the release in this read's own order — the
     (tx_id, created_at, id) key the page is served by, not wall-clock time — carries that id too, and a change after it in
@@ -13065,6 +13065,9 @@ const restTypeDefs = `#graphql
     SESSION_NOT_BOUND, APP_UNINSTALLED. Nothing changes on a refusal.
     """
     handBackAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
+
+    "#6054: the assignee rejects a pending or started task to backlog (hrn:node:hadronmemory.com:specs:cor:agt:050:02)."
+    rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
     """
     #1754 — park a queued task in the backlog (hrn:node:hadronmemory.com:specs:cor:agt:050:02): pending
@@ -17269,6 +17272,13 @@ const restTypeDefs = `#graphql
     handedBackAt: DateTime!
   }
 
+  "#6054: the latest rejection, readable by whoever may read the task."
+  type AgentTaskRejection {
+    code: AgentTaskHandBackCode!
+    text: String
+    rejectedAt: DateTime!
+  }
+
   "#2651: the reason a hand-back gives (hrn:node:hadronmemory.com:specs:cor:agt:050:29)."
   input AgentTaskHandBackInput {
     code: AgentTaskHandBackCode!
@@ -17350,6 +17360,8 @@ const restTypeDefs = `#graphql
     END_SESSION
     "#4431 — a question that blocks the task was answered (a question.answered event on the task); the nudge names the task, never the answer. Due to the task's current assignee until delivered or that worker acts on the task (hrn:node:hadronmemory.com:specs:cor:agt:050:11). A take-back wakes nobody."
     ANSWERED
+    "#6054: the task was rejected to its owner."
+    REJECTED
   }
 
   "#1708 — the task a TASK reason is for: shown only to a caller who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:050:21)."
@@ -17367,6 +17379,8 @@ const restTypeDefs = `#graphql
     handle: String!
     "#4431 — for ANSWERED, the code of the question that was answered (e.g. QA3), for the nudge: a question this task asked was answered: <code>. Never the answer. Null for every other event (hrn:node:hadronmemory.com:specs:cor:agt:050:11)."
     questionCode: String
+    "#6054: the reason code for a REJECTED wake; read the text from the task."
+    rejectionCode: String
     "A stable label for the reason, e.g. TASK:<id>:assigned."
     ref: String!
   }
@@ -18335,6 +18349,8 @@ const restTypeDefs = `#graphql
     findingDisposition(findingId: String!): AgentTaskFindingDisposition
     "#2651: the task's latest hand-back by its assignee (hrn:node:hadronmemory.com:specs:cor:agt:050:29); null when it was never handed back. A later hand-back replaces it; every earlier code stays in the task.handed-back events."
     handBack: AgentTaskHandBack
+    "#6054: the latest rejection; the text is stored only on the task."
+    rejection: AgentTaskRejection
     tags: [String!]!
     """
     #2649 (hrn:node:hadronmemory.com:specs:cor:agt:050:01): the task's ordered, typed references to other things. Each
@@ -18512,6 +18528,8 @@ const restTypeDefs = `#graphql
     REASSIGNED
     "The assignee handed the task back to the queue."
     HANDED_BACK
+    "#6054: the assignee rejected the task to backlog; its external id remains held."
+    REJECTED
     CANCELLED
     FINISHED
     "The external id was released (cleared); externalId is the released id."
