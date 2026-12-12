@@ -5,8 +5,8 @@
  * `core`'s doors write any node. A module above can own a family of nodes those doors must treat differently, and
  * `core` may not know the family's words. So `core` states the three general claims a family can make (`../needs.ts`,
  * "Node families a module above owns", where the contract of each function is) and asks every registered family at
- * the place a claim applies. `platform` registers the boot-prompt family, the question family, the message family and the chat-root
- * family.
+ * the place a claim applies. `platform` registers the boot-prompt family, the question family, the message family
+ * and the chat-root family.
  *
  * | A node only its owner writes | A record that stays where it is |
  * |---|---|

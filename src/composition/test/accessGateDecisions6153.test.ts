@@ -27,10 +27,12 @@
  *               caller with no user (the audit needs a subject)
  *
  * KNOWN, NOT JUDGED HERE. Cells recorded in the golden exactly as the code answers today that look like defects or where
- * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-1..6 below):
+ * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-1..6 below;
+ * KNOWN-7 is a manage cell, which no cross-check covers):
  *   KNOWN-1  o1-reader × p:in-app1 (a `writer` MemoryShare): GraphQL reads and writes (gN, gRec, gW via granteeShareAccess
  *            in getAccessibleMemoryIds / canReadMemoryRecord / requireMemoryWriteAccess); MCP refuses both
- *            (canReadMemoryRow and canWriteToMemory have no share arm).
+ *            (canReadMemoryRow and canWriteToMemory have no share arm). The same for o1-reader × p:free:o1:reader-share
+ *            (a `reader` MemoryShare), except that GraphQL reads and refuses the write (granteeShareAccess' `requireWrite`).
  *   KNOWN-2  o1-contrib and o1-contrib+worker-session × k:o1:holding: GraphQL writes the creator's no-App chat holding
  *            (requireMemoryWriteAccess, "createdBy === ctx.userId"); MCP canWriteToMemory refuses the creator.
  *   KNOWN-3  o1-contrib+worker-session × k:o1:holding: GraphQL reads it (the node gate's createdBy clause excludes only run
@@ -48,6 +50,17 @@
  *   KNOWN-7  run:app1:o1-contrib × pv:free:o1, pv:in-app1: requireMemoryManageAccess answers M (owner check only, no
  *            isRunPrincipal) while #1719 R5a makes private categorically unavailable to every AppRun and every read and
  *            write column refuses. (No cross-check covers manage; the golden pins it.)
+ *
+ * ODDITIES, PINNED AND NOT JUDGED HERE. Cells that read oddly but are no disagreement a cross-check states, listed so a
+ * reader of the golden does not take them for unnoticed:
+ *   - o1-contrib+worker-session × pv:free:o1 and × pv:in-app1: a worker-bound session of the owner reads, writes and
+ *     manages the owner's private memories (gM=M, eA=rwmd), as the owner does.
+ *   - padmin × sys:agentSolo: writes (mW=Y, gW=W) a person-owned Agent's definition it may not read (mR, gN refuse; the
+ *     audit reports r---).
+ *   - padmin × install:app1: the pre-flight write (gWp=W), manage (gM=M) and delete (eA=-w-d) of an install memory whose
+ *     content it may not read (mR, gN refuse), and its record (gRec=Y).
+ *   - padmin × every memory: the MCP list answers `*` ("all", the admin marker), while the row gate refuses some of them
+ *     (another user's owner-owned memories, a holding, the install memory's content); see the cross-check exception.
  *
  * Regenerate the golden (only after a decision change was judged intended, never to make a red run green):
  *   ACCESS_GATE_GOLDEN_WRITE=1 pnpm test src/composition/test/accessGateDecisions6153.test.ts
@@ -93,6 +106,8 @@ except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1', 'o
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+worker-session'], ['p:in-app-gone', 'p:in-app1:no-sub']);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib+app1'], ['p:in-app1:no-sub']);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['run:app1:o1-contrib'], ['p:free:o1', 'p:in-app1']);
+except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1', 'o1-contrib+worker-session', 'run:app1:o1-contrib'],
+  ['p:free:o1:reader-share']);
 except('A selection focuses MCP DISCOVERY only: without an explicit reference canReadMemoryRow evaluates a strict owner\'s ' +
   'memory against the selected App (#1503, strictOwnerCallAppId), so a row of another App is refused (mRx admits it, ' +
   'directMemoryOwner). The GraphQL node gate applies no selection to a direct user ("a selection never narrows", cor:acl:020:01)',
@@ -102,6 +117,12 @@ except('KNOWN-6: the GraphQL node gate\'s user branch admits every personal/priv
   'personal memory of another App (isolation) or of an Agent with no active subscription',
   'gql-read=mcp-read', ['run:app1:o1-contrib'], ['p:in-app-gone', 'p:in-app1:no-sub']);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['solo'], ['p:free:solo']);
+except('MCP getAccessibleMemoryIds answers null ("all", the admin marker) for a platform ADMIN/OWNER; the marker is not a ' +
+  'list, and the row gate still refuses another person\'s personal, private and user-owned memories (spec 047, #676), a ' +
+  'no-App holding, and an install memory\'s content (#2044)', 'mcp-list=point', ['padmin'], [
+  'app:team:solo-app', 'install:app1', 'k:o1:holding', 'p:free:o1', 'p:free:o1:reader-share', 'p:free:solo', 'p:in-app-gone',
+  'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentSolo', 'uo:k:solo',
+]);
 except(PERSONAL_FREE_MAP, 'mcp-list=point', ['o1-contrib', 'o1-contrib+app1'], ['k:o1:holding']);
 except(
   'MCP never runs its gate for an anonymous caller (/mcp answers 401, server.401.test.ts), so its row gate has no ' +
@@ -118,6 +139,11 @@ except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) 
   'gql-read=mcp-read', ['o1-reader'], ['p:in-app1']);
 except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) and has no arm in MCP\'s gates',
   'gql-write=mcp-write', ['o1-reader'], ['p:in-app1']);
+except('KNOWN-1: a #778 MemoryShare is honoured by GraphQL (granteeShareAccess) and has no arm in MCP\'s gates; this one is a ' +
+  '`reader` share, so GraphQL reads and does not write', 'gql-read=mcp-read', ['o1-reader'], ['p:free:o1:reader-share']);
+except('a #778 MemoryShare admits its grantee to a free-standing personal memory (granteeShareAccess: "the share alone ' +
+  'admits" once the grantee is a live member of the owning organization); a `reader` share reads, never writes (KNOWN-1 for ' +
+  'MCP)', 'free-strict-owner-only', ['o1-reader'], ['p:free:o1:reader-share']);
 except('KNOWN-2: a chat holding\'s creator writes it through GraphQL (requireMemoryWriteAccess "creator-scoped" arm); ' +
   'MCP canWriteToMemory has no creator arm (the access map never holds a holding)', 'gql-write=mcp-write', ['o1-contrib', 'o1-contrib+worker-session'], ['k:o1:holding']);
 except('KNOWN-3: a worker-bound session of the holding\'s creator reads it through GraphQL (the user branch\'s createdBy clause ' +
@@ -160,13 +186,16 @@ const o1NonPublicMemories = (): string[] =>
   Object.keys(memories).filter((m) => memories[m]!.organizationId === ids.o1 && memories[m]!.visibility !== 'PUBLIC').sort(byCode);
 
 function checks(table: Table): Check[] {
-  const ownerOf: Record<string, string> = { 'p:free:o1': 'o1-contrib', 'pv:free:o1': 'o1-contrib', 'p:free:solo': 'solo' };
+  const ownerOf: Record<string, string> = {
+    'p:free:o1': 'o1-contrib', 'p:free:o1:reader-share': 'o1-contrib', 'pv:free:o1': 'o1-contrib', 'p:free:solo': 'solo',
+  };
   const o1Judged = new Set(o1NonPublicMemories());
   return [
     // The MCP batch form is the row gate over many ids: it must answer exactly as the point gate.
     { name: 'mcp-batch=point', holds: (_c, _m, r) => r.mF === r.mR },
-    // A memory readable singly is in the MCP list and the reverse ('*' is the admin "all" marker).
-    { name: 'mcp-list=point', holds: (_c, _m, r) => r.mL === '*' || r.mL === r.mR },
+    // A memory readable singly is in the MCP list and the reverse. '*' is the admin "all" marker: it is read as Y, so a
+    // row the marker covers and the point gate refuses is a named exception, not a silent pass.
+    { name: 'mcp-list=point', holds: (_c, _m, r) => (r.mL === '*' ? 'Y' : r.mL) === r.mR },
     // The GraphQL node gate, point form and list filter, answer the same predicate.
     { name: 'gql-list=point', holds: (_c, _m, r) => r.gL === r.gN },
     // GraphQL and MCP agree on reading a memory's content and on writing it, for the same principal.
@@ -242,7 +271,7 @@ describe('#6153 the memory access gate, every decision pinned', () => {
     expect(o1NonPublicMemories()).toEqual([
       'app:session:app1', 'app:team:app1', 'app:worker:app1', 'g:o1', 'g:o1:in-app1', 'install:app1', 'k:o1:deleted',
       'k:o1:holding', 'k:o1:in-app-gone', 'k:o1:in-app1', 'k:o1:item-r', 'k:o1:item-rw', 'k:o1:org', 'p:free:o1',
-      'p:in-app-gone', 'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentA', 'sys:agentPub',
+      'p:free:o1:reader-share', 'p:in-app-gone', 'p:in-app1', 'p:in-app1:no-sub', 'pv:free:o1', 'pv:in-app1', 'sys:agentA', 'sys:agentPub',
     ]);
     const { unexplained, stale } = crossCheck(table);
     expect(unexplained, `unexplained:\n${unexplained.join('\n')}`).toEqual([]);

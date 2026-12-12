@@ -29,7 +29,7 @@
  * |---|---|
  * | `beforeMemoryRemoved` (required: the server does not start without it) | `platform` (a memory that contains a question is held) |
  * | `beforeMemoryReconfigured` (required) | `platform` (a memory that contains a question log is never git-mirrored or encrypted) |
- * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family, the message family and the chat-root family: what `core`'s generic node doors refuse and leave out of a copy or a fold) |
+ * | `ownedNodeFamilies` (required) | `platform` (the boot-prompt family, then the question family, the message family and the chat-root family: what `core`'s generic node doors refuse, leave out of a copy, or leave out of a merge's fold; each family makes only some of these claims) |
  * | `nodesUsed` (an effect, several) | `analytics` (the usage record of a node read or written) |
  * | `nodesMoved` (an effect, several) | `tools/gh` (a committed move is mirrored into the memories' repositories) |
  * | `embeddingSpent` (an effect, optional) | `billing` (the usage unit of the platform's own embedding of a node) |

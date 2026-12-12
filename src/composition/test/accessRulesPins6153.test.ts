@@ -213,6 +213,28 @@ describe('a memoized answer is replayed until a fresh recheck re-reads', () => {
     }
   });
 
+  // #6153 follow-up (survivor s1-h379-fresh-keeptx of the access-rules mutant run): the fresh recheck must drop EVERY request
+  // memo, the nested App-fold memo (`appDerivedMemoryIdCache`) as well as `memoryReadCache`, also when it is given a
+  // transaction. An App member reads the App's team space through the fold; once the membership is gone, a recheck that kept
+  // the nested memo would still answer from it.
+  it('an App-derived answer: the fresh recheck drops the nested fold memo too, inside a transaction and outside one', async () => {
+    const member = (await db.user.create({ data: { handle: `${tag}-member`, email: `${tag}-member@example.test`, roles: ['READER'] } })).id;
+    const team = await mem('app:team', { class: 'app', appId: w.app, organizationId: w.org, sharedMemoryOfAgentId: w.agentHeld });
+    await db.appMember.create({ data: { appId: w.app!, userId: member, role: 'member' } });
+    const ctx = ctxOf(userAuth(member));
+    try {
+      expect(await isMemoryReadableCached(ctx, team)).toBe(true);
+      expect(await ctx.appDerivedMemoryIdCache).toContain(team); // the answer came through the App fold, and is memoized
+      await db.appMember.deleteMany({ where: { appId: w.app!, userId: member } });
+      expect(await isMemoryReadableCached(ctx, team)).toBe(true); // the memo replays
+      expect(await inRolledBackTx((tx) => isMemoryReadableFresh(ctx, team, tx))).toBe(false);
+      expect(await isMemoryReadableFresh(ctx, team)).toBe(false);
+      expect(await isMemoryReadableCached(ctx, team)).toBe(false);
+    } finally {
+      await db.appMember.deleteMany({ where: { appId: w.app!, userId: member } });
+    }
+  });
+
   it('the strict owner\'s hold: a revoked subscription is seen by the next check and the next batch', async () => {
     const id = w.legacy!;
     expect([await canWriteToMemory(db, run, id), (await filterReadableMemoryIds(db, run, [id])).has(id)]).toEqual([true, true]);

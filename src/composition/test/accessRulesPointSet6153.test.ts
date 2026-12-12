@@ -17,6 +17,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
+import { canReadMemory, filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
 import { callers, ids, memories, seedWorld, users } from './accessGateWorld6153.js';
 
 const ROW_SELECT = { id: true, class: true, userId: true, appId: true, userMemoryOfAgentId: true } as const;
@@ -33,6 +34,14 @@ beforeAll(async () => {
       } as never });
     }
   }
+  // #6153 follow-up (BLIND's P3 on #6347): a strict owner's row that is NOT o1-contrib's, made in app1 under agentA, whose
+  // owner (o1-reader) holds no subscription. o1-contrib holds one to agentA and owns p:in-app1 under it, so a batch of
+  // o1-contrib's reads has agentA's hold loaded as o1-contrib's: asked for this row it would say yes where the point
+  // form, which asks about the row's owner, says no.
+  await db.memory.create({ data: {
+    id: generateId(), name: 'p:in-app1:of-o1-reader', urn: 'gp-o1:p-in-app1-of-o1-reader', class: 'personal', appId: ids.app1,
+    userId: users['o1-reader'], organizationId: o1, userMemoryOfAgentId: (await db.memory.findUniqueOrThrow({ where: { id: memories['p:in-app1']!.id }, select: { userMemoryOfAgentId: true } })).userMemoryOfAgentId,
+  } as never });
   // Installed rows the world does not hold: of the uninstalled App, of a soft-deleted App of O1, and a detached one of app1.
   const agentA = (await db.memory.findUniqueOrThrow({ where: { id: memories['install:app1']!.id }, select: { installOfAgentId: true } })).installOfAgentId!;
   const appDeleted = await db.app.create({ data: { id: generateId(), name: 'app-deleted', urn: 'gp-o1:app-deleted', organizationId: o1, deletedAt: new Date() } as never });
@@ -102,6 +111,26 @@ describe('strictOwnerHold: the batch\'s answers are the point answers', () => {
   });
 });
 
+describe('strictOwnerHold: the batch is asked only for the caller\'s own rows', () => {
+  // The batch's ownerHolds(agentId) answers the CALLER's hold (it was loaded for the caller's rows); the point form answers
+  // the row owner's. They can differ only for a row that is not the caller's, and the gate refuses such a row before it
+  // asks the hold (`auth.userId !== memory.userId`), so the batch read and the point read still agree on it.
+  it('a row of another owner under an Agent the caller holds: the batch and the point read both refuse', async () => {
+    const row = await db.memory.findFirstOrThrow({ where: { name: 'p:in-app1:of-o1-reader' }, select: ROW_SELECT });
+    const own = await db.memory.findUniqueOrThrow({ where: { id: memories['p:in-app1']!.id }, select: ROW_SELECT });
+    for (const name of ['o1-contrib+app1', 'run:app1:o1-contrib']) {
+      const auth = callers[name]!;
+      const batch = await memoryAccessRules().strictOwnerHold.batch({ db, appId: auth.appId!, userId: auth.userId!, rows: [own, row] });
+      // The premise: asked about this row's Agent, the batch says yes (the caller's hold); the point form, about the owner, no.
+      expect([name, batch.ownerHolds(row.userMemoryOfAgentId!)]).toEqual([name, true]);
+      expect([name, await memoryAccessRules().strictOwnerHold.ownerHolds({ db, userId: row.userId!, userMemoryOfAgentId: row.userMemoryOfAgentId! })])
+        .toEqual([name, false]);
+      const batchRead = (await filterReadableMemoryIds(db, auth, [own.id, row.id])).has(row.id);
+      expect([name, batchRead, await canReadMemory(db, auth, row.id)]).toEqual([name, false, false]);
+    }
+  });
+});
+
 describe('installedRow: the point form\'s read is the read set, and the list set holds the read set', () => {
   it('for every caller and every installed row', async () => {
     const rule = memoryAccessRules().installedRow;
@@ -109,7 +138,8 @@ describe('installedRow: the point form\'s read is the read set, and the list set
       where: { class: 'system', isInstallMemory: true },
       select: { id: true, name: true, class: true, appId: true, installOfAgentId: true, isInstallMemory: true, organizationId: true, ownerUserId: true },
     });
-    expect(rows.length).toBe(4);
+    // The world's install memory and the three added above, by name: a row added or lost is named, not only counted.
+    expect(rows.map((r) => r.name).sort()).toEqual(['install:app-deleted', 'install:app-gone', 'install:app1', 'install:app1:detached']);
     const answers = new Set<string>();
     for (const [name, auth] of Object.entries(callers)) {
       const readable = new Set(await rule.readable({ db, caller: auth }));

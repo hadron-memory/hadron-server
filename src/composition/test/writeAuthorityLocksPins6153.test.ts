@@ -4,10 +4,12 @@
  * decides on the request's client, where nothing is locked) and whose omission most other tests survive (the in-gate
  * fence re-takes the same locks later, so dropping the first call changes only the ORDER of the locks).
  *
- * - Each door below asks the fence inside its own transaction, with the memories it writes: the node restore and a
- *   task update that merges its properties (`first`), the edge doors, the node delete, the clone, the two revision
- *   doors, the search and replace, the node merge and the retired replaceSubtree (`allFirst`), and the content
- *   validation report asks for the anchors it passes to its own ordered acquisition (`anchors`).
+ * - Each door below asks the fence inside its own transaction, with the memories it writes: the node restore (the
+ *   recovery door, `recoveryMutations.restoreNode`), a task update that merges its properties and `updateNodeProperties`
+ *   (`updateNodePropertiesWith`) (`first`), the edge doors, the node delete, the clone, the two revision doors, the
+ *   search and replace, the node merge, the node move and the retired replaceSubtree (`allFirst`), and the content
+ *   validation report asks for the anchors it passes to its own ordered acquisition (`anchors`). The move's planning
+ *   call (`planNodeMove`) asks nothing: a plan reserves nothing.
  * - `platform`'s `anchors` names the App, its Agent, its organization and the caller for an install memory.
  * - `platform`'s `installedRow.fencedAudience`, on a transaction client, holds the App row `FOR SHARE` until that
  *   transaction ends: another connection cannot lock it for update meanwhile.
@@ -175,6 +177,27 @@ describe('each door asks the fence inside its own transaction, for the memories 
     swap(recording());
     await expect(M.replaceSubtree!({}, { memoryId: w.memory }, writer())).rejects.toMatchObject({ extensions: { code: 'REPLACE_SUBTREE_RETIRED' } });
     expect(asked('allFirst', [w.memory!])).toBe(true);
+  });
+
+  // #6153 follow-up (BLIND's P3 on #6351: fence sites with no pin).
+  it('moveNode asks `allFirst` for its source and destination memories; planNodeMove, the planning call, asks nothing', async () => {
+    const source = await node('move-source');
+    swap(recording());
+    const plan = await M.planNodeMove!({}, { sourceRef: source, targetUrn: `${tag}-o:k:move-planned` }, writer());
+    expect(plan).toBeTruthy();
+    expect(calls).toEqual([]);
+    expect((await db.node.findUniqueOrThrow({ where: { id: source } })).loc).toBe('move-source');
+    await M.moveNode!({}, { sourceRef: source, targetUrn: `${tag}-o:k:move-moved` }, writer());
+    expect((await db.node.findUniqueOrThrow({ where: { id: source } })).loc).toBe('move-moved');
+    expect(asked('allFirst', [w.memory!, w.memory!])).toBe(true);
+  });
+
+  it('updateNodeProperties (updateNodePropertiesWith) asks `first` in the transaction that reads the stored bag', async () => {
+    const id = await node('props', { properties: { keep: 'me' } });
+    swap(recording());
+    await M.updateNodeProperties!({}, { nodeRef: id, properties: { added: 1 } }, writer());
+    expect((await db.node.findUniqueOrThrow({ where: { id } })).properties).toMatchObject({ keep: 'me', added: 1 });
+    expect(calls).toEqual([{ member: 'first', inTx: true, ids: [w.memory] }]);
   });
 
   it('the content validation report asks `anchors` on the request\'s client, and what it throws reaches the caller', async () => {

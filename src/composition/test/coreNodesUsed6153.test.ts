@@ -19,7 +19,7 @@ import { assertRequiredNeedsFilled, NeedsNotComposedError, uncomposeNeedsForTest
 import { coreNeeds, type NodeRef, type NodeUse, type NodeUser } from '../../modules/core/needs.js';
 import { platformAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
 import { nodesUsed } from '../../modules/core/lib/nodeUse.js';
-import { recordNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
+import { drainNodeUsage, recordNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideCoreNeeds } from '../hooks.js';
 
@@ -107,6 +107,33 @@ describe('the reader', () => {
     expect(seen.map((c) => c.nodes)).toEqual([[ref]]);
     nodesUsed({} as never, 'write', [], {});
     expect(seen.map((c) => c.nodes)).toEqual([[ref], []]);
+  });
+
+  // #6153 follow-up (P3 #8 on #6333): the doors called `recordNodeRead` / `recordNodeWrite` (no node: nothing) before the
+  // slot; through the slot they reach `recordNodeUsage` directly, and the reader passes an empty list on. Parity: with
+  // the composed filler, no node and an empty list write no row, and one node writes one, as the wrappers did.
+  it("with the composed filler, no node and an empty list write no usage row; one node writes one (the wrappers' parity)", async () => {
+    const node = await seed('parity');
+    const ref = { id: node.id, loc: node.loc, memoryId: mem.id };
+    const principal = { userId: user.id } as NodeUser;
+    // Every call goes through a client that counts each touch of the usage table's delegate, and the rows are counted
+    // over the WHOLE table (cleanDb emptied it), not one memory's: a row written for a call that names no node would
+    // carry no memory to filter by.
+    let asked = 0;
+    const counting = new Proxy(db, { get: (t, k) => (k === 'usageEvent' ? (asked++, (t as any)[k]) : (t as any)[k]) });
+    nodesUsed(counting as never, 'read', null, principal);
+    nodesUsed(counting as never, 'read', undefined, principal);
+    nodesUsed(counting as never, 'read', [], principal);
+    nodesUsed(counting as never, 'write', [], principal);
+    await drainNodeUsage(counting);
+    expect(asked).toBe(0);
+    expect(await db.usageEvent.count()).toBe(0);
+    // The control, through the same client and the same drain: one node touches the table and leaves exactly one row,
+    // so the zeros above are not a drain that ran before anything was enqueued.
+    nodesUsed(counting as never, 'read', ref, principal);
+    await drainNodeUsage(counting);
+    expect(asked).toBeGreaterThan(0);
+    expect(await db.usageEvent.findMany({ select: { type: true, nodeId: true, memoryId: true } })).toEqual([{ type: 'read', nodeId: node.id, memoryId: mem.id }]);
   });
 
   it('adds no error handling: a filler that throws reaches the caller, as the direct call did', () => {

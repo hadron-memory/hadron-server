@@ -14,6 +14,10 @@ const definitions = () => import('./managedSystemMemory.js');
 const personOwnedDefinitions = () => import('./userOwnedAgentDefinition.js');
 const strictOwner = () => import('./strictOwnerHold.js');
 const installAudience = () => import('./installMemory.js');
+// The one body outside `lib/`: the fenced audience and the write-authority locks live beside the install memory's write
+// door in `api/graphql/schema/installMemory.ts`, because most of them take the GraphQL request context and they are
+// the locks that door itself takes; they were not moved for the register (#6153 keeps each body where it was). Loaded
+// on the call like the others, so this file still loads no value at start.
 const installFence = () => import('../../api/graphql/schema/installMemory.js');
 
 export const platformMemoryAccessRules: MemoryAccessRules = {

@@ -59,6 +59,21 @@ describe('who fills it', () => {
     expect([...urnKindsByWord()].filter(([, k]) => k.acceptsDataFragment).map(([w]) => w)).toEqual(['apprun']);
   });
 
+  // #6153 follow-up (P3s on #6335): `CORE_URN_TYPE_WORDS` is kept by hand beside resolveUrn's own `case` arms; a word
+  // core resolves but does not list could be claimed by a module and never reached. And the retired `action` word
+  // (#3669, ruling 0251) stays unclaimed: no arm and no kind.
+  it("core's listed words are exactly resolveUrn's own case labels, and no kind claims the retired word 'action'", () => {
+    const src = readFileSync(new URL('../../modules/core/api/graphql/schema/resolvers.query.node.ts', import.meta.url), 'utf8');
+    const start = src.indexOf('resolveUrn: async');
+    const sw = src.indexOf('switch (type) {', start);
+    const end = src.indexOf('default: {', sw);
+    expect([start, sw, end].every((i) => i > 0)).toBe(true);
+    const labels = [...src.slice(sw, end).matchAll(/^\s*case '([a-z]+)':/gm)].map((m) => m[1]);
+    expect([...labels].sort()).toEqual([...CORE_URN_TYPE_WORDS].sort());
+    expect(urnKindsByWord().has('action')).toBe(false);
+    expect([...labels, ...CORE_URN_TYPE_WORDS]).not.toContain('action');
+  });
+
   it("the test setup fills it with the modules' own lists, as the composition does", () => {
     const [platform, proj] = coreNeeds.each('urnKinds');
     expect(platform!()).toBe(platformUrnKinds);
