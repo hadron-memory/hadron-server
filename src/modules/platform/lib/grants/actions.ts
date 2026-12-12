@@ -78,6 +78,15 @@ export const BOOT_PROMPT_GRANT_LIFETIME_SECONDS = 3600;
 const ENTRY_NODE: ActionParameter = { name: 'entryNode', type: 'node-ref', refusesWildcard: true };
 
 export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
+  // #6159: a signed grant names the App itself, with no parameter to widen.
+  {
+    name: 'workers.staff', source: 'PLATFORM', parameters: [], tool: null, enforcement: 'SERVER',
+    issuerRule: 'APP_MANAGER', summaryTemplate: 'Staff workers in {app}', reach: 'WORKER_OR_ROLE_AGENT',
+  },
+  {
+    name: 'app.members', source: 'PLATFORM', parameters: [], tool: null, enforcement: 'SERVER',
+    issuerRule: 'APP_MANAGER', summaryTemplate: 'Manage members in {app}', reach: 'WORKER_OR_ROLE_AGENT',
+  },
   {
     name: 'schedule.create', source: 'PLATFORM', parameters: [ENTRY_NODE], tool: null, enforcement: 'SERVER',
     issuerRule: 'APP_SCHEDULE_ADMIN', summaryTemplate: 'Create a schedule in {app} that starts at the entry node {entryNode}',

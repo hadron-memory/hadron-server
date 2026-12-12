@@ -112,12 +112,21 @@ describe('#3308 red-first staffing/member narrowing', () => {
   }
   expect(schema.getQueryType()!.getFields().castWorkerPreview.args.map(a => a.name)).toContain('instruction');
   const names = (schema.getType('AppGrantName') as any).getValues().map((v: any) => v.name);
-  expect(names).toContain('WORKERS_STAFF'); expect(names).toContain('APP_MEMBERS');
+  expect(names).toEqual(['TICKER_SUBSCRIBE_WORKERS', 'WORKERS_STAFF', 'APP_MEMBERS']);
  });
 });
 
 const grantName = (door: string) => door === 'add' || door === 'remove' ? 'APP_MEMBERS' : 'WORKERS_STAFF';
-const give = (door: string, workerId = f.worker.id, name = grantName(door)) => M.grantApp({}, { appRef: f.app.id, workerRef: workerId, name }, ctx());
+const give = async (door: string, workerId = f.worker.id, name = grantName(door), appId = f.app.id) => {
+ const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+ const action = name === 'APP_MEMBERS' ? 'app.members' : 'workers.staff';
+ await ensureTestAction(action);
+ const id = await insertGrantUnguarded({ appId, userId: f.holder.id } as never, {
+  user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
+  activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.holder.id, issuer_user_id: f.holder.id,
+ });
+ return { id };
+};
 
 describe('#3308 grant identity and holder ceiling', () => {
  for (const [door, call] of Object.entries(calls)) {
@@ -138,11 +147,11 @@ describe('#3308 grant identity and holder ceiling', () => {
      const app = await db.app.create({ data: { organizationId: f.org.id, name: 'Other', urn: 'staff3308.test:other' } });
      await db.appMember.create({ data: { appId: app.id, userId: f.holder.id, role: 'owner' } });
      const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: f.agent.id, name: 'Foreign', slug: 'foreign', heldByUserId: f.holder.id } });
-     await M.grantApp({}, { appRef: app.id, workerRef: worker.id, name: grantName(door) }, ctx());
+     await give(door, worker.id, grantName(door), app.id);
     } else {
      const row = await give(door, mismatch === 'other-worker' ? f.target.id : f.worker.id,
       mismatch === 'wrong-name' ? (grantName(door) === 'APP_MEMBERS' ? 'WORKERS_STAFF' : 'APP_MEMBERS') : grantName(door));
-     if (mismatch === 'revoked') await M.revokeAppGrant({}, { appRef: f.app.id, workerRef: f.worker.id, name: grantName(door) }, ctx());
+     if (mismatch === 'revoked') await M.revokeGrant({}, { ref: row.id }, ctx());
      expect(row.id).toBeTruthy();
     }
     const before = await snapshot();
@@ -181,7 +190,7 @@ describe('#3308 grant identity and holder ceiling', () => {
   await give(door);
   const client = new Proxy(db, { get(target, key) {
    if (key === '$transaction') return (callback: any, options: any) => db.$transaction(async tx => {
-    await tx.appGrant.updateMany({ where: { appId: f.app.id, granteeWorkerId: f.worker.id, revokedAt: null }, data: { revokedAt: new Date() } });
+    await tx.grant.updateMany({ where: { appId: f.app.id, workerId: f.worker.id, revokedAt: null }, data: { revokedAt: new Date(), revokedBy: f.holder.id } });
     return callback(tx);
    }, options);
    const value = (target as any)[key]; return typeof value === 'function' ? value.bind(target) : value;
@@ -229,7 +238,7 @@ for (const door of ['cast', 'retire', 'delete', 'add', 'remove', 'preview']) it(
     const value = await (t.$queryRaw as any)(query, ...values);
     if (!revoked && /FROM workers[\s\S]*FOR UPDATE/.test(sql)) {
      revoked = true;
-     await t.appGrant.updateMany({ where: { appId: f.app.id, granteeWorkerId: f.worker.id, revokedAt: null }, data: { revokedAt: new Date() } });
+     await t.grant.updateMany({ where: { appId: f.app.id, workerId: f.worker.id, revokedAt: null }, data: { revokedAt: new Date(), revokedBy: f.holder.id } });
     }
     return value;
    };
@@ -422,3 +431,153 @@ it('#3308 leaveApp person cleanup adds no second App existence probe', async () 
  }});
  expect((await answer(M.leaveApp({}, {appRef:f.app.id}, ctx({db:client})))).code).toBe('RESOLVED');
 });
+
+/** #6159: a signed action grant held by the worker's role Agent reaches that worker in this App. */
+describe('#6159 role-Agent action grants', () => {
+ for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members'], ['remove', 'app.members']] as const) {
+  it(`${door}: a genuinely signed Agent grant is spent once`, async () => {
+   const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
+   const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+   await ensureTestAction(action);
+   const grantId = await triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
+    holder: { kind: 'agent', id: f.agent.id }, action, over: { action_values: {}, max_uses: 1 },
+   });
+   expect((await answer(calls[door]())).code).toBe('RESOLVED');
+   expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
+   expect(await db.grantEvent.count({ where: { grantId, action: 'USE' } })).toBe(1);
+  });
+  it(`${door}: an active Agent grant admits the live worker`, async () => {
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   await ensureTestAction(action);
+   await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+    user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id,
+   });
+   expect((await answer(calls[door]())).code).toBe('RESOLVED');
+  });
+  it(`${door}: a worker-held active grant survives issuer erasure`, async () => {
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   await ensureTestAction(action);
+   const issuer = await db.user.create({ data: { handle: 'erased-staff-issuer', roles: ['READER'] } });
+   await db.orgMember.create({ data: { organizationId: f.org.id, userId: issuer.id, role: 'ADMIN' } });
+   const grantId = await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+    user_id: null, worker_id: f.worker.id, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: issuer.id, issuer_user_id: issuer.id,
+   });
+   await db.user.update({ where: { id: issuer.id }, data: { deletedAt: new Date() } });
+   await db.grant.update({ where: { id: grantId }, data: { issuerUserId: null } });
+   expect((await answer(calls[door]())).code).toBe('RESOLVED');
+  });
+  it(`${door}: signer demotion in the act transaction is checked before the write`, async () => {
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   await ensureTestAction(action);
+   await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+    user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id,
+   });
+   let demoted = false;
+   const client = new Proxy(db, { get(target, key) {
+    if (key === '$transaction') return (callback: any, options: any) => db.$transaction(async tx => callback(new Proxy(tx, { get(t, k) {
+     if (k === '$queryRaw') return async (query: any, ...values: any[]) => {
+      const sql = Array.isArray(query) ? query.join('?') : query.sql;
+      if (!demoted && /FROM users WHERE id = [\s\S]*FOR SHARE/.test(sql)) {
+       demoted = true;
+       await t.orgMember.update({ where: { organizationId_userId: { organizationId: f.org.id, userId: f.other.id } }, data: { role: 'READER' } });
+      }
+      return (t.$queryRaw as any)(query, ...values);
+     };
+     const value = (t as any)[k]; return typeof value === 'function' ? value.bind(t) : value;
+    } })), options);
+    const value = (target as any)[key]; return typeof value === 'function' ? value.bind(target) : value;
+   } });
+   const before = await snapshot();
+   expect((await answer(calls[door](undefined, bound({ db: client })))).code).toBe('FORBIDDEN');
+   expect(demoted).toBe(true);
+   expect(await snapshot()).toEqual(before);
+  });
+  it(`${door}: a signer change after the signer fence fails closed`, async () => {
+   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   await ensureTestAction(action);
+   await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+    user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id,
+   });
+   let grantLocked = false, changed = false;
+   const client = new Proxy(db, { get(target, key) {
+    if (key === '$transaction') return (callback: any, options: any) => db.$transaction(async tx => callback(new Proxy(tx, { get(t, k) {
+     if (k === '$queryRaw') return async (query: any, ...values: any[]) => {
+      const result = await (t.$queryRaw as any)(query, ...values);
+      const sql = Array.isArray(query) ? query.join('?') : query.sql;
+      if (/FROM grants g[\s\S]*FOR UPDATE/.test(sql)) grantLocked = true;
+      return result;
+     };
+     if (k === 'grant') return new Proxy(t.grant, { get(model, method) {
+      if (method === 'findMany') return async (args: any) => {
+       const rows = await model.findMany(args);
+       if (grantLocked && args.select?.issuerUserId && rows.length) {
+        changed = true;
+        return rows.map((row: any) => ({ ...row, issuerUserId: f.holder.id }));
+       }
+       return rows;
+      };
+      const value = (model as any)[method]; return typeof value === 'function' ? value.bind(model) : value;
+     } });
+     const value = (t as any)[k]; return typeof value === 'function' ? value.bind(t) : value;
+    } })), options);
+    const value = (target as any)[key]; return typeof value === 'function' ? value.bind(target) : value;
+   } });
+   const before = await snapshot();
+   expect((await answer(calls[door](undefined, bound({ db: client })))).code).toBe('FORBIDDEN');
+   expect(changed).toBe(true);
+   expect(await snapshot()).toEqual(before);
+  });
+  for (const state of ['revoked', 'expired', 'erased-issuer', 'lost-issuer', 'other-agent', 'other-app', 'run'] as const) {
+   it(`${door}: ${state} refuses without writes`, async () => {
+    const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+    await ensureTestAction(action);
+    const overrides: Record<string, unknown> = {};
+    if (state === 'revoked') { overrides.revoked_at = raw(DB_NOW); overrides.revoked_by = f.other.id; }
+    if (state === 'expired') overrides.expires_at = raw(`${DB_NOW} - interval '1 second'`);
+    if (state === 'erased-issuer') overrides.issuer_user_id = null;
+    if (state === 'lost-issuer') await db.orgMember.update({ where: { organizationId_userId: { organizationId: f.org.id, userId: f.other.id } }, data: { role: 'READER' } });
+    if (state === 'other-agent') overrides.agent_id = f.next.id;
+    if (state === 'other-app') {
+     const app = await db.app.create({ data: { organizationId: f.org.id, name: 'Elsewhere', urn: 'staff3308.test:elsewhere' } });
+     await db.appAgent.create({ data: { appId: app.id, agentId: f.agent.id } });
+     overrides.app_id = app.id;
+    }
+    await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+     user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
+     activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id, ...overrides,
+    } as never);
+    const before = await snapshot();
+    const result = await answer(calls[door](undefined, state === 'run' ? bound({ clientId: 'run:test', appId: f.app.id }) : bound()));
+    expect(result.code).toBe('FORBIDDEN');
+    expect(await snapshot()).toEqual(before);
+   });
+  }
+ }
+});
+
+it('#6159 preview does not spend a single-use staffing grant', async () => {
+ const { ensureTestAction } = await import('../../../lib/grants/grantFixtures3668.js');
+ const { triggerGrant } = await import('../../../lib/grants/triggerGrantFixtures3483.js');
+ await ensureTestAction('workers.staff');
+ const grantId = await triggerGrant({ appId: f.app.id, userId: f.holder.id, user2Id: f.other.id, workerId: f.worker.id, agentId: f.agent.id } as never, {
+  holder: { kind: 'agent', id: f.agent.id }, action: 'workers.staff', over: { action_values: {}, max_uses: 1 },
+ });
+ expect((await answer(calls.preview())).code).toBe('RESOLVED');
+ expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(0);
+ expect(await db.grantEvent.count({ where: { grantId, action: 'USE' } })).toBe(0);
+ expect((await answer(calls.cast())).code).toBe('RESOLVED');
+ expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
+});
+
+for (const [door, name] of [['cast', 'workers.staff'], ['add', 'app.members'], ['remove', 'app.members']] as const) {
+ it(`#6159 ${door}: a legacy AppGrant alone no longer admits an act`, async () => {
+  await db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name, grantedBy: f.holder.id } });
+  const before = await snapshot();
+  expect((await answer(calls[door]())).code).toBe('FORBIDDEN');
+  expect(await snapshot()).toEqual(before);
+ });
+}

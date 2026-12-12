@@ -17,6 +17,16 @@ vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => (
   writeNodeToGit: vi.fn().mockResolvedValue(undefined),
 }));
 
+
+async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  await ensureTestAction(action);
+  await insertGrantUnguarded({ appId, userId } as never, {
+    user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: userId, issuer_user_id: userId,
+  });
+}
+
 const M = resolvers.Mutation as any;
 
 let seq = 0;
@@ -147,7 +157,7 @@ describe('#2448: holder role checks remain after #3308 worker grant admission', 
   it('a worker session with its own grant whose holder manages the App is admitted on both doors', async () => {
     await db.worker.update({ where: { id: workerId }, data: { appId: orgApp.id, heldByUserId: orgAdmin.id } });
     const session = await db.session.create({ data: { id: generateId(), appId: orgApp.id, workerId, userId: orgAdmin.id, tool: 'vitest' } });
-    await M.grantApp({}, { appRef: orgApp.id, workerRef: workerId, name: 'APP_MEMBERS' }, ctxFor(orgAdmin.id));
+    await grantStaffAction(orgApp.id, workerId, orgAdmin.id, 'app.members');
     const bound = ctxFor(orgAdmin.id, ['READER'], { sessionId: session.id });
     const added: any = await asWorker(() => M.ensureAppMember(null, { appRef: orgApp.id, userRef: target.id, role: 'member' }, bound));
     expect(added.role).toBe('member');

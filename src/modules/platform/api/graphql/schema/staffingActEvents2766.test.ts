@@ -18,6 +18,16 @@ useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
+
+async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  await ensureTestAction(action);
+  await insertGrantUnguarded({ appId, userId } as never, {
+    user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: userId, issuer_user_id: userId,
+  });
+}
+
 const M = resolvers.Mutation as any;
 const STAFFING_EVENT_TYPES = ['member.added', 'member.role-changed', 'member.removed', 'worker.cast', 'worker.retired', 'worker.deleted'] as const;
 
@@ -61,7 +71,7 @@ beforeEach(async () => {
   caster = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId: app.id, agentId, name: 'Caster', slug: 'caster', heldByUserId: holder.id } });
   casterSessionId = (await db.session.create({ data: { id: generateId(), appId: app.id, agentId, workerId: caster.id, userId: holder.id, tool: 'vitest' } })).id;
   // #3308: these existing event-shape cases exercise the admitted headless arm.
-  for (const name of ['WORKERS_STAFF', 'APP_MEMBERS']) await M.grantApp({}, { appRef: app.id, workerRef: caster.id, name }, ctxOf(admin.id));
+  for (const action of ['workers.staff', 'app.members']) await grantStaffAction(app.id, caster.id, admin.id, action);
 });
 
 afterEach(async () => {
@@ -235,15 +245,15 @@ describe('#2766 admission is unchanged: the census treats the cast\'s own events
     await expect(M.deleteWorker({}, { workerRef: r.id, confirmNoExternalAttribution: true }, ctxOf(admin.id))).resolves.toBe(true);
   });
 
-  it('a worker that ACTED through a door is still removable: acting adds no refusal main did not have', async () => {
+  it('a worker that acted through signed grants retains those grant references', async () => {
     await asWorker(() => cast(ctxOf(admin.id), 'Iris'));
     await asWorker(() => ensure(ctxOf(admin.id), target.id, 'member'));
     await asWorker(() => removeMember(ctxOf(admin.id), target.id));
     expect((await events()).filter((e) => e.actorWorkerId === caster.id).length).toBeGreaterThan(0);
-    // Only event history is under test: the real session/grants introduced by #3308 are independent uses.
+    // Signed grants are retained references even after the session is removed.
     await db.session.delete({ where: { id: casterSessionId } });
-    await db.appGrant.deleteMany({ where: { granteeWorkerId: caster.id } });
-    await expect(M.deleteWorker({}, { workerRef: caster.id, confirmNoExternalAttribution: true }, ctxOf(admin.id))).resolves.toBe(true);
+    await expect(M.deleteWorker({}, { workerRef: caster.id, confirmNoExternalAttribution: true }, ctxOf(admin.id)))
+      .rejects.toMatchObject({ extensions: { code: 'WORKER_IN_USE' } });
   });
 
   // #2788: isolate the event's subject column: no current reports-to edge or payload id may mask a widened exemption.

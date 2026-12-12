@@ -320,3 +320,24 @@ describe('no door keeps its own action_values comparison (gate acceptance, a gre
     for (const a of PLATFORM_ACTIONS) expect(a.reach, a.name).toBeDefined();
   });
 });
+
+describe('#6159 parameterless App actions', () => {
+  for (const name of ['workers.staff', 'app.members']) {
+    it(`${name}: empty values cover only a matching action with an empty value object`, async () => {
+      const action = coverableAction(name);
+      expect(action.parameters).toEqual([]);
+      expect(action.reach).toBe('WORKER_OR_ROLE_AGENT');
+      const good = await insertGrantUnguarded(w, { user_id: null, agent_id: w.agentId, action: name, action_values: {},
+        activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: w.userId, issuer_user_id: w.userId });
+      const bad = await insertGrantUnguarded(w, { user_id: null, agent_id: w.agentId, action: name, action_values: { extra: 'x' },
+        activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: w.userId, issuer_user_id: w.userId });
+      const found = await findCoveringGrants(db, { appId: w.appId, action, workerId: w.workerId, roleAgentId: w.agentId, values: {}, order: 'ACTIVATED' });
+      expect(found.map((g) => g.id)).toContain(good);
+      expect(found.map((g) => g.id)).not.toContain(bad);
+      expect(coverSql(action, 'g', { extra: 'x' }).sql).toBe('FALSE');
+    });
+  }
+  it('unknown parameterless actions still cover nothing', () => {
+    expect(coverSql({ name: 'not.registered', parameters: [] }, 'g', {}).sql).toBe('FALSE');
+  });
+});

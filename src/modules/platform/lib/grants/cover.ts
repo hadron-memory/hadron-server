@@ -77,7 +77,12 @@ function valueCoversSql(action: CoverableAction, p: ActionParameter, col: Prisma
 /** The SQL spelling of "this grant's values cover the act" over the grants table aliased `alias` (a literal, never input). */
 export function coverSql(action: CoverableAction, alias: string, values: Record<string, string>): Prisma.Sql {
   const a = Prisma.raw(`"${alias.replace(/"/g, '')}"`);
-  if (action.parameters.length === 0) return Prisma.sql`FALSE`;
+  // Only the two declared App-wide actions have no parameters. Unknown or synthetic
+  // parameterless actions must not become an accidental universal grant.
+  if (action.parameters.length === 0) {
+    if (!['workers.staff', 'app.members'].includes(action.name) || Object.keys(values).length !== 0) return Prisma.sql`FALSE`;
+    return Prisma.sql`${a}.action_values = '{}'::jsonb`;
+  }
   const parts: Prisma.Sql[] = [];
   for (const p of action.parameters) {
     const id = values[p.name];

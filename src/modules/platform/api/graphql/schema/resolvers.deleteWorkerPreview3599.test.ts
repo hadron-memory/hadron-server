@@ -11,6 +11,16 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
+
+async function grantStaffAction(appId: string, workerId: string, userId: string, action: string) {
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  await ensureTestAction(action);
+  await insertGrantUnguarded({ appId, userId } as never, {
+    user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: userId, issuer_user_id: userId,
+  });
+}
+
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:preview3599' };
@@ -139,7 +149,7 @@ describe('#3599 deleteWorkerPreview contract', () => {
   expect(await db.agentTeamEvent.count({where:{appId:f.app.id,type:'worker.deleted'}})).toBe(1);
  });
  it('a granted worker previews without an instruction claim or any durable changes', async () => {
-  await M.grantApp({}, {appRef:f.app.id,workerRef:f.caller.id,name:'WORKERS_STAFF'},ctx());
+  await grantStaffAction(f.app.id, f.caller.id, f.holder.id, 'workers.staff');
   const before=await state();
   expect(await preview(bound())).toEqual({workerId:f.target.id,attestationRequired:true});
   expect(await state()).toEqual(before);
