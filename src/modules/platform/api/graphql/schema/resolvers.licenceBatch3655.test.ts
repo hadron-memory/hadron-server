@@ -13,7 +13,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { getAppMemoryCandidates, participantSystemMemoryFolds } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryCandidates, participantSystemMemoryFolds } from '../../../lib/auth/appIdFold.js';
 import { readableInstallMemoryIds } from '../../../lib/auth/installMemory.js';
 import { activeAgentInstallLicenseIds, activeAgentInstallLicenseIdsAcross, activeAppInstallLicenseIdsForAgent } from '../../../lib/appAgent.js';
 import { resolveServedBootPrompt, type PageServedMemo } from '../../../lib/bootPrompt/serve.js';

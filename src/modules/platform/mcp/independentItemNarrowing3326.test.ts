@@ -8,10 +8,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from './access-control.js';
-import { independentUserItemAccess } from '../lib/auth/independentUserItemAccess.js';
+import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
+import { independentUserItemAccess } from '../../core/lib/auth/independentUserItemAccess.js';
 
 const MANY = 30; // org memories the user can read and write independently, none of them an item
 const PUBLICS = 10; // PUBLIC knowledge memories, readable by everyone

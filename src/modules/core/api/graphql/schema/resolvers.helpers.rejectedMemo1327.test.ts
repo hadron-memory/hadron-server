@@ -9,13 +9,20 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 
-vi.mock('../../../mcp/access-control.js', async (orig) => ({
-  ...(await orig<typeof import('../../../mcp/access-control.js')>()),
-  getPrincipalAppMemoryAccess: vi.fn(),
-}));
-
-import { getPrincipalAppMemoryAccess } from '../../../mcp/access-control.js';
+import { coreNeeds, type MemoryAccessRules } from '../../../needs.js';
 import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, isMemoryReadableFresh } from './resolvers.helpers.js';
+
+// The App fold, as the gate asks it: the register's `appIdReach.reach` (#6153 S4), swapped for a fake in the record
+// `platform` provides, and the record put back after each test.
+const getPrincipalAppMemoryAccess = vi.fn<MemoryAccessRules['appIdReach']['reach']>();
+let providedRules: () => MemoryAccessRules;
+beforeEach(() => {
+  providedRules = coreNeeds.use('memoryAccessRules');
+  const real = providedRules();
+  const rules: MemoryAccessRules = { ...real, appIdReach: { ...real.appIdReach, reach: getPrincipalAppMemoryAccess } };
+  coreNeeds.provide('memoryAccessRules', 'platform', () => rules);
+});
+afterEach(() => { coreNeeds.provide('memoryAccessRules', 'platform', providedRules); });
 
 const FAULT = new Error('one-shot fault');
 let memoryId: string;

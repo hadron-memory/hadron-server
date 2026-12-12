@@ -21,7 +21,7 @@ import	src/modules/core/lib/mintMemoryUrnV2.ts	1
 import	src/modules/core/lib/scopes.ts	2
 import	src/modules/core/lib/signing/requests.ts	2
 import	src/modules/core/lib/signing/revisionSignatureCounts.ts	1
-import	src/modules/core/mcp/access-control.ts	10
+import	src/modules/core/mcp/access-control.ts	5
 import	src/modules/core/mcp/commentTools.ts	2
 import	src/modules/core/mcp/readProjection.ts	2
 import	src/modules/platform/api/graphql/schema/appUpdateAccess.ts	1

@@ -18,11 +18,12 @@
 import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { getAppMemoryAccess, getMemoryAccess, getPrincipalAppMemoryAccess } from './access-control.js';
-import { independentUserItemAccess } from '../lib/auth/independentUserItemAccess.js';
-import { requireMemoryWriteAccess, type Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { getMemoryAccess } from '../../core/mcp/access-control.js';
+import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
+import { independentUserItemAccess } from '../../core/lib/auth/independentUserItemAccess.js';
+import { requireMemoryWriteAccess, type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
 const lower = () => generateId().toLowerCase();
 

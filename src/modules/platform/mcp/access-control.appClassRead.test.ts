@@ -42,7 +42,8 @@ import {
 } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { canReadMemory, canWriteToMemory, getMemoryAccess, getWorkerMemoryAccess } from '../../core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, getMemoryAccess } from '../../core/mcp/access-control.js';
+import { getWorkerMemoryAccess } from '../lib/auth/workingMemoryReach.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { canReadMemoryRecord, getAccessibleMemoryIds, requireMemoryWriteAccess, type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';

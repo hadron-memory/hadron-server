@@ -30,8 +30,6 @@ import {
   canWriteToMemory,
   EXPLICIT_REF,
   filterReadableMemoryIds,
-  getPrincipalAppMemoryAccess,
-  getWorkerMemoryAccess,
 } from '../../../mcp/access-control.js';
 import { getOrgReadableMemoryIds } from '../../../lib/auth/orgReadableMemory.js';
 import { getOrgWritableMemoryIds } from '../../../lib/auth/orgWritableMemory.js';
@@ -922,11 +920,8 @@ export async function canReadMemoryRecord(
   // hadron-internal#96: and only a row of the App's own tenant (#92's comparison): a record carrying an organization App's id
   // under another organization is not that App's, so App membership does not open it (the shared gate below still decides).
   if (ctx.userId && memory.appId && memory.class !== 'group' && !ctx.impersonation) {
-    const appMember = await ctx.db.appMember.findUnique({
-      where: { appId_userId: { appId: memory.appId, userId: ctx.userId } },
-      select: { userId: true, app: { select: { organizationId: true } } },
-    });
-    if (appMember && isAppTenantRow(memory, appMember.app)) return true;
+    const memberApp = await memoryAccessRules().appIdMemberRecord.memberApp({ db: ctx.db, userId: ctx.userId, appId: memory.appId });
+    if (memberApp && isAppTenantRow(memory, memberApp)) return true;
   }
   // Scope the shared gate to THIS memory so it stays an indexed point-read.
   const accessibleIds = await accessible();
@@ -1495,7 +1490,7 @@ export async function granteeShareAccess(
  * The caller's APP-DERIVED memory ids for the node-content gate (#1092), memoized
  * per request.
  *
- * Delegates the reach question to `getPrincipalAppMemoryAccess` — the one
+ * Delegates the reach question to the register's `appIdReach` (`getPrincipalAppMemoryAccess`, `platform`'s) — the one
  * predicate this and the MCP gate share, which enforces App scope, spec-047
  * strict ownership, and exclusion of personal/private folds for both. The
  * class filter below remains as defense in depth at this direct-enumeration
@@ -1530,8 +1525,8 @@ export async function granteeShareAccess(
  */
 async function appDerivedMemoryIds(ctx: Context, onlyMemoryId?: string): Promise<string[]> {
   const memo = (ctx.appDerivedMemoryIdCache ??= (async () => {
-    const folded = [...(await getPrincipalAppMemoryAccess(ctx.db, ctx)).keys()];
-    if (ctx.userId) folded.push(...await getWorkerMemoryAccess(ctx.db, ctx));
+    const folded = [...(await memoryAccessRules().appIdReach.reach({ db: ctx.db, caller: ctx })).keys()];
+    if (ctx.userId) folded.push(...await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx }));
     if (folded.length === 0) return [];
     const rows = await ctx.db.memory.findMany({
       where: {
@@ -1623,7 +1618,7 @@ export async function getAccessibleMemoryIds(
       },
       select: { id: true },
     });
-    const workerIds = (await getWorkerMemoryAccess(ctx.db, ctx))
+    const workerIds = (await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx }))
       .filter((id) => !onlyMemoryId || id === onlyMemoryId);
     const candidates = [...new Set([...all.map((memory) => memory.id), ...workerIds])];
     const readable = await filterReadableMemoryIds(ctx.db, ctx, candidates);

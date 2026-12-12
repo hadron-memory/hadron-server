@@ -19,7 +19,7 @@ import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../shared
 import { createDbAppWithKey } from '../appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
-import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../../../core/mcp/access-control.js';
+import { getAppMemoryAccess, getPrincipalAppMemoryAccess } from '../../lib/auth/appIdFold.js';
 import { sharedChatKnowledgeMemoryIds } from '../../api/graphql/schema/chat-scope.js';
 import { sessionScopedMemoryIds } from '../../lib/auth/sessionScopedMemoryIds.js';
 import { resolveAssetTargetMemoryId } from '../../api/graphql/schema/resolvers.helpers.agentAsset.js';

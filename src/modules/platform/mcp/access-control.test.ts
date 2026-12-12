@@ -16,16 +16,11 @@ import {
   cleanDb,
   createDbAppAgent,
 } from '../../../shared/test/helpers.js';
-import { createDbAppWithKey } from '../../platform/test/appWithKey.js';
+import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import {
-  canReadMemory,
-  canWriteToMemory,
-  getAccessibleMemoryIds,
-  getAppMemoryCandidates,
-  getMemoryAccess,
-} from './access-control.js';
+import { canReadMemory, canWriteToMemory, getAccessibleMemoryIds, getMemoryAccess } from '../../core/mcp/access-control.js';
+import { getAppMemoryCandidates } from '../lib/auth/appIdFold.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures

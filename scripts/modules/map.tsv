@@ -1419,14 +1419,11 @@ src/modules/core/mcp/access-control.participation.test.ts	core
 src/modules/core/mcp/access-control.privateRuns1719.test.ts	core
 src/modules/core/mcp/access-control.sessionArmOrder3401.test.ts	core
 src/modules/core/mcp/access-control.sessionKeyPersonalRead3401.test.ts	core
-src/modules/core/mcp/access-control.test.ts	core
 src/modules/core/mcp/access-control.ts	core
 src/modules/core/mcp/access-control.userOwned.test.ts	core
 src/modules/core/mcp/access-control.writeRefusal1774.test.ts	core
 src/modules/core/mcp/commentTools.ts	core
 src/modules/core/mcp/edgeWriters.ts	core
-src/modules/core/mcp/independentItemNarrowing3326.test.ts	core
-src/modules/core/mcp/itemCeilingPins3327.test.ts	core
 src/modules/core/mcp/moveNodeReadRecheck3052.test.ts	core
 src/modules/core/mcp/publicKnowledge3306.test.ts	core
 src/modules/core/mcp/readProjection.ts	core
@@ -2325,6 +2322,8 @@ src/modules/platform/lib/articleExtract.ts	platform
 src/modules/platform/lib/auth/agentManagementWorkerSession.ts	platform
 src/modules/platform/lib/auth/agentMemoryLinkCap.test.ts	platform
 src/modules/platform/lib/auth/agentMemoryLinkCap.ts	platform
+src/modules/platform/lib/auth/appIdFold.ts	platform
+src/modules/platform/lib/auth/appIdMemberRecord.ts	platform
 src/modules/platform/lib/auth/appManagement.ts	platform
 src/modules/platform/lib/auth/appManagementDeletedOrg5978.test.ts	platform
 src/modules/platform/lib/auth/appParticipantRead.ts	platform
@@ -2357,6 +2356,7 @@ src/modules/platform/lib/auth/userOwnedAppMembers1764.test.ts	platform
 src/modules/platform/lib/auth/workerRead.malformedRef4876.test.ts	platform
 src/modules/platform/lib/auth/workerRead.test.ts	platform
 src/modules/platform/lib/auth/workerRead.ts	platform
+src/modules/platform/lib/auth/workingMemoryReach.ts	platform
 src/modules/platform/lib/automation/approvalSummary.ts	platform
 src/modules/platform/lib/automation/config.ts	platform
 src/modules/platform/lib/automation/format.fixture.json	platform
@@ -2818,9 +2818,11 @@ src/modules/platform/lib/workerSlug.ts	platform
 src/modules/platform/lib/workerTeamChoice.ts	platform
 src/modules/platform/mcp/__golden__/toolNamesBefore3082.json	platform
 src/modules/platform/mcp/access-control.appClassRead.test.ts	platform
+src/modules/platform/mcp/access-control.test.ts	platform
 src/modules/platform/mcp/agentBaseTools1936.test.ts	platform
 src/modules/platform/mcp/agentDefinitionTools.ts	platform
 src/modules/platform/mcp/apiKeyPropagation1868.test.ts	platform
+src/modules/platform/mcp/appFoldMerge6153.test.ts	platform
 src/modules/platform/mcp/app-selection-errors.test.ts	platform
 src/modules/platform/mcp/app-selection-errors.ts	platform
 src/modules/platform/mcp/automationGrantInstructionShape.ts	platform
@@ -2831,7 +2833,9 @@ src/modules/platform/mcp/chatByline.test.ts	platform
 src/modules/platform/mcp/chatByline.ts	platform
 src/modules/platform/mcp/grantTools.ts	platform
 src/modules/platform/mcp/hadronMcpServer.test.ts	platform
+src/modules/platform/mcp/independentItemNarrowing3326.test.ts	platform
 src/modules/platform/mcp/itemCeilingCoverage3343.test.ts	platform
+src/modules/platform/mcp/itemCeilingPins3327.test.ts	platform
 src/modules/platform/mcp/questionTools.ts	platform
 src/modules/platform/mcp/runSystemMemory3233.test.ts	platform
 src/modules/platform/mcp/secretTools.ts	platform

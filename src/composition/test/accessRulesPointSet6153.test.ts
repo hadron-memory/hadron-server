@@ -10,6 +10,11 @@
  *   the list set (`listable`) holds every row of the read set. Beside the world's install memory of app1, installed
  *   rows of the uninstalled App, of a soft-deleted App, and a detached one (its Agent link gone), which that world
  *   does not hold.
+ * - the App fold's rules (S4): the set of Apps a caller takes part in (`appIdReach`) agrees App by App with the
+ *   participation predicate (`isAppParticipant`); the working memories a caller holds or manages (`workingMemoryReach`)
+ *   agree with the write gate's point read of each one; one row's answer to "is the caller a member of the person-owned
+ *   App whose team space this is" (`personOwnedAppIdMembers`) is the set's, with and without the write's hold; and one
+ *   row's member App (`appIdMemberRecord`, the record gate's fast path) is the caller's member rows.
  * Asked through the register the gate reads, with `platform`'s record filling it. No module is mocked.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -17,8 +22,21 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
-import { canReadMemory, filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
-import { callers, ids, memories, seedWorld, users } from './accessGateWorld6153.js';
+import { canReadMemory, canWriteToMemory, filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
+import type { AppIdMemberRow } from '../../modules/core/needs.js';
+import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { callers, gctx, ids, memories, seedWorld, users } from './accessGateWorld6153.js';
+
+// The App fold's rules as the gate asks them: through the register (#6153 S4).
+const participatingAppIds = (auth: AuthContext) => memoryAccessRules().appIdReach.participatingAppIds({ db, caller: auth });
+const workingMemoryIds = (auth: AuthContext) => memoryAccessRules().workingMemoryReach.reach({ db, caller: auth });
+const teamSpaceMembers = (c: typeof db, auth: AuthContext, rows: readonly AppIdMemberRow[]) =>
+  memoryAccessRules().personOwnedAppIdMembers.members({ db: c, caller: auth, rows });
+const isTeamSpaceMember = (c: typeof db, auth: AuthContext, row: AppIdMemberRow, hold?: boolean) =>
+  memoryAccessRules().personOwnedAppIdMembers.isMember({ db: c, caller: auth, row, ...(hold ? { hold } : {}) });
+/** The record gate's AppMember fast path (`canReadMemoryRecord`): the member row's App, by its tenant, or null. */
+const memberApp = (userId: string, appId: string) => memoryAccessRules().appIdMemberRecord.memberApp({ db, userId, appId });
 
 const ROW_SELECT = { id: true, class: true, userId: true, appId: true, userMemoryOfAgentId: true } as const;
 
@@ -128,6 +146,96 @@ describe('strictOwnerHold: the batch is asked only for the caller\'s own rows', 
       const batchRead = (await filterReadableMemoryIds(db, auth, [own.id, row.id])).has(row.id);
       expect([name, batchRead, await canReadMemory(db, auth, row.id)]).toEqual([name, false, false]);
     }
+  });
+});
+
+// ── The App fold's rules (S4): appIdReach, workingMemoryReach, personOwnedAppIdMembers, appIdMemberRecord ──
+
+/** The callers that act as a person with no platform role (a platform role answers the gates above these rules). */
+const personCallers = () => Object.entries(callers).filter(([, a]) => a.userId && !a.roles?.includes('ADMIN') && !a.roles?.includes('OWNER'));
+const TEAM_SPACE_SELECT = { id: true, class: true, appId: true, ownerUserId: true, userMemoryOfAgentId: true } as const;
+
+describe('appIdReach: the set of Apps a caller takes part in is the participation predicate, App by App', () => {
+  it('for every caller acting as a person and every live, installed App of the world', async () => {
+    const apps = await db.app.findMany({ where: { deletedAt: null, uninstalledAt: null }, select: { id: true, name: true, organizationId: true, ownerUserId: true } });
+    expect(apps.map((a) => a.name).sort()).toEqual(['app-x', 'app1', 'app2', 'po-app', 'solo-app']);
+    const answers = new Set<string>();
+    for (const [name, auth] of personCallers()) {
+      const set = await participatingAppIds(auth);
+      for (const app of apps) {
+        const point = await isAppParticipant(gctx(auth), app);
+        expect([name, app.name, set.includes(app.id)]).toEqual([name, app.name, point]);
+        answers.add(String(point));
+      }
+    }
+    expect([...answers].sort()).toEqual(['false', 'true']);
+  });
+});
+
+describe('workingMemoryReach: the write gate\'s point read of a working memory is the set', () => {
+  it('for every caller acting as a person, over every working memory of an organization\'s App', async () => {
+    const rows = await db.memory.findMany({ where: { class: 'app', ownerUserId: null, workerOf: { some: {} } }, select: { id: true, name: true } });
+    expect(rows.map((r) => r.name)).toEqual(['app:worker:app1']);
+    const answers = new Set<string>();
+    for (const [name, auth] of personCallers()) {
+      const set = await workingMemoryIds(auth);
+      for (const row of rows) {
+        // canWriteToMemory's working-memory arm, for a caller with no platform role, answers the set and nothing else.
+        const point = await canWriteToMemory(db, auth, row.id);
+        expect([name, row.name, set.includes(row.id)]).toEqual([name, row.name, point]);
+        answers.add(String(point));
+      }
+    }
+    expect([...answers].sort()).toEqual(['false', 'true']);
+  });
+});
+
+describe('personOwnedAppIdMembers: one row\'s answer is the set\'s, with and without the write\'s hold', () => {
+  it('for every caller and every memory of the world', async () => {
+    const rows = await db.memory.findMany({ select: TEAM_SPACE_SELECT });
+    const answers = new Set<string>();
+    for (const [name, auth] of Object.entries(callers)) {
+      const set = await teamSpaceMembers(db, auth, rows);
+      for (const row of rows) {
+        const point = await isTeamSpaceMember(db, auth, row);
+        expect([name, row.id, point]).toEqual([name, row.id, set.has(row.id)]);
+        answers.add(String(point));
+      }
+    }
+    expect([...answers].sort()).toEqual(['false', 'true']);
+    // The write's form (`hold`), inside a transaction as the write gate asks it: the set's answer, admitted or refused.
+    const solo = rows.find((r) => r.id === memories['app:team:solo-app']!.id)!;
+    const held = new Set<string>();
+    const rollback = new Error('rollback');
+    await expect(db.$transaction(async (tx) => {
+      const c = tx as unknown as typeof db;
+      for (const name of ['app-member', 'o1-contrib', 'solo']) {
+        const set = await teamSpaceMembers(c, callers[name]!, [solo]);
+        const point = await isTeamSpaceMember(c, callers[name]!, solo, true);
+        expect([name, point]).toEqual([name, set.has(solo.id)]);
+        held.add(String(point));
+      }
+      throw rollback;
+    }, { timeout: 60_000 })).rejects.toBe(rollback);
+    expect([...held].sort()).toEqual(['false', 'true']);
+  });
+});
+
+describe('appIdMemberRecord: one row\'s member App is the caller\'s member rows', () => {
+  it('for every caller with a user and no impersonation, and every memory with an app_id', async () => {
+    const rows = await db.memory.findMany({ where: { appId: { not: null } }, select: { id: true, name: true, appId: true } });
+    const answers = new Set<string>();
+    for (const [name, auth] of Object.entries(callers)) {
+      if (!auth.userId || auth.impersonation) continue;
+      const set = new Map((await db.appMember.findMany({ where: { userId: auth.userId }, select: { appId: true, app: { select: { organizationId: true } } } }))
+        .map((m) => [m.appId, m.app.organizationId] as const));
+      for (const row of rows) {
+        const point = await memberApp(auth.userId, row.appId!);
+        expect([name, row.name, point]).toEqual([name, row.name, set.has(row.appId!) ? { organizationId: set.get(row.appId!) ?? null } : null]);
+        answers.add(String(point !== null));
+      }
+    }
+    expect([...answers].sort()).toEqual(['false', 'true']);
   });
 });
 

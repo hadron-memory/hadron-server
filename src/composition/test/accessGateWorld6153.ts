@@ -208,9 +208,54 @@ export async function seedWorld(): Promise<void> {
   await grant(users['o2-contrib']!, { memory: memories['k:o2:branch']!.id, branch: 'b' });
   await grant(users['o1-owner']!, { memory: o1.id });
 
+  // ── The App fold's installs (hadron-server#6153 S4, the pins before the fold moves to `platform`) ──
+  // New Agents, Apps and people only, each with its own system memory, so no cell of a memory or caller above changes:
+  // - app-x (O1) installs three Agents in this order: agent-x of O2 (a cross-organization install, licensed by an
+  //   AgentOrgGrant of O1), agent-z of O1 (a second installed Agent, same organization), agent-y of O2 (a third, cross-
+  //   organization with no grant: unlicensed). Its participants read the system memory of every licensed Agent
+  //   (participantSystemMemoryFolds); a key of app-x reads its first Agent's only (getAppMemoryAccess's primary).
+  //   x-member is an AppMember of app-x and an O1 READER: a participant by its member row alone.
+  // - po-app is po-owner's own App (person-owned; po-owner is an O1 READER) installing two ORGANIZATION Agents of O1:
+  //   agent-po, licensed by po-owner's subscription (the text licence of #1148, ruling 0235), and agent-po2, held by no
+  //   subscription (unlicensed). po-member-in (an O1 READER) and po-member-out (no organization) are its members: the
+  //   text of an organization's Agent is read only by a current member of that organization.
+  const T0 = Date.now() - 60_000;
+  const agentX = await db.agent.create({ data: { id: generateId(), name: 'agent-x', urn: 'gp-o2:agent-x', organizationId: o2.id, visibility: 'ORGANIZATION' } });
+  const agentZ = await db.agent.create({ data: { id: generateId(), name: 'agent-z', urn: 'gp-o1:agent-z', organizationId: o1.id, visibility: 'ORGANIZATION' } });
+  const agentY = await db.agent.create({ data: { id: generateId(), name: 'agent-y', urn: 'gp-o2:agent-y', organizationId: o2.id, visibility: 'ORGANIZATION' } });
+  const agentPo = await db.agent.create({ data: { id: generateId(), name: 'agent-po', urn: 'gp-o1:agent-po', organizationId: o1.id, visibility: 'ORGANIZATION' } });
+  const agentPo2 = await db.agent.create({ data: { id: generateId(), name: 'agent-po2', urn: 'gp-o1:agent-po2', organizationId: o1.id, visibility: 'ORGANIZATION' } });
+  for (const [name, agent, owner] of [
+    ['sys:agentX', agentX, O2], ['sys:agentZ', agentZ, O1], ['sys:agentY', agentY, O2], ['sys:agentPo', agentPo, O1], ['sys:agentPo2', agentPo2, O1],
+  ] as const) {
+    const id = await memory(name, { class: 'system', ...owner });
+    await db.agent.update({ where: { id: agent.id }, data: { systemMemoryId: id } });
+  }
+  const appX = await appWithKey('app-x', { urn: 'gp-o1:app-x', organizationId: o1.id });
+  for (const [i, agent] of [agentX, agentZ, agentY].entries()) {
+    await db.appAgent.create({ data: { appId: appX.appId, agentId: agent.id, createdAt: new Date(T0 + i * 1000) } });
+  }
+  await db.agentOrgGrant.create({ data: { orgId: o1.id, agentId: agentX.id, activatedAt: new Date() } });
+  await db.orgMember.create({ data: { organizationId: o1.id, userId: await user('x-member'), role: 'READER' } });
+  await db.appMember.create({ data: { appId: appX.appId, userId: users['x-member']!, role: 'member' } });
+  await db.orgMember.create({ data: { organizationId: o1.id, userId: await user('po-owner'), role: 'READER' } });
+  await db.orgMember.create({ data: { organizationId: o1.id, userId: await user('po-member-in'), role: 'READER' } });
+  await user('po-member-out');
+  const poApp = await appWithKey('po-app', { urn: 'gp-po:po-app', ownerUserId: users['po-owner'] });
+  for (const [i, agent] of [agentPo, agentPo2].entries()) {
+    await db.appAgent.create({ data: { appId: poApp.appId, agentId: agent.id, createdAt: new Date(T0 + i * 1000) } });
+  }
+  await db.agentSubscription.create({ data: { userId: users['po-owner']!, agentId: agentPo.id, activatedAt: new Date() } });
+  for (const name of ['po-member-in', 'po-member-out']) {
+    await db.appMember.create({ data: { appId: poApp.appId, userId: users[name]!, role: 'member' } });
+  }
+
   // ── Callers, built by the auth layer ──
   callers.anon = await resolveAuthContext(req({}), db);
-  for (const name of ['padmin', 'o1-owner', 'o1-admin', 'o1-contrib', 'o1-reader', 'o1-departed', 'o2-contrib', 'app-member', 'nobody', 'solo']) {
+  for (const name of [
+    'padmin', 'o1-owner', 'o1-admin', 'o1-contrib', 'o1-reader', 'o1-departed', 'o2-contrib', 'app-member', 'nobody', 'solo',
+    'x-member', 'po-owner', 'po-member-in', 'po-member-out',
+  ]) {
     callers[name] = await resolveAuthContext(bearer(await userKey(users[name]!)), db);
   }
   // A person with an active App selection, pinned as hadron_set_active_app pins it.
@@ -225,6 +270,12 @@ export async function seedWorld(): Promise<void> {
   callers['key:app2'] = await resolveAuthContext(bearer(app2.rawKey), db);
   callers['key:app-gone'] = await resolveAuthContext(bearer(appGone.rawKey), db);
   callers['key:solo-app'] = await resolveAuthContext(bearer(soloApp.rawKey), db);
+  callers['key:app-x'] = await resolveAuthContext(bearer(appX.rawKey), db);
+  callers['key:po-app'] = await resolveAuthContext(bearer(poApp.rawKey), db);
+  // A worker session bound through the MCP REQUEST session (#2123): the user's transport was initialized with no session
+  // and this request presents the worker's, so the transport sets `auth.requestSession` and leaves `auth.sessionId`
+  // unset (`composition/mcp/transportRegistry.ts`); the gate reads it through `mcpRequestSessionContext`.
+  callers['o1-contrib+mcp-request-session'] = { ...callers['o1-contrib']!, requestSession: { sessionId: workerSession.id, refused: false } };
   callers['run:app1:o1-contrib'] = runAuthContext({ id: generateId(), appId: app1.appId, userId: users['o1-contrib']!, organizationId: o1.id });
   callers['run:app1:userless'] = runAuthContext({ id: generateId(), appId: app1.appId, userId: null, organizationId: o1.id });
   const imp = await db.impersonationSession.create({
@@ -241,7 +292,10 @@ export async function seedWorld(): Promise<void> {
     'o2-contrib': 'U', 'app-member': 'U', nobody: 'U', solo: 'U', 'o1-contrib+app1': 'UA', 'o1-contrib+worker-session': 'US',
     'key:app1': 'AK', 'key:app1+session': 'AKS', 'key:app2': 'AK', 'key:app-gone': 'AK', 'key:solo-app': 'AK',
     'run:app1:o1-contrib': 'UAR', 'run:app1:userless': 'AR', 'imp:padmin>o1-reader': 'UI',
+    'x-member': 'U', 'po-owner': 'U', 'po-member-in': 'U', 'po-member-out': 'U', 'key:app-x': 'AK', 'key:po-app': 'AK',
+    'o1-contrib+mcp-request-session': 'U',
   });
+  expect(callers['o1-contrib+mcp-request-session']!.requestSession?.sessionId).toBe(workerSession.id);
   expect(callers.padmin!.roles).toContain('ADMIN');
 }
 

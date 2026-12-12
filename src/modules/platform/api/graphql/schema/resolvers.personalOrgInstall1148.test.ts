@@ -8,7 +8,8 @@ import { isAgentInstalledAndLicensed, activeAppInstallLicenseIdsForAgent } from 
 import { installMemoryAudience, readableInstallMemoryIds, writableInstallMemoryIds } from '../../../lib/auth/installMemory.js';
 import { serveChatPrompt } from './resolvers.mutation.chat.js';
 import { resolveServedBootPrompt } from '../../../lib/bootPrompt/serve.js';
-import { canReadMemory, participantSystemMemoryFolds, getAppMemoryAccess } from '../../../../core/mcp/access-control.js';
+import { canReadMemory } from '../../../../core/mcp/access-control.js';
+import { participantSystemMemoryFolds, getAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { sessionScopedMemoryIds } from '../../../lib/auth/sessionScopedMemoryIds.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';

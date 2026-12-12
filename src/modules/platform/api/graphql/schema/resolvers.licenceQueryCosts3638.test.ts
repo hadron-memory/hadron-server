@@ -10,7 +10,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { PARALLEL_DBS, workerDbName } from '../../../../../shared/test/dbWorkers.js';
 import { QueryCount3638 } from '../../../../../shared/test/diagnostics/queryCount3638.js';
 import { personalOrgAgentLicenseHolds, personalOrgAgentTextAllowed } from '../../../lib/auth/personalOrgAgentInstall.js';
-import { getAppMemoryCandidates, participantSystemMemoryFolds } from '../../../../core/mcp/access-control.js';
+import { getAppMemoryCandidates, participantSystemMemoryFolds } from '../../../lib/auth/appIdFold.js';
 import { readableInstallMemoryIds } from '../../../lib/auth/installMemory.js';
 import { isAgentInstalledAndLicensed } from '../../../lib/appAgent.js';
 import { previewServedBootPrompt } from '../../../lib/bootPrompt/serve.js';

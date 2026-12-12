@@ -331,7 +331,7 @@ describe('US1 Step (e): installationPolicy.maxMembers=2 rejects the third member
 
 describe('US1 Step (f): system memory is universally read-only from an App context', () => {
   it('Agent.systemMemory is read-only via getAppMemoryAccess for the installing App', async () => {
-    const { getAppMemoryAccess } = await import('../../../core/mcp/access-control.js');
+    const { getAppMemoryAccess } = await import('../../lib/auth/appIdFold.js');
 
     // Build an Agent with a system memory + attach it.
     const sysMem = await db.memory.create({
