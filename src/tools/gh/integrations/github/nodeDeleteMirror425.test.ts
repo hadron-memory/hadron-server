@@ -366,12 +366,13 @@ describe('#425 the sweep applies a PENDING REMOVE obligation', () => {
     })]);
   });
 
-  it('with no local clone the capture settles NOT_CLONED: the debt is kept, backs off, and applies when the clone returns (#425 review)', async () => {
-    await setup();
+  it('with no clone or installation the capture settles NOT_CLONED, backs off, and applies when a clone returns (#425 review)', async () => {
+    const { org } = await setup();
     const node = await makeNode('docs:a');
     writeFrontmatterNode(nodeFilePath(local, 'docs:a'), { id: node.id, name: 'a' }, 'body');
     commitFixtures(['docs/a.md']);
-    // The clone is gone (another host, an evicted checkout). The delete still succeeds, and the sweep never clones (#430).
+    // Without an installation the sweep cannot recreate the evicted checkout.
+    await db.organization.update({ where: { id: org.id }, data: { githubInstallationId: null } });
     rmSync(local, { recursive: true, force: true });
     await softDelete(node.id);
     expect(await rows()).toEqual([owed(node.id, 'docs:a')]);

@@ -10,14 +10,14 @@
  * selection, author identity, token handling, or the remote-URL restore.
  *
  * **Every failure here is soft.** The mirror is fire-and-forget by contract: a
- * missing clone, an unavailable installation token, a rejected push — all log
+ * failed clone, an unavailable installation token, a rejected push — all log
  * and return an outcome, never throw. A DB write that already committed must not
  * be failed retroactively because a repository was unreachable.
  */
 
 import { createDecipheriv } from 'crypto';
-import { existsSync } from 'fs';
-import { join } from 'path';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'fs';
+import { dirname, join } from 'path';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { db as defaultDb } from '../../../../shared/integrations/db/client.js';
@@ -37,6 +37,8 @@ import {
   settleMirrorObligations, tryTakeAttemptSeq,
   type MirrorErrorClass, type MirrorObligationRef, type MirrorSettlement,
 } from './mirrorObligations.js';
+
+const MIRROR_CLONE_TIMEOUT_MS = 120_000;
 
 /** The prepared checkout handed to a mutate callback. */
 export interface MirrorRepo {
@@ -62,8 +64,7 @@ export interface MirrorMutationResult {
 /**
  * Why a mirror attempt ended. Only `mirrored` means the repository changed.
  * `skipped` covers every "this memory isn't mirrored here" reason (DB-only
- * memory, user-owned memory with no org, repo never cloned) — the common case
- * on a deployment where GRAPHS_PATH holds no clones at all.
+ * memory, user-owned memory with no org, or an uncloneable missing checkout).
  */
 /** `refused-encrypted`: R206 — an encrypted memory never syncs to Git (see encryptedGitSync.ts). */
 export type MirrorOutcome = 'mirrored' | 'no-changes' | 'skipped' | 'failed' | 'refused-encrypted';
@@ -157,8 +158,8 @@ export async function withMirrorCheckout(
     return notMirrored('refused-encrypted');
   }
   // #561 — re-validate the STORED value; see the note in syncGraphFromGithub.
-  // This path never clones, but it does `remote set-url` + `fetch` against the
-  // source, so a legacy non-github https row would still reach the network.
+  // Cloning, `remote set-url` and `fetch` all reach the stored source, so a
+  // legacy non-github https row must be rejected before any of them.
   // Soft-fails like every other refusal here: the mirror is fire-and-forget and
   // must never fail a DB write that already committed.
   try {
@@ -243,9 +244,10 @@ export async function withMirrorCheckout(
       allBranches = false;
       if (!opts.retry) obligations = obligations.map(r => ({ ...r, branch }));
       const localPath = memoryLocalPath(memory.organization.urn, memory.urn);
-      if (!existsSync(join(localPath, '.git'))) {
-        console.warn(`${logPrefix} Repo not cloned yet at ${localPath} — skipping git write`);
-        if (!opts.retry) settlement = { result: 'failed', errorClass: 'NOT_CLONED' };
+      const needsClone = !existsSync(join(localPath, '.git'));
+      if (needsClone && (!fixedBranch || !memory.organization.githubInstallationId)) {
+        if (opts.retry) settlement = null;
+        else settlement = { result: 'failed', errorClass: 'NOT_CLONED' };
         return 'skipped';
       }
       // A failed rollback/crash must never let a later writer publish partial bytes.
@@ -284,6 +286,28 @@ export async function withMirrorCheckout(
         } catch (err) {
           console.error(`${logPrefix} Failed to get installation token`, mirrorFailureMetadata(err, 'token', 'TOKEN_UNAVAILABLE'));
           return fail('TOKEN_UNAVAILABLE');
+        }
+      }
+
+      if (needsClone) {
+        if (!token) return fail('TOKEN_UNAVAILABLE');
+        let temporary: string | undefined;
+        try {
+          // Refuse a pre-existing non-checkout destination.
+          if (existsSync(localPath)) throw new Error('Checkout destination exists');
+          mkdirSync(dirname(localPath), { recursive: true });
+          temporary = mkdtempSync(join(dirname(localPath), '.mirror-clone-'));
+          await execGit(['clone', '--', toHttpsUrl(memory.source, token), temporary], { timeout: MIRROR_CLONE_TIMEOUT_MS });
+          // Restore before publishing the checkout; failed cleanup never exposes a token in logs.
+          await execGit(['remote', 'set-url', 'origin', memory.source], { cwd: temporary, timeout: RESTORE_DEADLINE_MS });
+          if (existsSync(localPath)) throw new Error('Checkout destination appeared');
+          renameSync(temporary, localPath);
+          temporary = undefined;
+        } catch (err) {
+          console.error(`${logPrefix} Clone failed`, mirrorFailureMetadata(err, 'branch', 'BRANCH_SETUP'));
+          return fail('BRANCH_SETUP');
+        } finally {
+          if (temporary) rmSync(temporary, { recursive: true, force: true });
         }
       }
 

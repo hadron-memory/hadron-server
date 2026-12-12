@@ -188,6 +188,95 @@ it('retries an existing failed WRITE and clears it only after the current file i
  await tick();expect(await rows()).toEqual([]);expect(remoteFile()).toContain('current content');
  expect(commands.some(a=>a[0]==='push')).toBe(true);
 });
+it('clones a missing checkout before retrying an owed write',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);rmSync(env.root,{recursive:true,force:true});
+ await tick();expect(await rows()).toEqual([]);expect(remoteFile()).toContain('current content');
+ expect(commands.some(a=>a[0]==='clone')).toBe(true);
+});
+it('clones a missing checkout before retrying an owed removal',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode('new');const p=nodeFilePath(local,'old','mirror430-org:mem');
+ writeFileSync(p,`---\nid: ${n.id}\n---\nold`);
+ git(local,'add','-A');git(local,'commit','-m','seed old');git(local,'push',env.bare,'HEAD:hadron-updates');
+ await owe(n.id,{kind:'REMOVE',removeLoc:'old'});rmSync(local,{recursive:true,force:true});
+ await tick();expect(await rows()).toEqual([]);
+ expect(()=>remoteFile('old')).toThrow();expect(commands.some(a=>a[0]==='clone')).toBe(true);
+});
+it('clones a missing checkout for an ordinary mirror write',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();rmSync(local,{recursive:true,force:true});
+ await writeNodeToGit({...n,outgoingEdges:[]},'',null,memoryId);
+ expect(remoteFile()).toContain('current content');
+ expect(git(local,'remote','get-url','origin')).toBe(SOURCE);
+});
+it('keeps the debt when cloning fails and does not log the token',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);rmSync(local,{recursive:true,force:true});
+ env.failOn=(args)=>{commands.push(args);return args[0]==='clone';};
+ await tick();expect(await rows()).toHaveLength(1);
+ expect((await rows())[0].errorClass).toBe('BRANCH_SETUP');
+ expect(existsSync(local)).toBe(false);expect(errors.join('\n')).not.toContain(TOKEN);
+});
+it('preserves an existing non-checkout destination and its contents',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);rmSync(join(local,'.git'),{recursive:true,force:true});
+ writeFileSync(join(local,'keep.txt'),'keep');
+ await tick();expect(await rows()).toHaveLength(1);
+ expect(readFileSync(join(local,'keep.txt'),'utf8')).toBe('keep');
+ expect(commands.some(a=>a[0]==='clone')).toBe(false);
+});
+it('does not clone without an installation token',async()=>{
+ const n=await makeNode();await owe(n.id);rmSync(local,{recursive:true,force:true});
+ await tick();expect(await rows()).toHaveLength(1);
+ expect(commands.some(a=>a[0]==='clone')).toBe(false);
+});
+it('records token acquisition failure without attempting a clone',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);rmSync(local,{recursive:true,force:true});env.tokenFails=true;
+ await tick();
+ expect((await rows())[0].errorClass).toBe('TOKEN_UNAVAILABLE');
+ expect(commands.some(a=>a[0]==='clone')).toBe(false);expect(errors.join('\n')).not.toContain(TOKEN);
+});
+it('removes the temporary clone when origin restoration fails',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);rmSync(local,{recursive:true,force:true});
+ env.failOn=(args)=>{commands.push(args);return args[0]==='remote' && args[1]==='set-url';};
+ await tick();
+ expect((await rows())[0].errorClass).toBe('BRANCH_SETUP');expect(existsSync(local)).toBe(false);
+ expect(readdirSync(join(env.root,'mirror430-org')).filter(x=>x.startsWith('.mirror-clone-'))).toEqual([]);
+ expect(errors.join('\n')).not.toContain(TOKEN);
+});
+it('backs off a pending templated branch without a checkout',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id,{state:'PENDING',errorClass:'PENDING',branch:'clients/alice',attempts:1});
+ await db.memory.update({where:{id:memoryId},data:{writeBranch:'clients/{client}'}});
+ rmSync(local,{recursive:true,force:true});await tick();
+ const [row]=await rows();expect(row.state).toBe('NOT_CLONED');expect(row.attempts).toBe(2);
+ expect(commands.some(a=>a[0]==='clone')).toBe(false);
+});
+it('serializes competing ordinary writers through one clone',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();rmSync(local,{recursive:true,force:true});
+ await Promise.all([writeNodeToGit({...n,outgoingEdges:[]},'',null,memoryId),
+   writeNodeToGit({...n,outgoingEdges:[]},'',null,memoryId)]);
+ expect(commands.filter(a=>a[0]==='clone')).toHaveLength(1);expect(remoteFile()).toContain('current content');
+});
+it.each(['encrypted','no-source','templated'])('does not clone a missing checkout for %s',async(kind)=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);rmSync(local,{recursive:true,force:true});
+ await db.memory.update({where:{id:memoryId},data:kind==='encrypted' ? {isEncrypted:true} :
+   kind==='no-source' ? {source:null} : {writeBranch:'clients/{client}'}});
+ await tick();expect(commands.some(a=>a[0]==='clone')).toBe(false);
+});
+it.each(['encrypted','no-source','templated'])('ordinary writer refuses to clone for %s',async(kind)=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();rmSync(local,{recursive:true,force:true});
+ await db.memory.update({where:{id:memoryId},data:kind==='encrypted' ? {isEncrypted:true} :
+   kind==='no-source' ? {source:null} : {writeBranch:'clients/{client}'}});
+ await writeNodeToGit({...n,outgoingEdges:[]},'', 'alice', memoryId);
+ expect(commands.some(a=>a[0]==='clone')).toBe(false);expect(existsSync(local)).toBe(false);
+});
 it('loads current content, not the snapshot from the failed write',async()=>{
  const n=await makeNode();await owe(n.id);await db.node.update({where:{id:n.id},data:{content:'new content after failure'}});
  await tick();expect(remoteFile()).toContain('new content after failure');expect(await rows()).toEqual([]);

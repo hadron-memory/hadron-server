@@ -150,6 +150,21 @@ describe('#3060 in-lock NOT_CLONED guard', () => {
 });
 
 describe('#3060 page-two selection', () => {
+  it('does not let uncloneable templated memories starve a healthy mirror', async () => {
+    const org = await db.organization.create({ data: { id: generateId(), name: 'templates', urn: 'templates3060', githubInstallationId: 4242 } });
+    for (let i = 0; i < 20; i++) {
+      const m = await db.memory.create({ data: { organizationId: org.id, name: `template${i}`, urn: `templates3060:template${i}`,
+        class: 'knowledge', source: SOURCE, writeBranch: 'clients/{client}' } });
+      await db.gitMirrorObligation.create({ data: { memoryId: m.id, nodeId: `template-node-${i}`, kind: 'WRITE', removeLoc: '',
+        branch: 'clients/acme', state: 'NOT_CLONED', errorClass: 'NOT_CLONED', attempts: 1,
+        attemptSeq: await takeAttemptSeq(db), lastAttemptAt: hoursAgo(48) } });
+    }
+    const node = await makeNode();
+    await owe(node.id);
+    expect(await tick()).toBe(1);
+    expect(await rows()).toEqual([]);
+    expect(remoteHas('topic.md')).toBe(true);
+  });
   /** 20 due memories the sweep must skip, all due BEFORE the one eligible memory, so the eligible one is on page two. */
   async function seedSkippedPage() {
     const kinds = ['invalid-source', 'templated', 'uncloned'] as const;
