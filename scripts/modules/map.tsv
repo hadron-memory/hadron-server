@@ -3261,6 +3261,7 @@ src/modules/team/api/graphql/schema/registerReadableAgents2732.ts	team
 src/modules/team/api/graphql/schema/resolvers.actionAnswer3470.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.actionRegisterIndex.ts	team
 src/modules/team/api/graphql/schema/resolvers.actionRegisterIndex3287.test.ts	team
+src/modules/team/api/graphql/schema/resolvers.agentTickerNotice6205.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.agentTeamHost.ts	team
 src/modules/team/api/graphql/schema/resolvers.agentTeamHost5259.test.ts	team
 src/modules/team/api/graphql/schema/resolvers.agentTickerSubscription.ts	team
