@@ -48,8 +48,8 @@
  *
  * `core` owns nodes and its doors write any of them: create, update, move, merge, delete, restore, clone. A module
  * above can own a FAMILY of nodes, told apart by their role or their node type, that those generic doors must treat
- * differently. `core` does not know the families or their words. It knows three general claims a family can make, and asks every
- * registered family at the place the claim applies; the functions `core`'s code calls are in
+ * differently. `core` does not know the families or their words. It knows three general claims a family can make,
+ * and asks every registered family at the place the claim applies; the functions `core`'s code calls are in
  * `lib/ownedNodeFamilies.ts`.
  *
  * | Claim | What it means at `core`'s doors | `platform`'s case |
@@ -65,8 +65,9 @@
  * ({@link OwnedNodeFamily.broughtForward}), and which data keys of a source node a merge's fold onto one of its nodes
  * leaves out ({@link OwnedNodeFamily.dataNotFoldedOnto}).
  *
- * **Why an empty slot refuses.** The reason is the one above: an absent module must not mean an absent check. Every
- * one of these is a refusal a door makes, or a filter that keeps rows out of a copy. A composition that fills
+ * **Why an empty slot refuses.** The reason is the one above: an absent module must not mean an absent check. Most
+ * of these are a refusal a door makes or a filter that keeps rows out of a copy; the others shape what a door writes
+ * (how a restored node is brought forward, which keys a merge's fold leaves out). A composition that fills
  * nothing has not said that no family exists, so the doors throw (`NeedsUnfilledError`) and the server does not
  * start. A composition with no module above `core` fills the slot on purpose with a filler that answers no family.
  * One provider answers the whole list, which also fixes the order the families are asked in: where two families are
@@ -185,8 +186,10 @@
  * same one a full server gives a memory whose App no longer has its Agent. A server composed without the module that
  * owns the definition has no definition to read. A process that never loaded the composition is refused at the read.
  *
- * **What the filler can rely on, and must keep to:** it is called with the caller's client (no transaction) and the
- * memory's row (`DataHostMemory`), only for a memory whose `data` node is laid out per person, and awaited. It reads
+ * **What the filler can rely on, and must keep to:** it is called with the client the asking call holds (the caller's
+ * client, or a transaction client where the call runs inside one: the chat turn's prompt compile in `platform`'s
+ * `resolvers.mutation.chat.ts` passes its write transaction's `txCtx.db`) and the memory's row (`DataHostMemory`),
+ * only for a memory whose `data` node is laid out per person, and awaited. It reads
  * and writes nothing else, and answers a set (empty when nothing is declared). What it throws reaches the caller.
  *
  * ## Who may read or write a memory (an answer the gate asks; required)

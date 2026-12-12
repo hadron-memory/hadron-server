@@ -100,7 +100,9 @@ describe('the single writer of extends_agent_id', () => {
 });
 
 describe('channel-host key holders take the key before any memory row lock', () => {
-  const KEY = /\b(lockMemoryStructure|lockEdgeEndpointMemories|lockLiveEdgeEndpoints)\(/;
+  // #6153 follow-up (P3 #2 on #6327): the set form `lockMemoryStructures` is a key call too; without it a function whose
+  // first key call is the set form was never checked.
+  const KEY = /\b(lockMemoryStructures?|lockEdgeEndpointMemories|lockLiveEdgeEndpoints)\(/;
   const ROW_LOCK = /FROM\s+memories[^`;]*FOR\s+(UPDATE|SHARE|NO KEY UPDATE)/i;
   it('no function locks a memory row before its first key call', () => {
     const offenders: string[] = [];
@@ -122,7 +124,7 @@ describe('channel-host key holders take the key before any memory row lock', () 
             return acc;
           };
           const nodes = own(fn.body);
-          const firstKey = nodes.find((c) => ts.isCallExpression(c) && /^(lockMemoryStructure|lockEdgeEndpointMemories|lockLiveEdgeEndpoints)$/.test(c.expression.getText().replace(/^.*\./, '')));
+          const firstKey = nodes.find((c) => ts.isCallExpression(c) && /^(lockMemoryStructures?|lockEdgeEndpointMemories|lockLiveEdgeEndpoints)$/.test(c.expression.getText().replace(/^.*\./, '')));
           if (firstKey) {
             holders++;
             const before = code.slice(fn.body.getStart(), firstKey.getStart());

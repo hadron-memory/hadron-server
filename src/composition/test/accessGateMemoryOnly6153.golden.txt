@@ -24,6 +24,7 @@ anon | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=UNAUTHENTICAT
 anon | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=UNAUTHENTICATED gWp=UNAUTHENTICATED gM=FORBIDDEN eA=.
 anon | k:o2:public | mR=- mRx=- mW=- mF=- mL=- gN=Y gL=Y gRec=Y gW=UNAUTHENTICATED gWp=UNAUTHENTICATED gM=FORBIDDEN eA=.
 anon | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=UNAUTHENTICATED gWp=UNAUTHENTICATED gM=FORBIDDEN eA=.
+anon | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=UNAUTHENTICATED gWp=UNAUTHENTICATED gM=FORBIDDEN eA=.
 anon | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=UNAUTHENTICATED gWp=UNAUTHENTICATED gM=FORBIDDEN eA=.
 anon | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=UNAUTHENTICATED gWp=UNAUTHENTICATED gM=FORBIDDEN eA=.
 anon | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=UNAUTHENTICATED gWp=UNAUTHENTICATED gM=FORBIDDEN eA=.
@@ -56,6 +57,7 @@ app-member | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDD
 app-member | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 app-member | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 app-member | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+app-member | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 app-member | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 app-member | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 app-member | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
@@ -88,6 +90,7 @@ imp:padmin>o1-reader | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- 
 imp:padmin>o1-reader | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=FORBIDDEN
 imp:padmin>o1-reader | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=FORBIDDEN
 imp:padmin>o1-reader | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=FORBIDDEN
+imp:padmin>o1-reader | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=FORBIDDEN
 imp:padmin>o1-reader | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=FORBIDDEN
 imp:padmin>o1-reader | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=FORBIDDEN
 imp:padmin>o1-reader | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=W gWp=W gM=FORBIDDEN eA=FORBIDDEN
@@ -120,6 +123,7 @@ key:app-gone | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBI
 key:app-gone | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app-gone | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=- gN=Y gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app-gone | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
+key:app-gone | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app-gone | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app-gone | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app-gone | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
@@ -152,6 +156,7 @@ key:app1 | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN
 key:app1 | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1 | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=- gN=Y gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1 | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
+key:app1 | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1 | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1 | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1 | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
@@ -184,6 +189,7 @@ key:app1+session | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=F
 key:app1+session | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1+session | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=- gN=Y gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1+session | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
+key:app1+session | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1+session | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1+session | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app1+session | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
@@ -216,6 +222,7 @@ key:app2 | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN
 key:app2 | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app2 | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=- gN=Y gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app2 | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
+key:app2 | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app2 | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app2 | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:app2 | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
@@ -248,6 +255,7 @@ key:solo-app | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBI
 key:solo-app | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:solo-app | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=- gN=Y gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:solo-app | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
+key:solo-app | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:solo-app | p:free:solo | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:solo-app | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 key:solo-app | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
@@ -280,6 +288,7 @@ nobody | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN g
 nobody | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 nobody | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 nobody | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+nobody | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 nobody | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 nobody | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 nobody | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
@@ -312,6 +321,7 @@ o1-admin | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN
 o1-admin | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-admin | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 o1-admin | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+o1-admin | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-admin | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-admin | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-admin | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
@@ -344,6 +354,7 @@ o1-contrib | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDD
 o1-contrib | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-contrib | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 o1-contrib | p:free:o1 | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
+o1-contrib | p:free:o1:reader-share | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 o1-contrib | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-contrib | p:in-app-gone | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 o1-contrib | p:in-app1 | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
@@ -376,6 +387,7 @@ o1-contrib+app1 | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FO
 o1-contrib+app1 | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-contrib+app1 | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 o1-contrib+app1 | p:free:o1 | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
+o1-contrib+app1 | p:free:o1:reader-share | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 o1-contrib+app1 | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-contrib+app1 | p:in-app-gone | mR=- mRx=Y mW=Y mF=- mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 o1-contrib+app1 | p:in-app1 | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
@@ -408,6 +420,7 @@ o1-contrib+worker-session | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gR
 o1-contrib+worker-session | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-contrib+worker-session | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 o1-contrib+worker-session | p:free:o1 | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
+o1-contrib+worker-session | p:free:o1:reader-share | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 o1-contrib+worker-session | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-contrib+worker-session | p:in-app-gone | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 o1-contrib+worker-session | p:in-app1 | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
@@ -440,6 +453,7 @@ o1-departed | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBID
 o1-departed | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-departed | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 o1-departed | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+o1-departed | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-departed | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-departed | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-departed | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
@@ -472,6 +486,7 @@ o1-owner | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN
 o1-owner | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-owner | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 o1-owner | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+o1-owner | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-owner | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-owner | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-owner | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
@@ -504,6 +519,7 @@ o1-reader | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDE
 o1-reader | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-reader | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 o1-reader | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+o1-reader | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 o1-reader | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-reader | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o1-reader | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=FORBIDDEN eA=rw--
@@ -536,6 +552,7 @@ o2-contrib | k:o2:linked | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W
 o2-contrib | k:o2:org | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=FORBIDDEN eA=rw--
 o2-contrib | k:o2:public | mR=Y mRx=Y mW=Y mF=Y mL=Y gN=Y gL=Y gRec=Y gW=W gWp=W gM=FORBIDDEN eA=rw--
 o2-contrib | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+o2-contrib | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o2-contrib | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o2-contrib | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 o2-contrib | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
@@ -568,6 +585,7 @@ padmin | k:o2:linked | mR=Y mRx=Y mW=Y mF=Y mL=* gN=Y gL=Y gRec=Y gW=W gWp=W gM=
 padmin | k:o2:org | mR=Y mRx=Y mW=Y mF=Y mL=* gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 padmin | k:o2:public | mR=Y mRx=Y mW=Y mF=Y mL=* gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 padmin | p:free:o1 | mR=- mRx=- mW=- mF=- mL=* gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+padmin | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=* gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 padmin | p:free:solo | mR=- mRx=- mW=- mF=- mL=* gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 padmin | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=* gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 padmin | p:in-app1 | mR=- mRx=- mW=- mF=- mL=* gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
@@ -600,6 +618,7 @@ run:app1:o1-contrib | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- g
 run:app1:o1-contrib | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 run:app1:o1-contrib | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 run:app1:o1-contrib | p:free:o1 | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
+run:app1:o1-contrib | p:free:o1:reader-share | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 run:app1:o1-contrib | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 run:app1:o1-contrib | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=M eA=rwmd
 run:app1:o1-contrib | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=M eA=rwmd
@@ -632,6 +651,7 @@ run:app1:userless | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=
 run:app1:userless | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 run:app1:userless | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=- gN=Y gL=- gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 run:app1:userless | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
+run:app1:userless | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 run:app1:userless | p:free:solo | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 run:app1:userless | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
 run:app1:userless | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=.
@@ -664,6 +684,7 @@ solo | k:o2:linked | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp
 solo | k:o2:org | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 solo | k:o2:public | mR=Y mRx=Y mW=- mF=Y mL=Y gN=Y gL=Y gRec=Y gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=r---
 solo | p:free:o1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
+solo | p:free:o1:reader-share | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 solo | p:free:solo | mR=Y mRx=Y mW=Y mF=Y mL=- gN=Y gL=Y gRec=Y gW=W gWp=W gM=M eA=rwmd
 solo | p:in-app-gone | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND
 solo | p:in-app1 | mR=- mRx=- mW=- mF=- mL=- gN=- gL=- gRec=- gW=FORBIDDEN gWp=FORBIDDEN gM=FORBIDDEN eA=NOT_FOUND

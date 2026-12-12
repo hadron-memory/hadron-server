@@ -157,7 +157,8 @@ export async function seedWorld(): Promise<void> {
   await db.memoryMember.create({ data: { memoryId: memories['g:o1']!.id, userId: users['o1-reader'], role: 'writer' } });
   await db.memoryMember.create({ data: { memoryId: memories['g:o1:in-app1']!.id, userId: users['app-member'], role: 'reader' } });
 
-  // Personal and private: free-standing (org-anchored, and solo's person-owned) and made in app1; one writer share.
+  // Personal and private: free-standing (org-anchored, and solo's person-owned) and made in app1; one writer share and
+  // one reader share.
   await memory('p:free:o1', { class: 'personal', userId: users['o1-contrib'], ...O1 });
   await memory('p:free:solo', { class: 'personal', userId: users.solo, ...SOLO });
   await memory('p:in-app1', { class: 'personal', userId: users['o1-contrib'], appId: app1.appId, userMemoryOfAgentId: agentA.id, ...O1 });
@@ -168,6 +169,11 @@ export async function seedWorld(): Promise<void> {
   await memory('pv:free:o1', { class: 'private', userId: users['o1-contrib'], ...O1 });
   await memory('pv:in-app1', { class: 'private', userId: users['o1-contrib'], appId: app1.appId, userMemoryOfAgentId: agentA.id, ...O1 });
   await db.memoryShare.create({ data: { memoryId: memories['p:in-app1']!.id, granteeId: users['o1-reader'], grantorId: users['o1-contrib'], role: 'writer' } });
+  // A `reader` share beside the `writer` one (hadron-server#6153 follow-up, gate-pin mutant gp-08): the same grantee
+  // reads this memory and may not write it, so the table tells the share's two roles apart (granteeShareAccess'
+  // `requireWrite` check). A memory of its own, so no cell of the memories above changes.
+  await memory('p:free:o1:reader-share', { class: 'personal', userId: users['o1-contrib'], ...O1 });
+  await db.memoryShare.create({ data: { memoryId: memories['p:free:o1:reader-share']!.id, granteeId: users['o1-reader'], grantorId: users['o1-contrib'], role: 'reader' } });
 
   // App class: app1's team space, a Worker's working memory, a session memory, a row carrying app1's id under O2
   // (a foreign-tenant row), and solo's App's team space.
@@ -264,7 +270,7 @@ async function attempt(ok: string, run: () => Promise<unknown>): Promise<string>
   }
 }
 
-export async function decide(callerName: string, auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[] | null, gqlList: Set<string>): Promise<Row> {
+export async function decide(auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[] | null, gqlList: Set<string>): Promise<Row> {
   const { id, urn } = memories[memoryName]!;
   const row = await db.memory.findUniqueOrThrow({ where: { id }, select: MEMORY_RECORD_GATE_SELECT });
   const eA = auth.userId
@@ -277,7 +283,6 @@ export async function decide(callerName: string, auth: AuthContext, memoryName: 
       }
     })()
     : '.';
-  void callerName;
   return {
     mR: yn(await canReadMemory(db, auth, id)),
     mRx: yn(await canReadMemory(db, auth, id, EXPLICIT_REF)),
@@ -308,7 +313,7 @@ export async function buildTable(): Promise<Table> {
     const filter = (await memoryAccessFilter(gctx(auth))) as { memoryId: { in: string[] } };
     const gqlList = new Set(filter.memoryId.in);
     for (const memoryName of Object.keys(memories).sort(byCode)) {
-      table.set(cellKey(callerName, memoryName), await decide(callerName, auth, memoryName, batch, mcpList, gqlList));
+      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList));
     }
   }
   return table;

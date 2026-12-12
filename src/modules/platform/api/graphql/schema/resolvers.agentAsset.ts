@@ -32,7 +32,8 @@ export const agentAssetQueries = {
       ctx: Context,
     ) => {
       if (!ctx.userId) throw unauthenticatedError();
-      // #876 (HIGH) — see memoryAssets below. This one resolves the target's
+      // #876 (HIGH) — see memoryAssets in core's resolvers.query.asset.ts (it sat below this one before #6153 moved
+      // the agent asset queries up to platform). This one resolves the target's
       // private per-user holding memory (userMemoryOfAgentId + createdBy) and
       // then filters `uploadedBy: caller.userId`, so every row is by
       // construction identity-scoped to the target.

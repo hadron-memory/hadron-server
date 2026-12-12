@@ -38,6 +38,13 @@ async function answer(ctx: Context, target: { appRef: string; agentRef: string }
   }
 }
 
+const AMBIGUOUS_APP_REF = 'rg-amb.example:dup';
+/** An impersonation of `userId` by a platform admin into the App's organization (the read-only impersonation context). */
+const impersonatedCtx = (userId: string, actorUserId: string, orgId: string) => ({
+  db, userId, roles: [], clientId: `user:${userId}`,
+  impersonation: { sessionId: generateId(), actorUserId, orgId, expiresAt: new Date(Date.now() + 3_600_000) },
+}) as unknown as Context;
+
 let f: Awaited<ReturnType<typeof fixture>>;
 
 async function fixture() {
@@ -55,12 +62,16 @@ async function fixture() {
   const reader = await user('reader'); await db.orgMember.create({ data: { organizationId: orgId, userId: reader.id, role: 'READER' } });
   const outsider = await user('outsider'); await db.orgMember.create({ data: { organizationId: otherOrgId, userId: outsider.id, role: 'CONTRIBUTOR' } });
   const nobody = await user('nobody');
+  const padmin = await db.user.create({ data: { id: generateId(), name: 'padmin', roles: ['ADMIN'] } }); // a platform ADMIN, in no organization
+  // Two live Apps of two other organizations share one legacy URN: as an App ref it is ambiguous (AmbiguousLegacyUrnError).
+  const ambOrgs = await Promise.all(['rg-amb1', 'rg-amb2'].map((n) => db.organization.create({ data: { id: generateId(), name: n, urn: n } })));
+  for (const o of ambOrgs) await db.app.create({ data: { id: generateId(), name: 'amb', urn: `${o.urn}:amb`, organizationId: o.id, legacyUrn: AMBIGUOUS_APP_REF } });
   const install = { appRef: app.id, agentRef: agent.id };
   // The admin's first customisation creates the install memory (#2044 lazy creation).
   const node = await M.createNode({}, { input: { install, loc: 'prompts:lane', name: 'Lane', content: 'replacement' } }, userCtx(admin.id));
   const appKeyCtx = { db, ...(await resolveAuthContext(bearerReq(rawKey), db)), credentialStatus: 'authenticated' } as unknown as Context;
   return {
-    app, agent, admin, member, contributor, reader, outsider, nobody, install, appKeyCtx,
+    app, agent, admin, member, contributor, reader, outsider, nobody, padmin, orgId, install, appKeyCtx,
     installMemoryId: node.memoryId as string,
     /** Targets that name no install memory: an installed Agent the App never customised, and an Agent ref that names nothing. */
     namesNothing: [{ appRef: app.id, agentRef: plainAgent.id }, { appRef: app.id, agentRef: generateId() }],
@@ -104,5 +115,28 @@ describe('#6153 Query.installMemory record gate on an existing install memory', 
     const existing = await answer(anonCtx(), f.install);
     expect(existing).toEqual({ value: null });
     for (const target of f.namesNothing) expect(await answer(anonCtx(), target)).toEqual(existing);
+  });
+
+  // #6153 follow-up (BLIND's P3 on #6347): the platform admin, a soft-deleted install memory, an impersonation and an
+  // ambiguous App ref. The decision table's gRec column has padmin x install:app1 = Y.
+  it('a platform ADMIN with no organization role gets the memory (it manages every organization\'s App)', async () => {
+    const got = await Q.installMemory({}, f.install, { ...userCtx(f.padmin.id), roles: ['ADMIN'] } as unknown as Context);
+    expect(got?.id).toBe(f.installMemoryId);
+  });
+
+  it('a soft-deleted install memory is null for an admitted caller, the same whole answer as a target that names nothing', async () => {
+    await db.memory.update({ where: { id: f.installMemoryId }, data: { deletedAt: new Date() } });
+    const existing = await answer(userCtx(f.admin.id), f.install);
+    expect(existing).toEqual({ value: null });
+    for (const target of f.namesNothing) expect(await answer(userCtx(f.admin.id), target)).toEqual(existing);
+  });
+
+  it.each(['admin', 'member', 'contributor'] as const)('an impersonation of an admitted caller (%s) gets null', async (who) => {
+    expect(await answer(impersonatedCtx(f[who].id, f.padmin.id, f.orgId), f.install)).toEqual({ value: null });
+  });
+
+  it('an ambiguous App ref names nothing: null, not a refusal that tells the address is held twice', async () => {
+    expect(await answer(userCtx(f.admin.id), { appRef: AMBIGUOUS_APP_REF, agentRef: f.agent.id })).toEqual({ value: null });
+    expect(await answer(f.appKeyCtx, { appRef: AMBIGUOUS_APP_REF, agentRef: f.agent.id })).toEqual({ value: null });
   });
 });

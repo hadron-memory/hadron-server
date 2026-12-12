@@ -645,6 +645,7 @@ src/modules/core/api/graphql/schema/branchRead5412.test.ts	core
 src/modules/core/api/graphql/schema/docComments389.test.ts	core
 src/modules/core/api/graphql/schema/installConcealment.ts	core
 src/modules/core/api/graphql/schema/memoryDelete.ts	core
+src/modules/core/api/graphql/schema/nodesUsedReadSites6153.test.ts	core
 src/modules/core/api/graphql/schema/readRecheck3031.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.accessControl.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.actionUrn2972.test.ts	core
@@ -1636,6 +1637,7 @@ src/modules/platform/api/graphql/schema/appDeleteAccess.fairness5688.test.ts	pla
 src/modules/platform/api/graphql/schema/appDeleteAccess.ts	platform
 src/modules/platform/api/graphql/schema/appInstallState.ts	platform
 src/modules/platform/api/graphql/schema/appKeyManagement.ts	platform
+src/modules/platform/api/graphql/schema/appNodesUsed6153.test.ts	platform
 src/modules/platform/api/graphql/schema/appProperties3125.test.ts	platform
 src/modules/platform/api/graphql/schema/appUpdateAccess.ts	platform
 src/modules/platform/api/graphql/schema/appUserMemoryEligibility.ts	platform
@@ -2500,6 +2502,7 @@ src/modules/platform/lib/grants/departure.ts	platform
 src/modules/platform/lib/grants/departureCauseParity4737.test.ts	platform
 src/modules/platform/lib/grants/departureLimits4210.test.ts	platform
 src/modules/platform/lib/grants/departureReason4180.test.ts	platform
+src/modules/platform/lib/grants/destinationlessWrite6153.test.ts	platform
 src/modules/platform/lib/grants/futureActivation4162.test.ts	platform
 src/modules/platform/lib/grants/grantFence3668.test.ts	platform
 src/modules/platform/lib/grants/grantFixtures3668.ts	platform

@@ -16,6 +16,9 @@
  * RECORD (the record gate, `canReadMemoryRecord`, still calls `platform`), and what the access audit behind
  * `Query.effectiveAccess` reports (`platform`'s own computation, not the gate). The partial decision table shows both
  * (`gRec` and `eA` on `install:app1`), so with this record alone an installed row is not yet closed to everyone.
+ * The record gate is planned to ask the register in a later slice of #6153 (the rule for a system row's record, R7 of
+ * the design, slice S6). The audit is `platform`'s own file, so a server composed without `platform` does not carry it.
+ * Until that slice this record alone is not the final answer for a memory-only server.
  */
 import type { InstalledRowAudience, MemoryAccessRules } from '../modules/core/needs.js';
 

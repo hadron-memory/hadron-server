@@ -18,8 +18,8 @@
  * | `message` (`lib/legacyMessageSeq.ts`) | A chat message's (`chat-message` or `record`) `seq` is the order of its conversation, assigned only by an allocator (#2987, ruling V13). | No generic create, update or restore sets or changes it, nor gives a message one. |
  * | `chat.root` (`lib/chatRootEngineState.ts`) | A merge's fold onto a chat root (a `record` at `chats:<name>`) leaves the source's engine keys behind (#3501). | The source never seeds the surviving root's engine. |
  *
- * **The order is part of the behaviour.** Where a door asks both families at one place (a move, a delete), the
- * compiled-prompt refusal comes first, as it did when the door called the two guards in that order. The message family
+ * **The order is part of the behaviour.** Where a door asks the boot-prompt and the question family at one place (a
+ * move, a delete), the compiled-prompt refusal comes first, as it did when the door called the two guards in that order. The message family
  * and the chat-root family make no claim another family makes, so their places in the list change no other answer.
  */
 import type { KeptRecordOp, OwnedNodeFamily } from '../../core/needs.js';

@@ -74,13 +74,22 @@ describe('#6153 the gate with the memory-only rules for the rules in the registe
   it('against the full server, every changed cell is narrower: nobody gains anything', () => {
     const full = parse(readFileSync(FULL_GOLDEN, 'utf8'));
     const wider: string[] = [];
+    const missing: string[] = [];
+    let changed = 0;
     for (const [key, row] of table) {
-      const was = full.get(key)!;
+      const was = full.get(key);
+      if (!was) { missing.push(key); continue; }
       for (const c of COLUMNS) {
         if (row[c] === was[c]) continue;
+        changed++;
         if (c === 'eA' ? [...row[c]].some((ch, i) => ch !== '-' && was[c][i] !== ch) : admits(c, row[c])) wider.push(`${key} × ${c}: ${was[c]} -> ${row[c]}`);
       }
     }
+    // Every row is compared (a row the full golden lacks is named, not skipped), and the comparison is not vacuous: the
+    // rules in the register change 72 cells today (13 rows). A change of this number is a change of the partial golden,
+    // made on purpose with it.
+    expect(missing).toEqual([]);
+    expect(changed).toBe(72);
     expect(wider).toEqual([]);
   });
 });

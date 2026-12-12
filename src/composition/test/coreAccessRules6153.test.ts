@@ -51,12 +51,6 @@ const Q = resolvers.Query as unknown as Record<string, (...args: unknown[]) => P
 const listed = async (ctx: Context) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const installRow = () => db.memory.findUniqueOrThrow({ where: { id: w.install! } });
 const written = () => ({ id: generateId(), memoryId: w.install!, loc: 'x', name: 'title', content: 'secret' });
-/** Deletes the installed row in a transaction that is always rolled back; the lock is the transaction's first statements. */
-const deleteRolledBack = async (auth: AuthContext) => {
-  const rollback = new Error('rollback');
-  await expect(db.$transaction((tx) => deleteMemoryInTx(tx, ctxOf(auth), w.install!, async () => { throw rollback; }), { timeout: 60_000 }))
-    .rejects.toBe(rollback);
-};
 const allowed = async (p: Promise<unknown>) => { try { await p; return true; } catch { return false; } };
 
 async function mem(name: string, data: Record<string, unknown>): Promise<string> {
@@ -239,26 +233,34 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     await expect(db.$transaction(async (tx) => {
       txClient = tx;
       const c = tx as unknown as typeof db;
-      expect(await canWriteToMemory(c, admin(), w['sys:org']!)).toBe(true);
-      expect(await canWriteToMemory(c, padmin(), w['sys:solo']!)).toBe(true);
-      await requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin()), tx), w['sys:org']!);
-      await requireMemoryWriteAccess(withoutRequestCaches(ctxOf(padmin()), tx), w['sys:solo']!);
-      expect(await getOrgReadableMemoryIds(c, w.admin!, w['sys:org']!)).toEqual([w['sys:org']]);
-      expect(await canWriteToMemory(c, run, w.legacy!)).toBe(true);
-      expect(await canReadMemory(c, run, w['in-app']!)).toBe(true);
-      expect([...await filterReadableMemoryIds(c, run, [w.legacy!, w['in-app']!])].sort()).toEqual([w.legacy!, w['in-app']!].sort());
-      const asked = clients.length;
-      expect(await canReadMemory(c, participant(), w.install!)).toBe(true);
-      expect((await getMemoryAccess(c, participant())).get(w.install!)).toBe('READ_ONLY');
-      expect(await getAccessibleMemoryIds(withoutRequestCaches(ctxOf(participant()), tx), w.install!)).toEqual([w.install]);
-      await requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin()), tx), w.install!);
-      await requireMemoryDeleteAccess(withoutRequestCaches(ctxOf(admin()), tx), await c.memory.findUniqueOrThrow({ where: { id: w.install! } }));
-      expect(await listed(withoutRequestCaches(ctxOf(admin()), tx))).toContain(w.install);
-      expect(await concealWriteBeyondRead(withoutRequestCaches(ctxOf(participant()), tx), written())).not.toHaveProperty(INSTALL_CONCEALED);
-      expect(clients.length - asked).toBeGreaterThanOrEqual(7);
+      // Each call below must reach at least one rule (a call that asks none would prove nothing about its client). A thunk,
+      // so an ask made synchronously when the call starts is counted after the snapshot.
+      let n = 0;
+      const asks = async <T>(call: () => Promise<T>): Promise<T> => {
+        const before = clients.length;
+        n++;
+        const value = await call();
+        expect(clients.length, `call ${n} asked no rule`).toBeGreaterThan(before);
+        return value;
+      };
+      expect(await asks(() => canWriteToMemory(c, admin(), w['sys:org']!))).toBe(true);
+      expect(await asks(() => canWriteToMemory(c, padmin(), w['sys:solo']!))).toBe(true);
+      await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin()), tx), w['sys:org']!));
+      await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(padmin()), tx), w['sys:solo']!));
+      expect(await asks(() => getOrgReadableMemoryIds(c, w.admin!, w['sys:org']!))).toEqual([w['sys:org']]);
+      expect(await asks(() => canWriteToMemory(c, run, w.legacy!))).toBe(true);
+      expect(await asks(() => canReadMemory(c, run, w['in-app']!))).toBe(true);
+      expect([...await asks(() => filterReadableMemoryIds(c, run, [w.legacy!, w['in-app']!]))].sort()).toEqual([w.legacy!, w['in-app']!].sort());
+      expect(await asks(() => canReadMemory(c, participant(), w.install!))).toBe(true);
+      expect((await asks(() => getMemoryAccess(c, participant()))).get(w.install!)).toBe('READ_ONLY');
+      expect(await asks(() => getAccessibleMemoryIds(withoutRequestCaches(ctxOf(participant()), tx), w.install!))).toEqual([w.install]);
+      await asks(() => requireMemoryWriteAccess(withoutRequestCaches(ctxOf(admin()), tx), w.install!));
+      const installed = await c.memory.findUniqueOrThrow({ where: { id: w.install! } });
+      await asks(() => requireMemoryDeleteAccess(withoutRequestCaches(ctxOf(admin()), tx), installed));
+      expect(await asks(() => listed(withoutRequestCaches(ctxOf(admin()), tx)))).toContain(w.install);
+      expect(await asks(() => concealWriteBeyondRead(withoutRequestCaches(ctxOf(participant()), tx), written()))).not.toHaveProperty(INSTALL_CONCEALED);
       throw rollback;
     }, { timeout: 60_000 })).rejects.toBe(rollback);
-    expect(clients.length).toBeGreaterThanOrEqual(17);
     expect(clients.every((c) => c === txClient)).toBe(true);
   });
 
