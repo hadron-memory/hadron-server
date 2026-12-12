@@ -164,7 +164,9 @@ import {
   type SearchReplaceInNodesInput,
   type MergeNodesInput,
 } from './resolvers.helpers.js';
-import { concealWriteBeyondRead, findInstallMemory, lockInstallAuthoritiesFirst, lockInstallAuthorityFirst, resolveInstallTarget, withInstallMemory, type InstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { findInstallMemory, resolveInstallTarget, withInstallMemory, type InstallTarget } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { concealWriteBeyondRead } from './installConcealment.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { liveReadSnapshotContext, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { attachIncludePinWarnings, carryIncludePinWarnings, captureIncludePinWarningLifetime } from '../../../lib/includes/plainPinWarnings.js';
 import { assertIncludesWritable, includeRefusal, syncDerivedIncludesEdges } from '../../../lib/includes/writeIncludes.js';
@@ -1095,7 +1097,7 @@ async function writeNodeCoreRaw(
           ? work(opts.transaction.tx)
           : mapDeadlockToWriteConflict(input.memoryId, () => ctx.db.$transaction(async (tx) => {
             // #2044: an install memory's authority comes before ANY memory/node/loc lock.
-            await lockInstallAuthorityFirst(tx, ctx, input.memoryId);
+            await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: input.memoryId });
             return work(tx);
           }));
 
@@ -2313,7 +2315,7 @@ async function mergePropertiesAndWrite(a: {
     let written: Awaited<ReturnType<typeof writeNodeCore>>;
     try {
       written = await ctx.db.$transaction(async (lockTx) => {
-        await lockInstallAuthorityFirst(lockTx, ctx, resolvedMemoryId);
+        await memoryAccessRules().writeAuthorityLocks.first({ tx: lockTx, ctx, memoryId: resolvedMemoryId });
         await lockMemoryStructures(lockTx, coordinationMemories);
         await lockTx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${nodeId}))`;
         const fresh = await lockTx.node.findUnique({ where: { id: nodeId }, select: { loc: true, memoryId: true, deletedAt: true, properties: true } });
@@ -2448,7 +2450,7 @@ export async function updateNodePropertiesWith(
   const written = await ctx.db.$transaction(async (lockTx) => {
     // This path owns its transaction, so it takes the write authority first, as writeNodeCore's own-transaction path
     // does: the authority anchors before the node lock, the memory row and the write (the documented lock order).
-    await lockInstallAuthorityFirst(lockTx, ctx, meta.memoryId);
+    await memoryAccessRules().writeAuthorityLocks.first({ tx: lockTx, ctx, memoryId: meta.memoryId });
     await lockTx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${meta.id}))`;
 
     // Fresh read UNDER the lock — the merge base can't be stale. `properties`
@@ -2556,7 +2558,7 @@ async function isMergeSourceHidden(ctx: Context, nodeId: string): Promise<boolea
 async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: string, notFound: () => Error,
   work: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>): Promise<T> {
   return ctx.db.$transaction(async tx => {
-    await lockInstallAuthoritiesFirst(tx, ctx, [memoryId]);
+    await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [memoryId] });
     // #3329 (ruling 0195; cor:dmo:010:04, cor:dmo:060:04): a soft-deleted memory takes no history write, whoever the
     // caller. FOR SHARE conflicts with deleteMemory's FOR UPDATE, so a tombstone that commits after the caller's
     // preflight is seen here and none can commit until this write does. Memory before node: #1753's order (the
@@ -2649,7 +2651,7 @@ export const nodeMoveOps = {
           async (tx) => {
             if (planOnly) await tx.$executeRaw`SET TRANSACTION READ ONLY`;
             // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
-            if (!planOnly) await lockInstallAuthoritiesFirst(tx, ctx, [source.memoryId, destMemoryId]);
+            if (!planOnly) await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [source.memoryId, destMemoryId] });
             // #1213: moving stored signals is an owning operation, even when no input signal is present.
             if (!planOnly) await lockMemoryStructures(tx, [source.memoryId, destMemoryId]);
             const txCtx = await nodeDoorTxContext(ctx, tx, [source.memoryId, destMemoryId], planOnly);
@@ -3481,7 +3483,7 @@ export const nodeMutations = {
       });
 
       const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<Context> => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [...authedMemories]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of authedMemories) {
           await concealUnreadableDenial(txCtx, memoryId, memoryId, () => requireMemoryWriteAccess(txCtx, memoryId));
@@ -3788,7 +3790,7 @@ export const nodeMutations = {
       // is still a no-op rather than a fresh attempt to mutate that live Channel.
       if (!recursive && !hard && node.deletedAt !== null) {
         return ctx.db.$transaction(async tx => {
-          await lockInstallAuthoritiesFirst(tx, ctx, [node.memoryId]);
+          await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [node.memoryId] });
           const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId]);
           await concealUnreadableNodeDenial(txCtx, node.memoryId, () => nodeNotFoundError(nodeRef), () => requireMemoryWriteAccess(txCtx, node.memoryId));
           return true;
@@ -3839,7 +3841,7 @@ export const nodeMutations = {
         // reach the same capture (a soft delete or restore through an update) and is NOT wrapped: out of #5798's scope.
         await retryOnDeadlock(() => ctx.db.$transaction(async (tx) => {
           pendingSourceMemories = []; // a retried attempt starts clean
-          await lockInstallAuthoritiesFirst(tx, ctx, [memoryId, ...cascadeMemories]);
+          await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [memoryId, ...cascadeMemories] });
           // A dead Channel releases strict descendants for cleanup, so this
           // authoritative re-check must serialize with Channel resurrection.
           // Memory-before-loc matches ensureChannelWithRoot's global order.
@@ -4142,7 +4144,7 @@ export const nodeMutations = {
       if (callerLoc) validateLocOrThrow(loc, 'loc');
       const edgeLoc = callerLoc ? loc : deriveEdgeLoc(src.loc, name ?? null, tgt.loc);
       const edge = await ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [src.memoryId, tgt.memoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [src.memoryId, tgt.memoryId] });
         const locked = await lockLiveEdgeEndpoints(
           tx,
           { id: resolvedSourceId, ...src },
@@ -4317,7 +4319,7 @@ export const nodeMutations = {
       assertStorableText({ name, description, data, condition }); // #4106: after the gates, before any write
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [edgeMem.memoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
         const txCtx = await nodeDoorTxContext(ctx, tx, [edgeMem.memoryId]);
         if (!(await isMemoryReadableCached(txCtx, edgeMem.memoryId))) {
@@ -4414,7 +4416,7 @@ export const nodeMutations = {
       }
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, edgeMem.memoryId);
       await ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [edgeMem.memoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
         await tx.$queryRaw`SELECT id FROM memories WHERE id = ${edgeMem.memoryId} FOR SHARE`;
         const txCtx = await nodeDoorTxContext(ctx, tx, [edgeMem.memoryId]);
         await deleteEdgeInDoorTx(tx, txCtx, { edgeId: resolvedEdgeId, edgeRef, memoryId: edgeMem.memoryId });
@@ -4481,7 +4483,7 @@ export const nodeMutations = {
       const { destMemoryId, destLoc } = await resolveRelocationTarget(ctx, selectedSource, targetUrn, targetMemoryRef);
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [selectedSource.memoryId, destMemoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [selectedSource.memoryId, destMemoryId] });
         await lockMemoryStructures(tx, [selectedSource.memoryId, destMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [selectedSource.memoryId, destMemoryId]);
         if (!(await canReadMemory(txCtx.db, txCtx, selectedSource.memoryId))) {
@@ -4825,7 +4827,7 @@ export const nodeMutations = {
       //    source delete ──────────────────────────────────────────────────
       let pendingSourceMemories: string[] = []; // #449
       await mapDeadlockToWriteConflict(target.memoryId, () => ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [...authedMemories]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
         await lockMemoryStructures(tx, [...authedMemories]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
@@ -5181,7 +5183,7 @@ export const nodeMutations = {
       const { id } = await resolveMemoryRefForWrite(ctx, memoryId);
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, id);
       return ctx.db.$transaction(async tx => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [id]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [id] });
         const txCtx = await nodeDoorTxContext(ctx, tx, [id]);
         await requireMemoryWriteAccess(txCtx, id);
         throw new GraphQLError(
@@ -5310,7 +5312,7 @@ export const nodeMutations = {
       // Restore (+ optional truncate) in one transaction (#617) so the portal
       // never sequences restore + N deletes and can't half-apply on a crash.
       const { restored, restoredPlaintext, destinationEncrypted, previousContent } = await ctx.db.$transaction(async (tx) => {
-        await lockInstallAuthoritiesFirst(tx, ctx, [node.memoryId, sourceMemoryId]);
+        await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [node.memoryId, sourceMemoryId] });
         // #1213: restore is an owning operation even when the stored snapshot omits signals.
         await lockMemoryStructures(tx, [node.memoryId, sourceMemoryId]);
         const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId, sourceMemoryId]);

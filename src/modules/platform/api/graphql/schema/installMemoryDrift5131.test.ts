@@ -27,7 +27,7 @@ import {
   INSTALL_REVIEWED_ADDRESS_LOADS,
   concealedInstallNode,
   classifyInstallNodeConcealment,
-} from './installMemory.js';
+} from '../../../../core/api/graphql/schema/installConcealment.js';
 
 const sdlOf = async (): Promise<string> => {
   const { typeDefs } = await import('../../../../../composition/api/graphql/schema/typeDefs.js');

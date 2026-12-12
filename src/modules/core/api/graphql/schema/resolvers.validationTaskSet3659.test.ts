@@ -11,7 +11,7 @@ import { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../../platform/test/appWithKey.js';
-import { INSTALL_CONCEALED } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { INSTALL_CONCEALED } from './installConcealment.js';
 import { getAccessibleMemoryIds } from './resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 

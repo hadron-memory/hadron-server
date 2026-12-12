@@ -4,7 +4,12 @@
  * world does not hold:
  * - `definitionManagers.managed`: a single id, a list of ids, and the whole set agree for every user and every memory;
  * - `strictOwnerHold`: the batch's answers (`batch`, as the batch read gate loads them) agree with the point answers
- *   (`legacyRowHeld`, `ownerHolds`) for every row the batch covers, for every caller with an App and a user.
+ *   (`legacyRowHeld`, `ownerHolds`) for every row the batch covers, for every caller with an App and a user;
+ * - `installedRow`: the point form's `read` (`audience`, as the row read gate asks it) agrees with the read set
+ *   (`readable`, as the access map and the GraphQL readable set ask it) for every caller and every installed row, and
+ *   the list set (`listable`) holds every row of the read set. Beside the world's install memory of app1, installed
+ *   rows of the uninstalled App, of a soft-deleted App, and a detached one (its Agent link gone), which that world
+ *   does not hold.
  * Asked through the register the gate reads, with `platform`'s record filling it. No module is mocked.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -12,7 +17,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
-import { callers, memories, seedWorld, users } from './accessGateWorld6153.js';
+import { callers, ids, memories, seedWorld, users } from './accessGateWorld6153.js';
 
 const ROW_SELECT = { id: true, class: true, userId: true, appId: true, userMemoryOfAgentId: true } as const;
 
@@ -27,6 +32,17 @@ beforeAll(async () => {
         userId: users['o1-contrib'], organizationId: o1, userMemoryOfAgentId: agent.id,
       } as never });
     }
+  }
+  // Installed rows the world does not hold: of the uninstalled App, of a soft-deleted App of O1, and a detached one of app1.
+  const agentA = (await db.memory.findUniqueOrThrow({ where: { id: memories['install:app1']!.id }, select: { installOfAgentId: true } })).installOfAgentId!;
+  const appDeleted = await db.app.create({ data: { id: generateId(), name: 'app-deleted', urn: 'gp-o1:app-deleted', organizationId: o1, deletedAt: new Date() } as never });
+  await db.appAgent.create({ data: { appId: appDeleted.id, agentId: agentA } });
+  await db.appMember.create({ data: { appId: appDeleted.id, userId: users['app-member']!, role: 'member' } });
+  for (const [name, appId, agentId] of [['install:app-gone', ids['app-gone']!, agentA], ['install:app-deleted', appDeleted.id, agentA], ['install:app1:detached', ids.app1!, null]] as const) {
+    await db.memory.create({ data: {
+      id: generateId(), name, urn: `gp-o1:${name.replace(/:/g, '-')}`, class: 'system', organizationId: o1, appId,
+      installOfAgentId: agentId, isInstallMemory: true,
+    } as never });
   }
 }, 600_000);
 
@@ -83,5 +99,30 @@ describe('strictOwnerHold: the batch\'s answers are the point answers', () => {
     // The world must exercise both answers of both questions, or the comparison proves nothing.
     expect([...answers].sort()).toEqual(['legacy:false', 'legacy:true', 'owner:false', 'owner:true']);
     expect(compared).toBeGreaterThan(8);
+  });
+});
+
+describe('installedRow: the point form\'s read is the read set, and the list set holds the read set', () => {
+  it('for every caller and every installed row', async () => {
+    const rule = memoryAccessRules().installedRow;
+    const rows = await db.memory.findMany({
+      where: { class: 'system', isInstallMemory: true },
+      select: { id: true, name: true, class: true, appId: true, installOfAgentId: true, isInstallMemory: true, organizationId: true, ownerUserId: true },
+    });
+    expect(rows.length).toBe(4);
+    const answers = new Set<string>();
+    for (const [name, auth] of Object.entries(callers)) {
+      const readable = new Set(await rule.readable({ db, caller: auth }));
+      const listable = new Set(await rule.listable({ db, caller: auth }));
+      for (const id of readable) expect([name, id, listable.has(id)]).toEqual([name, id, true]);
+      for (const row of rows) {
+        const read = (await rule.audience({ db, caller: auth, row })).read;
+        expect([name, row.name, read]).toEqual([name, row.name, readable.has(row.id)]);
+        answers.add(`${row.name}:${read}`);
+      }
+    }
+    // The world must give both answers for a live App's rows, or the comparison proves nothing.
+    expect([...answers].filter((a) => a.startsWith('install:app1')).sort())
+      .toEqual(['install:app1:detached:false', 'install:app1:detached:true', 'install:app1:false', 'install:app1:true']);
   });
 });

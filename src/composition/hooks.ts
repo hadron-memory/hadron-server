@@ -36,7 +36,7 @@
  * | `recordedCall` (an effect around a call, optional) | `team` (the use record of a host key's call) |
  * | `sharedDataFields` (an answer, optional) | `platform` (the fields the host Agent's extraction specs declare memory-wide) |
  * | `urnKinds` (an answer, several) | `platform`, then `proj` (the kinds of thing a URN can name that each owns; a type word is claimed once, checked here at the start) |
- * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, and the hold on a strict owner's memory made in an App; each rule loads its body on the call) |
+ * | `memoryAccessRules` (an answer the memory gate asks, required) | `platform` (its record of access rules: who manages a `system` memory's definition, the hold on a strict owner's memory made in an App, what a caller may do with an App's install memory, and the locks a write's authority rests on; each rule loads its body on the call) |
  *
  * | Slot of the database client (`shared/integrations/db/needs.ts`), both required | Filled by |
  * |---|---|

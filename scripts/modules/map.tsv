@@ -97,8 +97,8 @@ src/composition/server.ts	composition
 src/composition/test/__fixtures__/schemaCoordinates6253.main-12a439c9ca.txt	composition
 src/composition/test/accessGateDecisions6153.golden.txt	composition
 src/composition/test/accessGateDecisions6153.test.ts	composition
-src/composition/test/accessGateMemoryOnlyR3R6.golden.txt	composition
-src/composition/test/accessGateMemoryOnlyR3R6.test.ts	composition
+src/composition/test/accessGateMemoryOnly6153.golden.txt	composition
+src/composition/test/accessGateMemoryOnly6153.test.ts	composition
 src/composition/test/accessGateWorld6153.ts	composition
 src/composition/test/accessRulesPins6153.test.ts	composition
 src/composition/test/accessRulesPointSet6153.test.ts	composition
@@ -162,6 +162,7 @@ src/composition/test/testdata/post-push-fixture/include2.sql	composition
 src/composition/test/testdata/post-push-fixture/main.sql	composition
 src/composition/test/requiredNeedsAtStart6153.test.ts	composition
 src/composition/test/truncateRows.test.ts	composition
+src/composition/test/writeAuthorityLocksPins6153.test.ts	composition
 src/modules/analytics/api/graphql/schema/resolvers.accountUsage.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccounts3853.test.ts	analytics
 src/modules/analytics/api/graphql/schema/resolvers.accountUsageAccountsKeyTx3884.test.ts	analytics
@@ -642,6 +643,7 @@ src/modules/core/api/graphql/schema/branchNodeFields.ts	core
 src/modules/core/api/graphql/schema/branchNodeFields5412.test.ts	core
 src/modules/core/api/graphql/schema/branchRead5412.test.ts	core
 src/modules/core/api/graphql/schema/docComments389.test.ts	core
+src/modules/core/api/graphql/schema/installConcealment.ts	core
 src/modules/core/api/graphql/schema/memoryDelete.ts	core
 src/modules/core/api/graphql/schema/readRecheck3031.test.ts	core
 src/modules/core/api/graphql/schema/resolvers.accessControl.test.ts	core

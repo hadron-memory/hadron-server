@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { concealedInstallNode } from './installMemory.js';
+import { concealedInstallNode } from '../../../../core/api/graphql/schema/installConcealment.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 type Access = { kind: 'model' | 'raw'; what: string };

@@ -24,7 +24,7 @@ import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
 import { isDeadlockVictim } from '../../../lib/memoryLockConflict.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { lockInstallAuthorityFirst } from '../../../../platform/api/graphql/schema/installMemory.js';
+import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, nodeNotFoundError, requireMemoryWriteAccess, withoutRequestCaches, requireCallerIdentity } from './resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
@@ -335,7 +335,7 @@ export const recoveryMutations = {
       ...[...new Set([memory.appId, ctx.appId].filter((id): id is string => !!id))].map((id) => ({ kind: 'app' as const, id })),
     ];
     const result = await ctx.db.$transaction(async (tx) => {
-      await lockInstallAuthorityFirst(tx, ctx, memory.id);
+      await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: memory.id });
       await lockAuthorityAnchors(tx, anchors, 'shared');
       await lockMemoryStructure(tx, memory.id);
       const ancestors = ancestorLocs(candidate.loc);

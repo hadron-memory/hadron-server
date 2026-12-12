@@ -193,8 +193,9 @@
  *
  * `core` owns the gate that decides who may read or write a memory, and the ORDER of its checks (the owner's ruling on
  * #6153). Some of its checks rest on facts a module above keeps: who manages the definition a `system` memory holds,
- * and whether a strict owner's memory made under an `app_id` is still held where the owner reaches it. `core` asks
- * those facts through one register of access rules, in its own words, and a module above answers them.
+ * whether a strict owner's memory made under an `app_id` is still held where the owner reaches it, what a caller may do
+ * with an installed row (`class = 'system'` and `is_install_memory`), and which locks a write's authority rests on.
+ * `core` asks those facts through one register of access rules, in its own words, and a module above answers them.
  *
  * | Slot | What `core` asks | Filled by | When nothing fills it |
  * |---|---|---|---|
@@ -207,6 +208,14 @@
  * |---|---|---|---|---|
  * | `definitionManagers` | a `system` row | write, read, record | widens | the write gates' arms for a `system` row (MCP `canWriteToMemory`, GraphQL `requireMemoryWriteAccess`), the org-readable set (`getOrgReadableMemoryIds`), the platform-admin arm of the record gate for an owner-owned `system` row |
  * | `strictOwnerHold` | a personal or private row | read, write | narrows | MCP `canWriteToMemory` and the row read gate (`canReadMemoryRow`, point and batch), after the call's `app_id` is fixed |
+ * | `installedRow` | an installed row (`isInstallMemoryRow`) | read, write, delete, list | replaces | the row read gate (`canReadMemoryRow`), the MCP access map (`getMemoryAccess`), the GraphQL readable set (`getAccessibleMemoryIds`), both branches of `requireMemoryWriteAccess`, `requireMemoryDeleteAccess`, the `Query.memories` listing, and a write's response (`concealWriteBeyondRead`) |
+ *
+ * One member of the record is not a rule but a fence, and carries no key: `writeAuthorityLocks`. A door asks it as the
+ * first statements of a transaction that will write or delete a memory (the memory delete, the node restore, the node
+ * write doors), or for the anchors it passes to `withAuthorizedMemoryTx` (the content validation report), so that the
+ * locks the authority of `installedRow` and `definitionManagers` rests on are taken before any memory, node or loc row
+ * (the order of the authority-anchor protocol). It answers no question and changes no answer; it orders a write after a
+ * revoker that won.
  *
  * **Why an empty slot refuses.** A rule that narrows is a check: a composition that has not said who holds a strict
  * owner's row must not answer as if every such row were held. A rule that widens is not, but the record is one answer and
@@ -219,7 +228,8 @@
  *   run. A widening rule never refuses.
  * - `narrows`: a no refuses at that place; a yes lets the gate's next check run. A narrowing rule never admits.
  * - `replaces`: the rule's answer is the gate's answer for the rows or callers the gate's own test selects for it,
- *   and nothing after it runs. (No rule in the record has this effect yet.)
+ *   and nothing after it runs. `installedRow` is asked for a row `isInstallMemoryRow` selects; its sets are added to
+ *   the gate's sets where the gate's own queries leave installed rows out.
  * - Registration order decides nothing: there is one provider, and `core` fixes where each member is asked.
  *
  * **What a filler can rely on, and must keep to:**
@@ -227,7 +237,13 @@
  *   the same arguments, so the order of the gate's checks is `core`'s code.
  * - **Client.** A member reads with `ask.db` and nothing else: the client the gate holds, which may be a transaction
  *   client (a write's recheck inside its transaction, after `definitionManagers`' authority is locked). It opens no
- *   transaction, takes no lock and writes nothing.
+ *   transaction and writes nothing. Two members take locks, and only these: `installedRow.fencedAudience` and
+ *   `writeAuthorityLocks`. `fencedAudience` is handed the GraphQL request context and reads with its `ctx.db`: on a
+ *   transaction client (a client with no `$transaction`) it takes the authority locks of the row `FOR SHARE` before it
+ *   decides; on the pooled client it takes none, and its write answer counts only when the context says
+ *   `installWritePreflight` (a door that rechecks inside its own transaction), or the context says
+ *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first` and `allFirst` lock on the
+ *   transaction they are handed; `anchors` only reads.
  * - **Answers.** A member answers a value and never a refusal: every refusal and its code are the gate's. What it
  *   throws is a fault and reaches the gate's caller unchanged.
  * - **Memo.** A member keeps nothing between calls. A batch's answers live in what `batch` returns, which `core` keeps
@@ -241,6 +257,7 @@ import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds, type Several } from '../../shared/lib/needs.js';
 import type { V2UrnType } from '../../shared/lib/urn.js';
 import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
+import type { AuthorityAnchor } from '../auth/lib/auth/authorityAnchors.js';
 import type { Context } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
 import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
@@ -494,10 +511,13 @@ export interface AccessCaller {
 
 /** How a rule's answer combines with the gate (see "How an answer combines with the gate"). */
 export type AccessEffect = 'widens' | 'narrows' | 'replaces';
-/** The rows a rule is about, by `core`'s columns: a `system` row, or a personal or private row (a strict owner's). */
-export type AccessKind = 'system-row' | 'strict-owner-row';
-/** What the gate decides when it asks: read a memory's content, open its record, write it. */
-export type AccessOperation = 'read' | 'record' | 'write';
+/**
+ * The rows a rule is about, by `core`'s columns: a `system` row, a personal or private row (a strict owner's), or an
+ * installed row (`class = 'system'` and `is_install_memory`, `isInstallMemoryRow`).
+ */
+export type AccessKind = 'system-row' | 'strict-owner-row' | 'installed-row';
+/** What the gate decides when it asks: read a memory's content, open its record, write it, delete it, list its record. */
+export type AccessOperation = 'read' | 'record' | 'write' | 'delete' | 'list';
 
 /** A rule's key, carried as data: what rows it is about, which operations ask it, and how its answer combines. */
 export interface AccessRuleKey<K extends AccessKind, O extends readonly AccessOperation[], E extends AccessEffect> {
@@ -518,6 +538,38 @@ export interface StrictOwnerHoldRow {
 export interface StrictOwnerHoldBatch {
   legacyRowHeld(userMemoryOfAgentId: string): boolean;
   ownerHolds(userMemoryOfAgentId: string): boolean;
+}
+
+/** An installed row as the gate loaded it: `core`'s columns only (the gate may hand over a row with more of them). */
+export interface InstalledRow {
+  id: string;
+  class: string;
+  appId: string | null;
+  installOfAgentId: string | null;
+  isInstallMemory: boolean;
+  organizationId: string | null;
+  ownerUserId: string | null;
+}
+
+/** The caller as the gate holds it, for an installed row: `auth`'s context, or the GraphQL request's. */
+export interface InstalledRowCaller {
+  userId?: string | null;
+  roles?: readonly string[];
+  impersonation?: { orgId: string } | null;
+  clientId?: string | null;
+  appId?: string | null;
+  sessionId?: string | null;
+}
+
+/**
+ * What a caller may do with an installed row, as far as the gate asks it through this rule: read its content, write it,
+ * delete it. Who opens an installed row's RECORD is not asked here: the record gate (`canReadMemoryRecord`) still calls
+ * `platform` directly, like every check that is not in the record yet.
+ */
+export interface InstalledRowAudience {
+  read: boolean;
+  write: boolean;
+  delete: boolean;
 }
 
 /**
@@ -549,6 +601,36 @@ export interface MemoryAccessRules {
     ownerHolds(ask: AccessAsk & { userId: string; userMemoryOfAgentId: string }): Promise<boolean>;
     /** The two answers above, loaded once for a batch of rows read by a caller with an `app_id` and a user. */
     batch(ask: AccessAsk & { appId: string; userId: string; rows: readonly StrictOwnerHoldRow[] }): Promise<StrictOwnerHoldBatch>;
+  };
+  /**
+   * What a caller may do with an installed row. REPLACES: for a row `isInstallMemoryRow` selects, the answer is the
+   * gate's answer and no other check runs (no platform role, no owner arm); the sets name the installed rows the gate's
+   * own queries leave out.
+   */
+  installedRow: AccessRuleKey<'installed-row', readonly ['read', 'write', 'delete', 'list'], 'replaces'> & {
+    /** Read: the whole audience of one installed row, unfenced (the row read gate reads `read`, and so does a write's response). */
+    audience(ask: AccessAsk & { caller: InstalledRowCaller; row: InstalledRow }): Promise<InstalledRowAudience>;
+    /**
+     * Write and delete: the audience under the writer's fence, with the GraphQL request context (`ctx.db` is the client;
+     * see "Client" above for the locks, `installWritePreflight` and `installWritePreview`).
+     */
+    fencedAudience(ask: { ctx: Context; row: InstalledRow }): Promise<InstalledRowAudience>;
+    /** Read set: the installed rows this caller reads the content of. */
+    readable(ask: AccessAsk & { caller: InstalledRowCaller }): Promise<readonly string[]>;
+    /** List set: the installed rows whose record a listing shows this caller. */
+    listable(ask: AccessAsk & { caller: InstalledRowCaller }): Promise<readonly string[]>;
+  };
+  /**
+   * Not a rule (no key): before a transaction writes or deletes memories, the locks the authority of `installedRow` and
+   * `definitionManagers` rests on. Effects only, in the transaction it is handed; answers nothing the gate reads.
+   */
+  writeAuthorityLocks: {
+    /** One memory: the first statements of the transaction, before any memory, node or loc row. */
+    first(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryId: string }): Promise<void>;
+    /** Several memories: every anchor of the set in one ordered acquisition, then `first` for each. */
+    allFirst(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryIds: readonly string[] }): Promise<void>;
+    /** The anchors `first` would take for this memory, for a door that passes them to its own ordered acquisition. A read. */
+    anchors(ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }): Promise<AuthorityAnchor[]>;
   };
 }
 

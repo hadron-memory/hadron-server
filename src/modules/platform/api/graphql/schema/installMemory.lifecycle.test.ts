@@ -314,7 +314,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
     const node = await f.create(f.admin);
     const editor = await db.user.create({ data: { id: generateId(), handle: 'concealed-editor', roles: ['READER'] } });
     await db.$executeRaw`UPDATE nodes SET updated_by_user_id = ${editor.id} WHERE id = ${node.id}`;
-    const { INSTALL_CONCEALED } = await import('./installMemory.js');
+    const { INSTALL_CONCEALED } = await import('../../../../core/api/graphql/schema/installConcealment.js');
     const N = resolvers.Node as any;
     // Control: an ordinary parent of the same node names the editor.
     expect(await N.updatedByUser({ id: node.id, memoryId: node.memoryId }, {}, ctxOf(f.admin.id))).toMatchObject({ handle: 'concealed-editor' });
@@ -325,7 +325,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
   it('#5018 (§10): Node.storedBytes and Node.revisionBytes read nothing on a concealed install-write parent (they would re-read the live row by node id)', async () => {
     const f = await fixture();
     const node = await f.create(f.admin);
-    const { INSTALL_CONCEALED } = await import('./installMemory.js');
+    const { INSTALL_CONCEALED } = await import('../../../../core/api/graphql/schema/installConcealment.js');
     const N = resolvers.Node as any;
     // Control: an ordinary parent of the same node reports its size.
     expect(typeof (await N.storedBytes({ id: node.id, memoryId: node.memoryId }, {}, ctxOf(f.admin.id)))).toBe('number');
@@ -338,7 +338,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
     const node = await f.create(f.admin);
     const creator = await db.user.create({ data: { id: generateId(), handle: 'concealed-creator', roles: ['READER'] } });
     await db.node.update({ where: { id: node.id }, data: { createdBy: creator.id } });
-    const { INSTALL_CONCEALED } = await import('./installMemory.js');
+    const { INSTALL_CONCEALED } = await import('../../../../core/api/graphql/schema/installConcealment.js');
     const N = resolvers.Node as any;
     // Control: an ordinary parent of the same node names the creator.
     expect(await N.createdByUser({ id: node.id, memoryId: node.memoryId }, {}, ctxOf(f.admin.id))).toMatchObject({ handle: 'concealed-creator' });
@@ -347,7 +347,7 @@ describe('#2064 full-scope §10 (Riana) — response and discovery boundaries', 
   });
 
   it('withInstallConcealment never reaches the original resolver for a concealed parent, and passes others through', async () => {
-    const { withInstallConcealment, INSTALL_CONCEALED, INSTALL_CONCEALED_FIELDS } = await import('./installMemory.js');
+    const { withInstallConcealment, INSTALL_CONCEALED, INSTALL_CONCEALED_FIELDS } = await import('../../../../core/api/graphql/schema/installConcealment.js');
     let calls = 0;
     const map = withInstallConcealment(Object.fromEntries(INSTALL_CONCEALED_FIELDS.map((k) => [k, () => { calls++; return 'ORIGINAL'; }])) as any);
     for (const field of INSTALL_CONCEALED_FIELDS) {

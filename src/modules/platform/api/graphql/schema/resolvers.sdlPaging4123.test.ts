@@ -8,7 +8,7 @@ import { effectiveRequestState } from '../../../../core/lib/signing/requests.js'
 import { webPollList } from '../../../lib/runner/tools/webPollTools.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { withInheritedNodeProjection } from './resolvers.inheritedNode.js';
-import { withInstallConcealment, INSTALL_CONCEALED } from './installMemory.js';
+import { withInstallConcealment, INSTALL_CONCEALED } from '../../../../core/api/graphql/schema/installConcealment.js';
 import { listPolls } from '../../../lib/webfetchClient.js';
 vi.mock('../../../lib/webfetchClient.js', () => ({ listPolls: vi.fn(), cancelPoll: vi.fn(), fetchUrl: vi.fn(), httpRequest: vi.fn(), createPoll: vi.fn(), getPoll: vi.fn() }));
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: any, c: Context) => Promise<any>>;

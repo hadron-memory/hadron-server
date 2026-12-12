@@ -13,6 +13,8 @@ import type { MemoryAccessRules } from '../../../core/needs.js';
 const definitions = () => import('./managedSystemMemory.js');
 const personOwnedDefinitions = () => import('./userOwnedAgentDefinition.js');
 const strictOwner = () => import('./strictOwnerHold.js');
+const installAudience = () => import('./installMemory.js');
+const installFence = () => import('../../api/graphql/schema/installMemory.js');
 
 export const platformMemoryAccessRules: MemoryAccessRules = {
   definitionManagers: {
@@ -31,6 +33,20 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     legacyRowHeld: async ({ db, callAppId, userMemoryOfAgentId }) => (await strictOwner()).legacyRowHeld(db, callAppId, userMemoryOfAgentId),
     ownerHolds: async ({ db, userId, userMemoryOfAgentId }) => (await strictOwner()).ownerHolds(db, userId, userMemoryOfAgentId),
     batch: async ({ db, appId, userId, rows }) => (await strictOwner()).strictOwnerHoldBatch(db, appId, userId, rows),
+  },
+  installedRow: {
+    kind: 'installed-row',
+    operation: ['read', 'write', 'delete', 'list'],
+    effect: 'replaces',
+    audience: async ({ db, caller, row }) => (await installAudience()).installMemoryAudience(db, caller, row),
+    fencedAudience: async ({ ctx, row }) => (await installFence()).fencedInstallAudience(ctx, row),
+    readable: async ({ db, caller }) => (await installAudience()).readableInstallMemoryIds(db, caller),
+    listable: async ({ db, caller }) => (await installAudience()).listableInstallMemoryIds(db, caller),
+  },
+  writeAuthorityLocks: {
+    first: async ({ tx, ctx, memoryId }) => (await installFence()).lockInstallAuthorityFirst(tx, ctx, memoryId),
+    allFirst: async ({ tx, ctx, memoryIds }) => (await installFence()).lockInstallAuthoritiesFirst(tx, ctx, memoryIds),
+    anchors: async ({ db, caller, memoryId }) => (await installFence()).memoryAuthorityAnchors(db, caller, memoryId),
   },
 };
 
