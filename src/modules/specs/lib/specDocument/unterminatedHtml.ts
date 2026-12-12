@@ -1234,7 +1234,11 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     // `afterNameHides` is true for a tab in marked's walk only). The reasoning below (the hidden tag ends at its own `>`) applies to the tab case too.
     // The hidden tag ends at its own `>`, which a quoted value of the `<div/` can hold (`<div/x="<xmp>">`): Markdown reads the quote as text.
     const afterNameHides = text[nameEnd] === '/' || (model === 'marked' && text[nameEnd] === '\t');
-    if (i >= rawUntil && startsLine(i) && opensBlock && afterNameHides) {
+    // #6105 — the tab case only: where the tab line is a complete open tag to CommonMark's grammar, marked reads it as one inline tag and a
+    // raw-text start inside a quoted value stays inside it (all three readers keep the anchor as written), so nothing is escaped. The `/` case
+    // is not narrowed: Markdown reads `<div/` as text there and emits the quoted start raw.
+    const tabLineIsOneTag = text[nameEnd] === '\t' && CM_OPEN_TAG.test(text.slice(i, tagEnd));
+    if (i >= rawUntil && startsLine(i) && opensBlock && afterNameHides && !tabLineIsOneTag) {
       // The first raw-text start only (#5462): a later one is never tried, which fails closed (`<div/<xmp"><xmp>` keeps its first `<`
       // and escapes the second, as main does, and no reader loses the anchor).
       const start = RAW_TEXT_START.exec(text.slice(i + 2, tagEnd));

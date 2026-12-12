@@ -61,7 +61,6 @@ describe('#5457 a raw-text start behind a line-head block name and a tab is esca
     ['not at the line start', 'a <div\t§xmp>'],
     ['in a quote', '> <div\t§xmp>'],
     ['an end tag', '</div\t§xmp>'],
-    ['a raw-text start in a quoted value', '<div\tx="§xmp>">'],
   ] as Array<[string, string]>)('other shape: %s', (_label, withMarks) => {
     const body = withMarks.replace(/§/g, '<');
     const out = escapeUnterminatedHtml(body);
@@ -72,6 +71,8 @@ describe('#5457 a raw-text start behind a line-head block name and a tab is esca
 
   it.each([
     ['a tab then the tag end', '<div\t>'],
+    // #6105: this was pinned escaped here (#5457's over-escape); all three readers keep the anchor as written, so it is left alone.
+    ['a raw-text start in a quoted value (#6105)', '<div\tx="<xmp>">'],
   ])('stays as written: %s', (_label, body) => {
     expect(escapeUnterminatedHtml(body)).toBe(body);
   });
