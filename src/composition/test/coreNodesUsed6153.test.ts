@@ -116,20 +116,24 @@ describe('the reader', () => {
     const node = await seed('parity');
     const ref = { id: node.id, loc: node.loc, memoryId: mem.id };
     const principal = { userId: user.id } as NodeUser;
-    nodesUsed(db, 'read', null, principal);
-    nodesUsed(db, 'read', undefined, principal);
-    nodesUsed(db, 'read', [], principal);
-    nodesUsed(db, 'write', [], principal);
-    await drainNodeUsage(db);
-    expect(await db.usageEvent.count({ where: { memoryId: mem.id } })).toBe(0);
+    // Every call goes through a client that counts each touch of the usage table's delegate, and the rows are counted
+    // over the WHOLE table (cleanDb emptied it), not one memory's: a row written for a call that names no node would
+    // carry no memory to filter by.
     let asked = 0;
     const counting = new Proxy(db, { get: (t, k) => (k === 'usageEvent' ? (asked++, (t as any)[k]) : (t as any)[k]) });
+    nodesUsed(counting as never, 'read', null, principal);
+    nodesUsed(counting as never, 'read', undefined, principal);
     nodesUsed(counting as never, 'read', [], principal);
+    nodesUsed(counting as never, 'write', [], principal);
     await drainNodeUsage(counting);
     expect(asked).toBe(0);
-    nodesUsed(db, 'read', ref, principal);
-    await drainNodeUsage(db);
-    expect(await db.usageEvent.findMany({ where: { memoryId: mem.id }, select: { type: true, nodeId: true } })).toEqual([{ type: 'read', nodeId: node.id }]);
+    expect(await db.usageEvent.count()).toBe(0);
+    // The control, through the same client and the same drain: one node touches the table and leaves exactly one row,
+    // so the zeros above are not a drain that ran before anything was enqueued.
+    nodesUsed(counting as never, 'read', ref, principal);
+    await drainNodeUsage(counting);
+    expect(asked).toBeGreaterThan(0);
+    expect(await db.usageEvent.findMany({ select: { type: true, nodeId: true, memoryId: true } })).toEqual([{ type: 'read', nodeId: node.id, memoryId: mem.id }]);
   });
 
   it('adds no error handling: a filler that throws reaches the caller, as the direct call did', () => {
