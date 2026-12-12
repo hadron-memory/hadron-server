@@ -694,6 +694,30 @@ async function taskAppPage(db: PrismaClient, match: AnyWhere, after: string | nu
   });
 }
 
+/**
+ * One admission walk (#3945, #6013): distinct App ids holding a task that matches `match`, in App-id order, kept when the
+ * read gate admits them, until `admittedApps` are admitted or the SHARED scan bound is spent. Denied Apps never count
+ * against the admitted bound; only the scan bound stops a walk that keeps finding denied Apps.
+ */
+async function admitTaskApps(
+  db: PrismaClient,
+  match: AnyWhere,
+  verdict: (appId: string) => Promise<boolean>,
+  budget: { scanned: number },
+): Promise<string[]> {
+  const admitted: string[] = [];
+  let after: string | null = null;
+  while (admitted.length < taskSearchLimits.admittedApps && budget.scanned < taskSearchLimits.maxScanned) {
+    const groups = await taskAppPage(db, match, after);
+    const ok = await Promise.all(groups.map((g) => verdict(g.appId)));
+    groups.forEach((g, i) => ok[i] && admitted.push(g.appId));
+    budget.scanned += groups.length;
+    if (groups.length < taskSearchLimits.page) break;
+    after = groups[groups.length - 1]!.appId;
+  }
+  return admitted;
+}
+
 /** The scheme and type prefix a task URN query may carry; ignored like every other URN's (cor:api:050:01). */
 const TASK_URN_PREFIX = /^(?:hrn|urn):+agenttask:+/i;
 
@@ -770,46 +794,42 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
           },
         }
       : {};
-  const match: AnyWhere = { AND: [appScope, { OR: [...direct, ...urn.broad] }] };
-
-  const admitted: string[] = [];
-  let after: string | null = null;
-  let scanned = 0;
-  // Denied Apps never count against the admitted bound: only the hard scan bound stops a walk that keeps finding denied Apps.
-  while (admitted.length < taskSearchLimits.admittedApps && scanned < taskSearchLimits.maxScanned) {
-    const groups = await taskAppPage(ctx.db, match, after);
-    const ok = await Promise.all(
-      groups.map(async (g) => {
-        try {
-          return await gate(g.appId);
-        } catch (e) {
+  // #6013: admission is direct-first. Apps holding a direct candidate are admitted by their own walk; Apps matching on
+  // the App part of the URN alone (broad) are walked only for the room the direct candidates leave, so a crowd of them
+  // can never take an admitted-App slot from a direct match. Both walks share one scan bound and one verdict per App.
+  const budget = { scanned: 0 };
+  const verdicts = new Map<string, Promise<boolean>>();
+  const verdict = (appId: string): Promise<boolean> => {
+    let v = verdicts.get(appId);
+    if (!v) {
+      v = Promise.resolve()
+        .then(() => gate(appId))
+        .catch((e: unknown) => {
           // A typed refusal reads as denied (never a signal); a database or programming failure must not read as "not allowed".
           if (e instanceof GraphQLError) return false;
           throw e;
-        }
-      }),
-    );
-    groups.forEach((g, i) => ok[i] && admitted.push(g.appId));
-    scanned += groups.length;
-    if (groups.length < taskSearchLimits.page) break;
-    after = groups[groups.length - 1]!.appId;
-  }
-  if (admitted.length === 0) return [];
+        });
+      verdicts.set(appId, v);
+    }
+    return v;
+  };
+  const admit = (preds: AnyWhere[]) => admitTaskApps(ctx.db, { AND: [appScope, { OR: preds }] }, verdict, budget);
 
   const select = { id: true, handle: true, title: true, appId: true, app: { select: { organizationId: true, urn: true } } } as const;
-  const inAdmitted = { appId: { in: admitted } };
+  const admittedDirect = direct.length > 0 ? await admit(direct) : [];
+  const inDirect = { appId: { in: admittedDirect } };
   const [exact, rows] = await Promise.all([
-    fields.has('name')
+    fields.has('name') && admittedDirect.length > 0
       ? ctx.db.agentTask.findMany({
-          where: { AND: [inAdmitted, appScope, { handle: { equals: q, mode: 'insensitive' } }] } as Prisma.AgentTaskWhereInput,
+          where: { AND: [inDirect, appScope, { handle: { equals: q, mode: 'insensitive' } }] } as Prisma.AgentTaskWhereInput,
           select,
           orderBy: { id: 'asc' },
           take: ctx.cap,
         })
       : Promise.resolve([]),
-    direct.length > 0
+    admittedDirect.length > 0
       ? ctx.db.agentTask.findMany({
-          where: { AND: [inAdmitted, appScope, { OR: direct }] } as Prisma.AgentTaskWhereInput,
+          where: { AND: [inDirect, appScope, { OR: direct }] } as Prisma.AgentTaskWhereInput,
           select,
           orderBy: { id: 'asc' },
           take: ctx.cap,
@@ -820,9 +840,12 @@ async function searchAgentTasks(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
   for (const r of [...exact, ...rows]) if (!fetched.has(r.id)) fetched.set(r.id, r);
   // App-only URN matches fill only what the direct candidates left of the budget.
   const room = ctx.cap - fetched.size;
-  if (room > 0 && urn.broad.length > 0) {
+  const admittedBroad = room > 0 && urn.broad.length > 0 ? await admit(urn.broad) : [];
+  if (admittedBroad.length > 0) {
     const broad = await ctx.db.agentTask.findMany({
-      where: { AND: [inAdmitted, appScope, { OR: urn.broad }, { id: { notIn: [...fetched.keys()] } }] } as Prisma.AgentTaskWhereInput,
+      where: {
+        AND: [{ appId: { in: admittedBroad } }, appScope, { OR: urn.broad }, { id: { notIn: [...fetched.keys()] } }],
+      } as Prisma.AgentTaskWhereInput,
       select,
       orderBy: { id: 'asc' },
       take: room,
