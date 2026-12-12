@@ -327,7 +327,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
 
   it('each member is obeyed at its own place: only that member says no', async () => {
     const p = platformMemoryAccessRules;
-    const none = { read: false, record: false, write: false, delete: false };
+    const none = { read: false, write: false, delete: false };
     const only = (installedRow: Partial<MemoryAccessRules['installedRow']>) => swap({ ...p, installedRow: { ...p.installedRow, ...installedRow } });
     only({ audience: async () => none });
     expect(await canReadMemory(db, participant(), w.install!)).toBe(false);
@@ -339,12 +339,12 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
     expect(await getAccessibleMemoryIds(ctxOf(participant()), w.install!)).toEqual([]);
     expect(await canReadMemory(db, participant(), w.install!)).toBe(true);
     restore!();
-    only({ fencedAudience: async () => ({ read: true, record: true, write: false, delete: true }) });
+    only({ fencedAudience: async () => ({ read: true, write: false, delete: true }) });
     expect(await allowed(requireMemoryWriteAccess(ctxOf(admin(), preflight), w.install!))).toBe(false);
     expect(await allowed(requireMemoryWriteAccess(ctxOf(adminInApp(), preflight), w.install!))).toBe(false);
     expect(await allowed(requireMemoryDeleteAccess(ctxOf(admin()), await installRow()))).toBe(true);
     restore!();
-    only({ fencedAudience: async () => ({ read: true, record: true, write: true, delete: false }) });
+    only({ fencedAudience: async () => ({ read: true, write: true, delete: false }) });
     expect(await allowed(requireMemoryDeleteAccess(ctxOf(admin()), await installRow()))).toBe(false);
     expect(await allowed(requireMemoryWriteAccess(ctxOf(admin(), preflight), w.install!))).toBe(true);
     restore!();
@@ -378,10 +378,10 @@ describe('the memory-only record', () => {
     expect([batch.legacyRowHeld(w.agent!), batch.ownerHolds(w.agent!)]).toEqual([false, false]);
   });
 
-  it('answers that nobody may do anything with an installed row, a platform administrator included, and takes no lock', async () => {
+  it('answers that nobody reads, writes or deletes an installed row, a platform administrator included, and takes no lock', async () => {
     const r = MEMORY_ONLY_ACCESS_RULES;
     const row = await installRow();
-    const none = { read: false, record: false, write: false, delete: false };
+    const none = { read: false, write: false, delete: false };
     for (const caller of [padmin(), admin(), participant()]) {
       expect(await r.installedRow.audience({ db, caller, row })).toEqual(none);
       expect(await r.installedRow.fencedAudience({ ctx: ctxOf(caller, preflight), row })).toEqual(none);

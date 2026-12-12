@@ -561,10 +561,13 @@ export interface InstalledRowCaller {
   sessionId?: string | null;
 }
 
-/** What a caller may do with an installed row: read its content, open its record, write it, delete it. */
+/**
+ * What a caller may do with an installed row, as far as the gate asks it through this rule: read its content, write it,
+ * delete it. Who opens an installed row's RECORD is not asked here: the record gate (`canReadMemoryRecord`) still calls
+ * `platform` directly, like every check that is not in the record yet.
+ */
 export interface InstalledRowAudience {
   read: boolean;
-  record: boolean;
   write: boolean;
   delete: boolean;
 }
