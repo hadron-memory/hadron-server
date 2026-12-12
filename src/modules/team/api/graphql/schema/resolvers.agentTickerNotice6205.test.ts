@@ -65,6 +65,27 @@ describe('#6205 noticeText renders a name as inert text', () => {
   });
 });
 
+describe('#6349 review findings', () => {
+  it('neutralizes & so an HTML named reference cannot decode to an invisible character in the portal', () => {
+    for (const ref of ['&rlm;', '&ZeroWidthSpace;', '&zwj;', '&shy;', '&InvisibleTimes;']) {
+      const out = noticeText(`a${ref}b`);
+      expect(out).not.toContain('&');
+      expect(out).toBe(`a＆${ref.slice(1)}b`);
+    }
+  });
+  it('keeps a ZWJ before a pictographic character after a non-pictographic modifier (skin tone)', () => {
+    expect(noticeText('\u{1F469}\u{1F3FD}\u200D\u{1F4BB}')).toBe('\u{1F469}\u{1F3FD}\u200D\u{1F4BB}');
+  });
+  it('keeps a ZWJ after a variation selector only before a pictographic character, and strips it otherwise', () => {
+    expect(noticeText('\u2764\uFE0F\u200Dx')).toBe('\u2764\uFE0Fx');
+    expect(noticeText('\u2764\uFE0F\u200D\u{1F525}')).toBe('\u2764\uFE0F\u200D\u{1F525}');
+  });
+  it('leaves no stray ZWJ at the truncation cut', () => {
+    const out = noticeText(`${'x'.repeat(98)}\u{1F468}\u200D\u{1F469}`, true);
+    expect(out).toBe(`${'x'.repeat(98)}\u{1F468}…`);
+  });
+});
+
 describe('#6205 the posted notice (add and remove)', () => {
   const M = resolvers.Mutation as any;
   const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });

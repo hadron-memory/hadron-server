@@ -16,9 +16,9 @@ const NOTICE_STRIPPED = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C\u200B\u20
 // U+FE00-FE0F belongs to an emoji sequence only directly after an Extended_Pictographic character; U+200D only directly after
 // or directly before one (the round-2 table of #6205). Anywhere else they are invisible text, so they are stripped.
 const NOTICE_STRAY_SELECTOR = /(?<!\p{Extended_Pictographic})[\uFE00-\uFE0F]/gu;
-const NOTICE_STRAY_ZWJ = /(?<![\p{Extended_Pictographic}\uFE0F])\u200D(?!\p{Extended_Pictographic})/gu;
-// #6205: markdown emphasis, code, strikethrough, inline HTML, tables, escapes and headings, by full-width substitution like the link set.
-const NOTICE_FULL_WIDTH: Record<string, string> = { '*': '＊', '_': '＿', '~': '～', '`': '｀', '<': '＜', '>': '＞', '|': '｜', '\\': '＼', '#': '＃' };
+const NOTICE_STRAY_ZWJ = /(?<!\p{Extended_Pictographic})\u200D(?!\p{Extended_Pictographic})/gu;
+// #6205: markdown emphasis, code, strikethrough, inline HTML, `&` (an HTML named reference would decode to an invisible character in the portal), tables, escapes and headings, by full-width substitution like the link set.
+const NOTICE_FULL_WIDTH: Record<string, string> = { '*': '＊', '_': '＿', '~': '～', '`': '｀', '<': '＜', '>': '＞', '|': '｜', '\\': '＼', '#': '＃', '&': '＆' };
 
 /**
  * Render a user-chosen name as inert text, including in foreign App chats (#6205, cor:agt:080:25): controls, bidi controls and
@@ -31,10 +31,11 @@ export function noticeText(value: string, truncate = false): string {
     .replace(NOTICE_STRIPPED, '').replace(NOTICE_STRAY_SELECTOR, '').replace(NOTICE_STRAY_ZWJ, '');
   if (truncate) {
     const points = [...text];
-    if (points.length > NOTICE_NAME_MAX) text = `${points.slice(0, NOTICE_NAME_MAX).join('')}…`;
+    // The cut can strand a ZWJ whose pictographic neighbour fell past it, so a ZWJ left at the very end of the cut text is dropped.
+    if (points.length > NOTICE_NAME_MAX) text = `${points.slice(0, NOTICE_NAME_MAX).join('').replace(/\u200D$/, '')}…`;
   }
   return text
-    .replace(/[*_~`<>|\\#]/g, (c) => NOTICE_FULL_WIDTH[c]!)
+    .replace(/[*_~`<>|\\#&]/g, (c) => NOTICE_FULL_WIDTH[c]!)
     .replace(/@/g, '＠').replace(/\./g, '．').replace(/:/g, '：').replace(/\//g, '／')
     .replace(/\[/g, '［').replace(/\]/g, '］').replace(/\(/g, '（').replace(/\)/g, '）');
 }
