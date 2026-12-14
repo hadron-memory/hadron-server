@@ -4,6 +4,10 @@ import { isAppParticipant } from '../../../platform/lib/auth/appParticipantRead.
 import { withoutRequestCaches } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { liveTxContext } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { boundedRead } from '../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
+import { appKeyCaller } from '../../../auth/lib/auth/appKeyCaller.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
+import { keyHostId } from '../hostOperations/hostKey.js';
+import { hostWorkersWhere } from './wakeKeyScope.js';
 import { RegisterData, RegisterLookup } from '../actionRegister/lookup.js';
 import type { WorkerWake } from './wakeRule.js';
 
@@ -50,6 +54,7 @@ export async function enrichTickWakes(ctx: Context, app: App, items: Item[], ref
       const workerChains = new Set<string>();
       for (const w of workers.values()) if (w.agent?.systemMemoryId && !w.agent.deletedAt) for (const id of await readerLookup.chain(w.agent.systemMemoryId)) workerChains.add(id);
       data.readability.cover([...teamChain, ...workerChains]);
+      const onReadersHost = await workersOnReadersHost(tx, ctx, app.id, [...workers.keys()]);
       const holders = new Map<string, Promise<Context | null>>();
       const holder = (id: string): Promise<Context | null> => {
         let found = holders.get(id);
@@ -96,21 +101,27 @@ export async function enrichTickWakes(ctx: Context, app: App, items: Item[], ref
             }
           }
           answers.set(k, answer);
+          // #6400 (cor:agt:080:23, QGR C): a host key is told the MAPPED role task of a worker on its own host, so the
+          // reader's read checks are not asked for it. The holder's own checks still are; a worker nobody holds is
+          // resolved as the reader, so those are reader checks too. The key gains no read on any memory or node.
+          const hostTold = answer.state === 'MAPPED' && onReadersHost.has(item.workerId);
+          const readerMay = async (id: string) => hostTold || readerLookup.readable(txCtx, id, 'reader');
+          const workerMay = async (id: string) => (hostTold && !worker?.heldByUserId) || readerLookup.readable(auth!, id, principal);
           let disclose = answer.state !== 'UNKNOWN' && !!answer.disclosureMemoryIds && (!!auth || answer.state === 'UNMAPPED' && answer.entryMemoryIds?.length === 0);
           // R1 refinement requires complete chains, including empty and farther memories.
           // Gate the complete stored topology for the reader, while preserving worker-side resolution.
           for (const id of answer.disclosureMemoryIds ?? []) {
             if (!disclose) break;
-            disclose = await readerLookup.readable(txCtx, id, 'reader');
+            disclose = await readerMay(id);
           }
           for (const id of answer.entryMemoryIds ?? []) {
             if (!disclose) break;
-            disclose = await readerLookup.readable(txCtx, id, 'reader') && await readerLookup.readable(auth!, id, principal);
+            disclose = await readerMay(id) && await workerMay(id);
           }
           // A worker-side unreadable nearest task is UNRESOLVED, not a farther task (acceptance 11).
           // This never relaxes the entry gate, even when entry and task share one memory.
-          if (disclose && answer.taskMemoryId) disclose = await readerLookup.readable(txCtx, answer.taskMemoryId, 'reader') &&
-            (answer.state === 'UNRESOLVED' || await readerLookup.readable(auth!, answer.taskMemoryId, principal));
+          if (disclose && answer.taskMemoryId) disclose = await readerMay(answer.taskMemoryId) &&
+            (answer.state === 'UNRESOLVED' || await workerMay(answer.taskMemoryId));
           visible.set(k, disclose ? { code: answer.code, state: answer.state as PublicTickAction['state'], ...(answer.taskLoc ? { taskLoc: answer.taskLoc } : {}), ...(answer.taskUrn ? { taskUrn: answer.taskUrn } : {}) } : { code: answer.code, state: 'WITHHELD' });
         }
       }
@@ -134,6 +145,19 @@ export async function enrichTickWakes(ctx: Context, app: App, items: Item[], ref
     results.set(item.workerId, { stored, visible: publicWake, tickText: renderTickText(publicWake, names) });
   }
   return results;
+}
+
+/**
+ * #6400: the workers among `workerIds` that the reader, when it is a host key, registers on its own live host
+ * (cor:agt:070:01). Empty for every other reader, an App key without a live `host:operate` scope included.
+ */
+async function workersOnReadersHost(tx: Prisma.TransactionClient, ctx: Context, appId: string, workerIds: string[]): Promise<Set<string>> {
+  const key = appKeyCaller(ctx);
+  if (!key || key.appId !== appId) return new Set();
+  const hostId = await keyHostId(tx, key);
+  if (!hostId) return new Set();
+  const rows = await tx.worker.findMany({ where: { AND: [{ appId, id: { in: workerIds } }, hostWorkersWhere(appId, hostId)] }, select: { id: true } });
+  return new Set(rows.map(w => w.id));
 }
 
 export function renderTickText(wake: WorkerWake, tickers: Map<string, { name: string }>): string | null {
