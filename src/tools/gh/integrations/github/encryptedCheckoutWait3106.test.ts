@@ -41,7 +41,7 @@ const unchanged = () => {
 beforeEach(async () => {
   await cleanDb(db);
   vi.mocked(execGit).mockReset();
-  vi.mocked(execGit).mockResolvedValue({ stdout: ' M node.md\n', stderr: '' });
+  vi.mocked(execGit).mockImplementation(async args => ({ stdout: args[0] === 'diff' ? '' : ' M node.md\n', stderr: '' }));
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
   fixture.root = mkdtempSync(join(tmpdir(), 'andi3106-'));
@@ -142,7 +142,7 @@ describe('#3106 encrypted checkout boundaries', () => {
         expect(await flag()).toBe(false);
       }
       if (args[0] === 'push') flagsAtPush.push(await flag());
-      return { stdout: ' M node.md\n', stderr: '' };
+      return { stdout: args[0] === 'diff' ? '' : ' M node.md\n', stderr: '' };
     });
     try {
       expect(await mirror(async () => {

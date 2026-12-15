@@ -20,6 +20,14 @@ describe('public sync report wire format', () => {
     expect(text).not.toMatch(/foreign-id|secret exception|private\/checkout|nodeId|message|source/);
     expect(JSON.parse(JSON.stringify(wire))).toEqual(wire);
   });
+  it('marks refused sources unknown without inventing invalid-loc counts', () => {
+    expect(JSON.parse(committedSyncReport([], now, 0, true)!)).toEqual({
+      version: 1, outcome: 'unknown', recordedAt: now.toISOString(), entries: [],
+    });
+    const wire = JSON.parse(committedSyncReport([], now, 2, true)!);
+    expect(wire.outcome).toBe('unknown');
+    expect(wire.invalidSources.count).toBe(2);
+  });
   it('represents committed clean separately from failed with no committed file claims', () => {
     expect(committedSyncReport([], now)).toBeNull();
     expect(JSON.parse(failedSyncReport('BAD_USER_INPUT', now))).toEqual({ version: 1, outcome: 'failed', recordedAt: now.toISOString(), entries: [], code: 'BAD_USER_INPUT' });

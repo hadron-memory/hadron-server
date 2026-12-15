@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { PrismaClient } from '../src/generated/prisma/index.js';
 import { GRAPHS_PATH } from '../src/shared/config.js';
 import { loadGraphFromFs } from '../src/tools/gh/integrations/localFs/loadGraphFromFs.js';
+import { withMirrorCheckoutLock } from '../src/tools/gh/integrations/github/mirrorCheckoutLock.js';
 
 const db = new PrismaClient();
 
@@ -25,7 +26,8 @@ async function main(): Promise<void> {
     const localPath = join(GRAPHS_PATH, memory.organization!.urn, slug);
     let fsGraph;
     try {
-      ({ graph: fsGraph } = await loadGraphFromFs(localPath, memory.urn, 'diagnose/diagnose'));
+      ({ graph: fsGraph } = await withMirrorCheckoutLock(memory.id, () =>
+        loadGraphFromFs(localPath, memory.urn, 'diagnose/diagnose')));
     } catch (err) {
       console.log(`- ${memory.urn}: cannot load ${localPath} (${err instanceof Error ? err.message : err}) — skipping`);
       continue;

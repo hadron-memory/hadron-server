@@ -1,5 +1,4 @@
-import { mkdirSync, writeFileSync, rmSync } from 'fs';
-import { dirname } from 'path';
+import { confinedCheckoutPath, preflightCheckoutTree, writeCheckoutFile, removeCheckoutPath, removeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { stringify } from 'yaml';
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { db as defaultDb } from '../../../../shared/integrations/db/client.js';
@@ -11,7 +10,7 @@ import {
   readNodeFileId,
 } from './nodeFrontmatter.js';
 import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
-import { removeLegacySidecar } from './legacySidecar.js';
+import { legacySidecarEdgesFile, removeLegacySidecar } from './legacySidecar.js';
 
 export interface NodeForGit {
   id: string;
@@ -108,6 +107,7 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   // A node — leaf or parent — is one self-contained `<...loc>.md` (children
   // live in the sibling `<seg>/` folder); edges are inline in the frontmatter
   // `nodes:` array, no sidecar.
+  preflightNodeFile(localPath, node.loc, memoryUrn);
   const mdPath = nodeFilePath(localPath, node.loc, memoryUrn);
 
   // Build frontmatter (shared builder — keeps this incremental path and the
@@ -137,12 +137,11 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
     isRunnable: node.isRunnable,
     isPlaceholder: node.isPlaceholder,
   }, node.outgoingEdges);
-  preserveUnmanagedFrontmatter(frontmatter, mdPath);
+  preserveUnmanagedFrontmatter(frontmatter, mdPath, localPath);
 
   const fmYaml = stringify(frontmatter, { lineWidth: 0 }).trim();
   const body = node.content ?? '';
-  mkdirSync(dirname(mdPath), { recursive: true });
-  writeFileSync(mdPath, `---\n${fmYaml}\n---\n\n${body}\n`, 'utf-8');
+  writeCheckoutFile(localPath, mdPath, `---\n${fmYaml}\n---\n\n${body}\n`);
 
   // Remove any leftover old-format files for this node (parent `README.md` +
   // edge sidecar dir) so a migrating repo reshapes cleanly and a stale sidecar
@@ -151,8 +150,8 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   if (node.loc !== '' && mdPath === nodeFilePath(localPath, node.loc)) {
     const legacy = orphanedLegacyPaths(localPath, node.loc);
     // Xan #3507: only a live <loc>:README in THIS memory protects the path. A stale/id-less parent can overwrite on sync.
-    if (!hasLiveReadmeChild) rmSync(legacy.readme, { force: true });
-    removeLegacySidecar(legacy.sidecar);
+    if (!hasLiveReadmeChild) removeCheckoutFile(localPath, legacy.readme);
+    removeLegacySidecar(legacy.sidecar, localPath);
   }
   return true;
 }
@@ -183,15 +182,16 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
  */
 export function removeNodeFile(localPath: string, loc: string, expectedNodeId: string, memoryUrn?: string): boolean {
   if (loc === '') return false;
+  preflightNodeFile(localPath, loc, memoryUrn);
   const legacy = orphanedLegacyPaths(localPath, loc);
   let removed = false;
   for (const path of [nodeFilePath(localPath, loc, memoryUrn), legacy.readme]) {
-    if (readNodeFileId(path) !== expectedNodeId) continue;
-    rmSync(path, { force: true });
+    if (readNodeFileId(path, localPath) !== expectedNodeId) continue;
+    removeCheckoutPath(localPath, path);
     removed = true;
   }
   // The sidecar belongs to whichever file we just took; it stays if we took none.
-  if (removed) removeLegacySidecar(legacy.sidecar);
+  if (removed) removeLegacySidecar(legacy.sidecar, localPath);
   return removed;
 }
 
@@ -242,4 +242,15 @@ export async function writeNodeToGit(
       return writeNodeFile(localPath, latest, memoryUrn, child !== null);
     },
   );
+}
+
+/** Complete preflight before writes or a caller's checkpoint. */
+export function preflightNodeFile(localPath:string, loc:string, memoryUrn?:string):void {
+  confinedCheckoutPath(localPath,nodeFilePath(localPath,loc,memoryUrn));
+  if(loc !== '') {
+    const legacy=orphanedLegacyPaths(localPath,loc);
+    preflightCheckoutTree(localPath,legacy.readme);
+    // Only the bounded sidecar file can change; reserved/unrelated content stays untouched.
+    legacySidecarEdgesFile(legacy.sidecar, localPath);
+  }
 }

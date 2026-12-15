@@ -80,8 +80,8 @@ export interface SyncReport {
  * `version` is derived from `entries` alone, so invalid sources never raise it. The function
  * returns null only when there are no entries and the count is 0.
  */
-export function committedSyncReport(entries: readonly SyncReportEntry[], now = new Date(), invalidSourceCount = 0): string | null {
-  if (entries.length === 0 && invalidSourceCount === 0) return null;
+export function committedSyncReport(entries: readonly SyncReportEntry[], now = new Date(), invalidSourceCount = 0, hasOtherUnsupportedSkips = false): string | null {
+  if (entries.length === 0 && invalidSourceCount === 0 && !hasOtherUnsupportedSkips) return null;
   const publicEntries = entries.map(e => ({ kind: e.kind, loc: e.loc, ...(e.fromLoc === undefined ? {} : { fromLoc: e.fromLoc }), code: e.code }));
   const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
   publicEntries.sort((a, b) => compare(a.loc, b.loc) || compare(a.kind, b.kind) || compare(a.fromLoc ?? '', b.fromLoc ?? '') || compare(a.code, b.code));
@@ -93,7 +93,7 @@ export function committedSyncReport(entries: readonly SyncReportEntry[], now = n
     count: invalidSourceCount, items: Array.from({ length: shown }, (_, i) => ({ ordinal: i + 1, code: 'INVALID_LOC' as const })),
     omitted: invalidSourceCount - shown,
   } };
-  return JSON.stringify({ version, outcome: invalidSourceCount > 0 ? 'unknown' : 'partial', recordedAt: now.toISOString(), entries: publicEntries, ...invalidSources } satisfies SyncReport);
+  return JSON.stringify({ version, outcome: invalidSourceCount > 0 || hasOtherUnsupportedSkips ? 'unknown' : 'partial', recordedAt: now.toISOString(), entries: publicEntries, ...invalidSources } satisfies SyncReport);
 }
 
 export function failedSyncReport(code: 'SYNC_FAILED' | 'BAD_USER_INPUT' | 'OWNER_LIMIT_REACHED', now = new Date()): string {

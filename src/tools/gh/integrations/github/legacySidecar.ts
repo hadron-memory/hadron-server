@@ -1,3 +1,4 @@
+import { confinedCheckoutPath } from '../localFs/confinedCheckoutPath.js';
 import { lstatSync, rmdirSync, unlinkSync } from 'fs';
 import { basename, join } from 'path';
 
@@ -36,11 +37,13 @@ const isMissing = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as NodeJ
  * `lstat`, never `stat`: a symlink or gitlink is not ours. Null means cleanup does nothing.
  * Missing paths are a no-op; any other error propagates.
  */
-export function legacySidecarEdgesFile(sidecar: string): string | null {
+export function legacySidecarEdgesFile(sidecar: string, checkoutRoot?: string): string | null {
   if (isReservedSidecarName(basename(sidecar))) return null;
   try {
+    if (checkoutRoot) confinedCheckoutPath(checkoutRoot, sidecar);
     if (!lstatSync(sidecar).isDirectory()) return null;
     const edges = join(sidecar, 'edges.yaml');
+    if (checkoutRoot) confinedCheckoutPath(checkoutRoot, edges);
     return lstatSync(edges).isFile() ? edges : null;
   } catch (err) {
     if (isMissing(err)) return null;
@@ -55,10 +58,12 @@ export function legacySidecarEdgesFile(sidecar: string): string | null {
  * path between the `lstat` and the `unlink`; the bound is that the most this can remove is one
  * regular file and an empty directory.
  */
-export function removeLegacySidecar(sidecar: string): void {
-  const edges = legacySidecarEdgesFile(sidecar);
+export function removeLegacySidecar(sidecar: string, checkoutRoot?: string): void {
+  const edges = legacySidecarEdgesFile(sidecar, checkoutRoot);
   if (edges === null) return;
+  if (checkoutRoot) confinedCheckoutPath(checkoutRoot, edges);
   try { unlinkSync(edges); } catch (err) { if (!isMissing(err)) throw err; }
+  if (checkoutRoot) confinedCheckoutPath(checkoutRoot, sidecar);
   try { rmdirSync(sidecar); } catch (err) {
     if (!isMissing(err) && !['ENOTEMPTY', 'EEXIST'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err;
   }

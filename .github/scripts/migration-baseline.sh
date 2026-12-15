@@ -1,28 +1,30 @@
 #!/usr/bin/env bash
-# Build a database matching origin/main, the way production looks just before a deploy: db push of main's
-# schema, main's raw-SQL invariants, and main's migration list marked applied. Leaves the PR's prisma/ tree
+# Build a database matching the fetched PR base (main outside a PR): db push of
+# its schema, raw-SQL invariants, and migration list marked applied. Leaves the PR's prisma/ tree
 # in place for the `migrate deploy` that follows. Shared by both jobs of migration-smoke-test.yml.
 # Reads DATABASE_URL (the connection the baseline objects are created AS).
 set -euo pipefail
-# Save PR state, restore main's prisma/ for baseline setup.
-# Note: `git checkout origin/main -- prisma/` only restores files
-# that exist on main. Migration directories newly added on the PR
+# Resolve once before changing the candidate tree. A missing PR base must refuse,
+# never fall back to another branch or seed an unrelated mirror main.
+baseline_commit=$(git rev-parse --verify "origin/${GITHUB_BASE_REF:-main}^{commit}")
+# Save PR state, restore the selected base's prisma/ for baseline setup.
+# Note: path checkout only restores files that exist on the base. Migration directories newly added on the PR
 # branch would survive and pollute the seeding loop below — they'd
 # be pre-marked as applied and `migrate deploy` would no-op.
-# `rm -rf prisma` first so only main's files remain.
+# `rm -rf prisma` first so only the base's files remain.
 mkdir -p /tmp/pr-prisma
 cp -r prisma /tmp/pr-prisma/
 rm -rf prisma
-git checkout origin/main -- prisma/
+git checkout "$baseline_commit" -- prisma/
 pnpm prisma db push --skip-generate --accept-data-loss
 # db push omits functions/triggers/CHECKs from already-applied SQL
-# migrations. Restore MAIN's invariants before claiming its migration
+# migrations. Restore the base's invariants before claiming its migration
 # list is applied, so a new migration may depend on those objects.
 # This must run before restoring the PR tree below: replaying PR SQL
 # here would mask defects in the migration being tested.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f prisma/post-push.sql
 
-# Seed `_prisma_migrations` with main's migration list so
+# Seed `_prisma_migrations` with the base's migration list so
 # Prisma considers them already-applied. PSQL is available
 # via the postgres service.
 psql "$DATABASE_URL" -c "

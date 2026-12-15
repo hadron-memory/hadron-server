@@ -119,27 +119,27 @@ describe('#3264 the helper removes exactly edges.yaml, then an empty directory',
       expect(readFileSync(join(repo, 'a', '.b', 'edges.yaml', 'inner.txt'), 'utf8')).toBe('inner');
     });
 
-    it(`${route}: a sidecar directory that is a symlink is not followed: target tree stays`, () => {
+    it(`${route}: a linked sidecar refuses before mutation and preserves the target tree`, () => {
       const repo = checkout();
       const outside = mkdtempSync(join(tmpdir(), 'hadron-3264-out-'));
       roots.push(outside);
       writeFileSync(join(outside, 'edges.yaml'), 'outside');
       mkdirSync(join(repo, 'a'), { recursive: true });
       symlinkSync(outside, join(repo, 'a', '.b'));
-      run(repo, 'a:b');
+      expect(() => run(repo, 'a:b')).toThrow(/Checkout path refused/);
       expect(existsSync(join(outside, 'edges.yaml'))).toBe(true);
       expect(readFileSync(join(outside, 'edges.yaml'), 'utf8')).toBe('outside');
       expect(lstatSync(join(repo, 'a', '.b')).isSymbolicLink()).toBe(true);
     });
 
-    it(`${route}: an edges.yaml symlink is not followed: link and target both stay`, () => {
+    it(`${route}: a linked edges.yaml refuses before mutation and preserves link and target`, () => {
       const repo = checkout();
       const outside = mkdtempSync(join(tmpdir(), 'hadron-3264-out-'));
       roots.push(outside);
       writeFileSync(join(outside, 'target.yaml'), 'outside');
       mkdirSync(join(repo, 'a', '.b'), { recursive: true });
       symlinkSync(join(outside, 'target.yaml'), join(repo, 'a', '.b', 'edges.yaml'));
-      run(repo, 'a:b');
+      expect(() => run(repo, 'a:b')).toThrow(/Checkout path refused/);
       expect(lstatSync(join(repo, 'a', '.b', 'edges.yaml')).isSymbolicLink()).toBe(true);
       expect(existsSync(join(outside, 'target.yaml'))).toBe(true);
       expect(readFileSync(join(outside, 'target.yaml'), 'utf8')).toBe('outside');

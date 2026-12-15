@@ -174,7 +174,7 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
               const legacy = orphanedLegacyPaths(localPath, loc);
               // #3264: checkpoint only the exact file cleanup may remove, never the sidecar directory
               // (loc `git` made it `.git`, which the checkpoint tried to copy into itself).
-              const edges = legacySidecarEdgesFile(legacy.sidecar);
+              const edges = legacySidecarEdgesFile(legacy.sidecar, localPath);
               return edges === null ? [file, legacy.readme] : [file, legacy.readme, edges];
             };
             const failedOperation = (err: unknown) => {

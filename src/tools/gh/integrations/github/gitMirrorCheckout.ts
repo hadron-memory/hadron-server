@@ -1,3 +1,5 @@
+import { checkoutPathExists, confinedCheckoutPath, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
+import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 /**
  * The one "open the memory's repo, mutate the tree, commit, push" primitive
  * every DB → git mirror path shares.
@@ -16,8 +18,8 @@
  */
 
 import { createDecipheriv } from 'crypto';
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'fs';
-import { dirname, join } from 'path';
+import { mkdtempSync, renameSync, rmSync } from 'fs';
+import { basename, dirname, join } from 'path';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { db as defaultDb } from '../../../../shared/integrations/db/client.js';
@@ -244,7 +246,7 @@ export async function withMirrorCheckout(
       allBranches = false;
       if (!opts.retry) obligations = obligations.map(r => ({ ...r, branch }));
       const localPath = memoryLocalPath(memory.organization.urn, memory.urn);
-      const needsClone = !existsSync(join(localPath, '.git'));
+      const needsClone = !checkoutPathExists(localPath, join(localPath, '.git'));
       if (needsClone && (!fixedBranch || !memory.organization.githubInstallationId)) {
         if (opts.retry) settlement = null;
         else settlement = { result: 'failed', errorClass: 'NOT_CLONED' };
@@ -294,20 +296,33 @@ export async function withMirrorCheckout(
         let temporary: string | undefined;
         try {
           // Refuse a pre-existing non-checkout destination.
-          if (existsSync(localPath)) throw new Error('Checkout destination exists');
-          mkdirSync(dirname(localPath), { recursive: true });
-          temporary = mkdtempSync(join(dirname(localPath), '.mirror-clone-'));
+          if (checkoutPathExists(localPath, localPath)) throw new Error('Checkout destination exists');
+          ensureCheckoutDirectory(GRAPHS_PATH, dirname(localPath));
+          const created = mkdtempSync(confinedCheckoutPath(GRAPHS_PATH, join(dirname(localPath), '.mirror-clone-')));
+          // Keep the configured spelling for the anchor context, even when GRAPHS_PATH is an operator symlink.
+          temporary = join(dirname(localPath), basename(created));
+          confinedCheckoutPath(GRAPHS_PATH, temporary);
           await execGit(['clone', '--', toHttpsUrl(memory.source, token), temporary], { timeout: MIRROR_CLONE_TIMEOUT_MS });
           // Restore before publishing the checkout; failed cleanup never exposes a token in logs.
           await execGit(['remote', 'set-url', 'origin', memory.source], { cwd: temporary, timeout: RESTORE_DEADLINE_MS });
-          if (existsSync(localPath)) throw new Error('Checkout destination appeared');
-          renameSync(temporary, localPath);
+          if (checkoutPathExists(localPath, localPath)) throw new Error('Checkout destination appeared');
+          renameSync(confinedCheckoutPath(GRAPHS_PATH, temporary), confinedCheckoutPath(GRAPHS_PATH, localPath));
           temporary = undefined;
         } catch (err) {
           console.error(`${logPrefix} Clone failed`, mirrorFailureMetadata(err, 'branch', 'BRANCH_SETUP'));
           return fail('BRANCH_SETUP');
         } finally {
-          if (temporary) rmSync(temporary, { recursive: true, force: true });
+          if (temporary) {
+            try {
+              // Only this freshly allocated clone is disposable. Validate its
+              // anchor/parents, then unlink descendant links rather than follow
+              // them; existing-checkout cleanup keeps its stricter refusal.
+              rmSync(confinedCheckoutPath(GRAPHS_PATH, temporary), { recursive: true, force: true });
+            } catch (cleanupError) {
+              // Cleanup must never mask BRANCH_SETUP or expose token/path text.
+              console.error(`${logPrefix} Temporary clone cleanup failed`, mirrorFailureMetadata(cleanupError, 'branch', 'BRANCH_SETUP'));
+            }
+          }
         }
       }
 
@@ -382,6 +397,7 @@ export async function withMirrorCheckout(
       // 6. Commit and push.
       try {
         await execGit(['add', '-A'], { cwd: localPath });
+        await refuseStagedCheckoutLinks(localPath);
         const { stdout } = await execGit(['status', '--porcelain'], { cwd: localPath });
         if (!stdout.trim()) {
           // #2308: a clean tree is not "nothing to publish": a failed push leaves

@@ -24,13 +24,26 @@
  * reads as a guard, matches the prefix shape, and permits `ext::` again.
  */
 import { inspect } from 'node:util';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
 
 const calls: string[][] = [];
 let failure: Error | null = null;
+let streamChild: (EventEmitter & { stdout: PassThrough | null; stderr: PassThrough | null }) | undefined;
+let missingErrorListener = false;
 
 vi.mock('child_process', () => ({
+  spawn: vi.fn(() => {
+    const child = streamChild!;
+    queueMicrotask(() => {
+      // Observe the missing handler without crashing the test worker itself.
+      if (child.listenerCount('error') === 0) missingErrorListener = true;
+      else child.emit('error', failure);
+    });
+    return child;
+  }),
   execFile: vi.fn((...args: unknown[]) => {
     calls.push(args[1] as string[]);
     const cb = args[args.length - 1] as (e: Error | null, o: string, err: string) => void;
@@ -43,6 +56,8 @@ const { execGit, GIT_TRANSPORT_GUARD, GitCommandError } = await import('./execGi
 beforeEach(() => {
   calls.length = 0;
   failure = null;
+  streamChild = undefined;
+  missingErrorListener = false;
 });
 
 describe('GIT_TRANSPORT_GUARD', () => {
@@ -69,6 +84,37 @@ describe('GIT_TRANSPORT_GUARD', () => {
 });
 
 describe('execGit', () => {
+  it.each([
+    { code: 'EMFILE', stdout: false, stderr: false },
+    { code: 'ENFILE', stdout: false, stderr: false },
+    { code: 'EMFILE', stdout: true, stderr: false },
+    { code: 'ENFILE', stdout: false, stderr: true },
+  ])('handles failed spawn with missing streams: $code/$stdout/$stderr', async ({ code, stdout, stderr }) => {
+    const secret = 'synthetic-stream-spawn-secret';
+    failure = Object.assign(new Error(secret), { code });
+    const child = Object.assign(new EventEmitter(), {
+      stdout: stdout ? new PassThrough() : null,
+      stderr: stderr ? new PassThrough() : null,
+    });
+    streamChild = child;
+    let settled = false;
+    const outcome = execGit(['diff'], { onStdout: () => { throw new Error('unexpected data'); } })
+      .then(value => { settled = true; return value; }, error => { settled = true; return error; });
+    await new Promise(resolve => setImmediate(resolve));
+    try {
+      expect(missingErrorListener, 'the asynchronous spawn error must already have a handler').toBe(false);
+      expect(settled, 'the wrapper must wait for close even after failed startup').toBe(false);
+    } finally {
+      child.emit('close', null, null);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }
+    const error = await outcome;
+    expect(error).toBeInstanceOf(GitCommandError);
+    expect(inspect(error, { depth: null })).not.toContain(secret);
+    expect(error.cause).toBeUndefined();
+  });
+
   it('drops non-allowlisted code, providerCode, signal and cause strings from the wrapper (synthetic-secret check)', async () => {
     const secret = 'synthetic-secret-3057';
     failure = Object.assign(new Error(secret), { code: secret, providerCode: secret, signal: secret, cause: secret });

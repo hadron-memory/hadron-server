@@ -10,6 +10,8 @@
 
 import { createHash } from 'crypto';
 import { Client } from 'pg';
+import { GRAPHS_PATH } from '../../../../shared/config.js';
+import { withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
 
 /**
  * R206: the memory is encrypted, or became so before this operation took its
@@ -47,7 +49,7 @@ export async function withMirrorCheckoutLock<T>(
   localTails.set(memoryId, tail);
   await previous;
   try {
-    return await withPostgresMirrorCheckoutLock(memoryId, work, opts.fenceEncryption === true);
+    return await withPostgresMirrorCheckoutLock(memoryId, () => withConfiguredCheckoutAnchor(GRAPHS_PATH, work), opts.fenceEncryption === true);
   } finally {
     release();
     if (localTails.get(memoryId) === tail) localTails.delete(memoryId);

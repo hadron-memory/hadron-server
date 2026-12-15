@@ -15,10 +15,25 @@ import { validateLoc } from '../../../../modules/core/lib/validateLoc.js';
 import { nodeUrnRoundTrips } from '../../../../shared/lib/urnEmit.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
-vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
-  // rev-list --count answers 0: nothing unpublished (#2308).
-  (args.at(-1) as Function)(null, { stdout: (args[1] as string[]).includes('rev-list') ? '0\n' : '', stderr: '' });
-}) }));
+vi.mock('child_process', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  const execFile = vi.fn((...args: unknown[]) => {
+    // rev-list --count answers 0: nothing unpublished (#2308).
+    (args.at(-1) as Function)(null, { stdout: (args[1] as string[]).includes('rev-list') ? '0\n' : '', stderr: '' });
+  });
+  return { execFile, spawn: (file: string, argv: string[], options: object) => {
+      const child = new EventEmitter() as InstanceType<typeof EventEmitter> & { stdout: InstanceType<typeof PassThrough>; stderr: InstanceType<typeof PassThrough>; kill: () => boolean };
+      child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => { queueMicrotask(() => child.emit('close', null, 'SIGKILL')); return true; };
+      queueMicrotask(() => execFile(file, argv, options, (error: Error | null, output: { stdout: string; stderr: string }) => {
+        if (error) child.emit('error', error);
+        else { child.stdout.end(output.stdout); child.stderr.end(output.stderr); }
+        child.emit('close', error ? 1 : 0, null);
+      }));
+      return child;
+    } };
+});
 vi.mock('./githubApp.js', () => ({
   getInstallationToken: vi.fn(async () => 'fake-token'),
   toHttpsUrl: vi.fn((source: string) => source),

@@ -85,7 +85,7 @@ const flag = async () => (await db.memory.findUniqueOrThrow({ where: { id: memor
 beforeEach(async () => {
   await cleanDb(db);
   vi.mocked(execGit).mockReset();
-  vi.mocked(execGit).mockResolvedValue({ stdout: ' M node.md\n', stderr: '' });
+  vi.mocked(execGit).mockImplementation(async args => ({ stdout: args[0] === 'diff' ? '' : ' M node.md\n', stderr: '' }));
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'log').mockImplementation(() => {});
   fixture.root = mkdtempSync(join(tmpdir(), 'belinda3178-'));
@@ -212,7 +212,7 @@ describe('#3178 anonymous promotion vs the Git mirror row fence', () => {
         flagAtFetch.push(await flag());
       }
       if (args[0] === 'push') flagsAtPush.push(await flag());
-      return { stdout: ' M node.md\n', stderr: '' };
+      return { stdout: args[0] === 'diff' ? '' : ' M node.md\n', stderr: '' };
     });
     const bytesAtMirror: string[] = [];
     const probeResults: string[] = [];
@@ -272,7 +272,7 @@ describe('#3178 anonymous promotion vs the Git mirror row fence', () => {
           flagAtFetch.push(await flag());
         }
         if (args[0] === 'push') flagsAtPush.push(await flag());
-        return { stdout: ' M node.md\n', stderr: '' };
+        return { stdout: args[0] === 'diff' ? '' : ' M node.md\n', stderr: '' };
       });
       const probeResults: string[] = [];
       const outcome = await mirror(async () => {

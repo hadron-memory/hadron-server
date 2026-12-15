@@ -83,7 +83,7 @@
  * `GIT_CONFIG_PARAMETERS`, so a helper git spawns inherits them.
  */
 
-import { execFile as execFileCb } from 'child_process';
+import { execFile as execFileCb, spawn } from 'child_process';
 import { promisify } from 'util';
 import { mirrorFailureMetadata, type MirrorFailureMetadata } from './mirrorFailureMetadata.js';
 
@@ -104,6 +104,8 @@ export const GIT_TRANSPORT_GUARD: readonly string[] = Object.freeze([
 /** Options accepted by a git invocation — the `execFile` subset we use. */
 export interface ExecGitOptions {
   cwd?: string;
+  /** Stream local output without retaining it; the returned stdout/stderr are empty. */
+  onStdout?: (chunk: string) => void;
   env?: NodeJS.ProcessEnv;
   /** #2569: opt-in local-command deadline in milliseconds; network callers leave this unset. */
   timeout?: number;
@@ -149,6 +151,38 @@ export async function execGit(
     // outlive the checkout lock. execFile's callback settles after child close;
     // await it (including reap), never race a timer against a live process.
     const bounded = options.timeout === undefined ? options : { ...options, killSignal: 'SIGKILL' as const };
+    if (options.onStdout) {
+      return await new Promise<{ stdout: string; stderr: string }>((resolve, reject) => {
+        const child = spawn('git', [...GIT_TRANSPORT_GUARD, ...args], {
+          cwd: options.cwd, env: options.env, timeout: options.timeout,
+          killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let failure: unknown;
+        // A failed spawn may have no stdio and emits error on the next tick.
+        // Install lifecycle handlers before inspecting or touching the streams.
+        child.on('error', error => { failure = error; });
+        // Settle only after close/reap, including a consumer or spawn failure.
+        child.on('close', (code, signal) => {
+          if (failure || code !== 0) reject(failure ?? { code, signal });
+          else resolve({ stdout: '', stderr: '' });
+        });
+        if (!child.stdout || !child.stderr) {
+          failure = new Error('Git process streams unavailable');
+          child.stdout?.resume();
+          child.stderr?.resume();
+          return;
+        }
+        child.stdout.setEncoding('utf8');
+        child.stdout.on('data', (chunk: string) => {
+          if (failure) return;
+          try { options.onStdout!(chunk); }
+          catch (error) { failure = error; child.kill('SIGKILL'); }
+        });
+        // Never retain unbounded or credential-bearing diagnostics. Failures
+        // cross the same fixed GitCommandError boundary as buffered commands.
+        child.stderr.resume();
+      });
+    }
     return await execFile('git', [...GIT_TRANSPORT_GUARD, ...args], bounded);
   } catch (error) {
     throw new GitCommandError(error);

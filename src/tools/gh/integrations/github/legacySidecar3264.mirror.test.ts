@@ -17,6 +17,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { gitMirrorSweepTick } from '../../jobs/sweepGitMirrorObligations.js';
 import { takeAttemptSeq } from './mirrorObligations.js';
 import { mirrorMutationMarker } from './mirrorFileMutation.js';
+import * as checkoutBoundary from '../localFs/confinedCheckoutPath.js';
 
 // Record every checkpoint copy, and let one test fail the helper's directory removal.
 vi.mock('fs', async original => {
@@ -71,7 +72,6 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'Sidecar fixture', urn: 'data3264-org', githubInstallationId: 123 } });
   const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'Sidecar', urn: 'data3264-org:fixture', class: 'knowledge', source: SOURCE, readBranch: 'main', writeBranch: 'main' } });
   memoryId = memory.id;
-  vi.mocked(fs.cpSync).mockClear();
   vi.mocked(fs.rmdirSync).mockClear();
 });
 afterEach(() => {
@@ -135,9 +135,9 @@ it('sweep WRITE: checkpoints only the owned edges.yaml file, never the sidecar d
   put(join(sidecar, 'keep.txt'), 'not ours');
   const node = await db.node.create({ data: { id: generateId(), memoryId, loc: 'a:b', name: 'b', content: 'fresh' } });
   await dueRow(node.id, 'WRITE');
-  vi.mocked(fs.cpSync).mockClear();
+  const copies = vi.spyOn(checkoutBoundary, 'copyCheckoutPath');
   expect(await gitMirrorSweepTick(db)).toBe(1);
-  const copied = vi.mocked(fs.cpSync).mock.calls.map(c => String(c[0]));
+  const copied = copies.mock.calls.map(c => String(c[1]));
   expect(copied).not.toContain(sidecar);
   expect(copied).toContain(join(sidecar, 'edges.yaml'));
   expect(existsSync(join(sidecar, 'edges.yaml'))).toBe(false);

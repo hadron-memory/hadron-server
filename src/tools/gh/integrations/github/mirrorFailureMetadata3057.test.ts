@@ -5,7 +5,11 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 
 const fault = vi.hoisted(() => ({ site: '', value: undefined as unknown }));
 vi.mock('../../../../shared/config.js', () => ({ GRAPHS_PATH: '/private-test-3057' }));
-vi.mock('fs', async original => ({ ...(await original<typeof import('fs')>()), existsSync: () => true }));
+// This diagnostic-only harness supplies a synthetic checkout; real IO is covered
+// by the confined checkout entrypoint suites.
+vi.mock('../localFs/confinedCheckoutPath.js', async original => ({
+  ...(await original<typeof import('../localFs/confinedCheckoutPath.js')>()), checkoutPathExists: () => true,
+}));
 vi.mock('./githubApp.js', () => ({
   getInstallationToken: async () => { if (fault.site === 'token') throw fault.value; return 'synthetic-installation-token'; },
   toHttpsUrl: () => 'https://x-access-token:fixture@github.com/example/repo.git',

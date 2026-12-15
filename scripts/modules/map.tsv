@@ -542,6 +542,13 @@ src/modules/auth/lib/ownerLimits/keys.ts	auth
 src/modules/auth/lib/ownerLimits/lockKeys6153.test.ts	auth
 src/modules/core/test/integration/nodeRaces5015.test.ts	core
 src/modules/auth/lib/ownerLimits/nodeTotals.ts	auth
+src/tools/gh/integrations/github/checkoutConfinement.test.ts	tools/gh
+src/tools/gh/integrations/github/checkoutEntrypoints.test.ts	tools/gh
+src/tools/gh/integrations/github/checkoutFailureText.ts	tools/gh
+src/tools/gh/integrations/github/legacySidecarConfinement.test.ts	tools/gh
+src/tools/gh/integrations/github/stagedCheckoutLinks.test.ts	tools/gh
+src/tools/gh/integrations/github/stagedCheckoutLinks.ts	tools/gh
+src/tools/gh/integrations/localFs/confinedCheckoutPath.ts	tools/gh
 src/modules/team/mcp/teamToolShapes.ts	team
 src/tools/gh/test/integration/nodeTotals5078.test.ts	tools/gh
 src/modules/platform/test/integration/nodeTotalsDoors5078.test.ts	platform
@@ -3972,8 +3979,6 @@ src/tools/gh/integrations/github/syncRunLock.ts	tools/gh
 src/tools/gh/integrations/github/syncRunLock3571.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ordering.test.ts	tools/gh
 src/tools/gh/integrations/github/writeNodeToGit.ts	tools/gh
-src/tools/gh/integrations/localFs/loadAllGraphsFromFs.test.ts	tools/gh
-src/tools/gh/integrations/localFs/loadAllGraphsFromFs.ts	tools/gh
 src/tools/gh/integrations/localFs/loadGraphFromFs.test.ts	tools/gh
 src/tools/gh/integrations/localFs/loadGraphFromFs.ts	tools/gh
 src/tools/gh/integrations/localFs/loadNodeFromFs.bodyFraming2391.test.ts	tools/gh

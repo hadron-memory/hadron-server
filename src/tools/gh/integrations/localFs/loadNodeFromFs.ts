@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from 'fs';
+import { readCheckoutFile, checkoutPathExists } from './confinedCheckoutPath.js';
 import { validateNodeDataExtractionSpecs } from '../../../../modules/core/lib/edge-conditions/reserved-names.js';
 import { governedSignalsFromMirror } from '../../../../modules/core/lib/governedSignals.js';
 import { join, relative, sep, basename, dirname } from 'path';
@@ -366,7 +366,7 @@ async function loadFrontmatterNode(
   // file imports as the same node through either surface (cor:int:020:01). It
   // also means a checkout that flips a file's line endings does not rewrite the
   // stored content on the next sync.
-  const raw = readFileSync(mdPath, 'utf-8').replace(/\r\n/g, '\n');
+  const raw = readCheckoutFile(graphRoot, mdPath).replace(/\r\n/g, '\n');
 
   const fmMatch = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!fmMatch) throw new Error(`No frontmatter found in ${mdPath}`);
@@ -376,7 +376,7 @@ async function loadFrontmatterNode(
   const loc = deriveValidatedLoc(mdPath, graphRoot, true, meta.id, memoryUrn);
 
   // Sidecar edges take precedence over frontmatter `nodes:` array
-  const sidecarEdges = loadSidecarEdges(mdPath);
+  const sidecarEdges = loadSidecarEdges(mdPath, graphRoot);
   const fmEdges = (meta.nodes ?? [])
     .filter((e) => !!e.id)
     .map((e) => normalizeEdgeEntry(e));
@@ -430,8 +430,8 @@ async function loadLegacyNode(
   const yamlPath = join(dirPath, '.node', 'node.yaml');
   const mdPath = join(dirPath, '.node', 'topic.md');
 
-  const meta = parseNodeYaml(readFileSync(yamlPath, 'utf-8'), `node.yaml in ${yamlPath}`);
-  const content = existsSync(mdPath) ? readFileSync(mdPath, 'utf-8') : null;
+  const meta = parseNodeYaml(readCheckoutFile(graphRoot, yamlPath), `node.yaml in ${yamlPath}`);
+  const content = checkoutPathExists(graphRoot, mdPath) ? readCheckoutFile(graphRoot, mdPath) : null;
   // The LEGACY layout derives its loc the same way and needs the same guard —
   // handling only the frontmatter loader would leave the older of the two
   // formats as the unguarded writer, which is this issue's own shape (#1221
@@ -578,6 +578,18 @@ export function locForNodeSource(source: string, graphRoot: string, memoryUrn?: 
   return deriveLoc(source, graphRoot, source.endsWith('.md'), memoryUrn);
 }
 
+/** Directory protection uses the importer namespace, including its metadata
+ * anchor, but an empty prefix protects the whole memory rather than its root row. */
+export function locPrefixForNodeDirectory(source: string, graphRoot: string): string {
+  const rel = relative(graphRoot, source);
+  return stripMetadataAnchor(rel).split(sep).join(':');
+}
+
+function stripMetadataAnchor(path: string): string {
+  if (path === '.hadron') return '';
+  return path.startsWith('.hadron' + sep) ? path.slice('.hadron'.length + 1) : path;
+}
+
 /**
  * Derive a colon-delimited loc from a file/directory path relative to graphRoot.
  */
@@ -596,12 +608,7 @@ function deriveLoc(path: string, graphRoot: string, isMdFile: boolean, memoryUrn
     relPath = relative(graphRoot, path);
   }
 
-  // Strip .hadron/ prefix
-  if (relPath === '.hadron') {
-    relPath = '';
-  } else if (relPath.startsWith('.hadron' + sep)) {
-    relPath = relPath.slice('.hadron'.length + 1);
-  }
+  relPath = stripMetadataAnchor(relPath);
 
   return relPath === '' ? rootLocForMemory(memoryUrn) : relPath.split(sep).join(':');
 }
@@ -634,7 +641,7 @@ export function rootLocForMemory(memoryUrn: string | undefined): string {
  * architecture.md → .architecture/edges.yaml
  * server/README.md → .server/edges.yaml
  */
-function loadSidecarEdges(mdPath: string): Array<LoadedEdge> {
+function loadSidecarEdges(mdPath: string, graphRoot: string): Array<LoadedEdge> {
   const fileName = basename(mdPath, '.md');
   const dir = dirname(mdPath);
 
@@ -642,12 +649,15 @@ function loadSidecarEdges(mdPath: string): Array<LoadedEdge> {
     ? join(dirname(dir), '.' + basename(dir))   // server/README.md → .server/
     : join(dir, '.' + fileName);                 // architecture.md → .architecture/
 
+  // Root README has no sidecar outside its own checkout.
+  const sidecarRelative = relative(graphRoot, sidecarDir);
+  if (sidecarRelative === '..' || sidecarRelative.startsWith('..' + sep)) return [];
   // #3264: the same reserved set the mirror's cleanup refuses to touch, so a stale edges.yaml there cannot mask inline edges.
   if (isReservedSidecarName(basename(sidecarDir))) return [];
   const edgesPath = join(sidecarDir, 'edges.yaml');
-  if (!existsSync(edgesPath)) return [];
+  if (!checkoutPathExists(graphRoot, edgesPath)) return [];
 
-  const entries = parse(readFileSync(edgesPath, 'utf-8')) as EdgeEntry[];
+  const entries = parse(readCheckoutFile(graphRoot, edgesPath)) as EdgeEntry[];
   if (!Array.isArray(entries)) return [];
 
   return entries

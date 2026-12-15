@@ -2,7 +2,7 @@
 import type { MirrorErrorClass } from './mirrorObligations.js';
 export type MirrorFailurePhase = 'token' | 'branch' | 'tree' | 'push' | 'lock' | 'restore' | 'sequence' | 'settle' | 'sweep' | 'git';
 type DiagnosticClass = MirrorErrorClass | 'REMOTE_RESTORE' | 'ATTEMPT_SEQUENCE' | 'SETTLEMENT' | 'SWEEP' | 'GIT_COMMAND_FAILED';
-const ALLOWED_ERROR_CODES = ['GIT_COMMAND_FAILED', 'EACCES', 'ENOENT', 'ETIMEDOUT', 'ECONNRESET', 'P2002', 'P2010', 'P2028', 'P2034', 'P2024', 'P1001', 'P1017'] as const;
+const ALLOWED_ERROR_CODES = ['UNSAFE_PATH', 'GIT_COMMAND_FAILED', 'EACCES', 'ENOENT', 'ETIMEDOUT', 'ECONNRESET', 'P2002', 'P2010', 'P2028', 'P2034', 'P2024', 'P1001', 'P1017'] as const;
 type ProviderCode = typeof ALLOWED_ERROR_CODES[number];
 // Prisma and our wrapper assign own names. Native Error names are inherited and intentionally not classified.
 const ERROR_TYPES = ['GitCommandError', 'PrismaClientInitializationError',

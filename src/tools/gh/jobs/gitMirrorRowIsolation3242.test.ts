@@ -1,3 +1,5 @@
+import * as confinement from '../integrations/localFs/confinedCheckoutPath.js';
+vi.mock('../integrations/localFs/confinedCheckoutPath.js', async original => ({ ...(await original<typeof import('../integrations/localFs/confinedCheckoutPath.js')>()) }));
 /** #3242: row-local mutation errors must not exhaust healthy siblings. Private DB and local Git only. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
@@ -195,17 +197,18 @@ describe('#3242 row-local file operation failures', () => {
   const healthy=await node('healthy'),bad=await node('bad');
   baseline({'bad.md':'original'});
   const healthyDebt=await debt(healthy.id,'WRITE');await debt(bad.id,'WRITE');
-  const realWrite=files.writeNodeFile,realCopy=fs.cpSync;
+  const realWrite=files.writeNodeFile,realCopy=confinement.copyCheckoutPath;let restoreFaultInjected=false;
   vi.spyOn(files,'writeNodeFile').mockImplementation((...args)=>{
    const result=realWrite(...args);
    if(args[1].id===bad.id)throw new Error('synthetic partial mutation');
    return result;
   });
-  vi.spyOn(fs,'cpSync').mockImplementation((source,dest,options)=>{
-   if(String(dest)===join(localPath(),'bad.md'))throw new Error('synthetic restore failure');
-   return realCopy(source,dest,options);
+  vi.spyOn(confinement,'copyCheckoutPath').mockImplementation((root,source,dest)=>{
+   if(String(dest)===join(localPath(),'bad.md')){restoreFaultInjected=true;throw new Error('synthetic restore failure');}
+   return realCopy(root,source,dest);
   });
   await tick();
+  expect(restoreFaultInjected).toBe(true);
   const after=await rows();
   expect(after.find(r=>r.nodeId===healthy.id)).toEqual(healthyDebt);
   expect(after.find(r=>r.nodeId===bad.id)).toMatchObject({attempts:10,errorClass:'TREE_WRITE',state:'EXHAUSTED'});
@@ -252,17 +255,18 @@ describe('#3242 row-local file operation failures', () => {
   // #5068: the in-lock re-read is ordered by due time, so the healthy debt (1 attempt against 2, so due earlier) is written before the bad one.
   const healthyDebt = await debt(healthy.id,'WRITE','',1);
   await debt(bad.id,'WRITE','',2);
-  const write = files.writeNodeFile, copy = fs.cpSync;
+  const write = files.writeNodeFile, copy = confinement.copyCheckoutPath;let restoreFaultInjected=false;
   const writeFault = vi.spyOn(files,'writeNodeFile').mockImplementation((...args) => {
    const result = write(...args);
    if(args[1].id===bad.id)throw new Error('synthetic partial write');
    return result;
   });
-  const copyFault = vi.spyOn(fs,'cpSync').mockImplementation((source,dest,options) => {
-   if(String(dest)===join(localPath(),'bad.md'))throw new Error('synthetic rollback error');
-   return copy(source,dest,options);
+  const copyFault = vi.spyOn(confinement,'copyCheckoutPath').mockImplementation((root,source,dest) => {
+   if(String(dest)===join(localPath(),'bad.md')){restoreFaultInjected=true;throw new Error('synthetic rollback error');}
+   return copy(root,source,dest);
   });
   await tick();
+  expect(restoreFaultInjected).toBe(true);
   expect((await rows()).find(r=>r.nodeId===healthy.id)).toEqual(healthyDebt);
   const backup = readFileSync(mirrorMutationMarker(localPath()),'utf8');
   expect(backup.startsWith(join(localPath(),'.git','hadron-mirror-row-'))).toBe(true);

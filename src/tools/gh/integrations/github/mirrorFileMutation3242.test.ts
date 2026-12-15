@@ -1,3 +1,5 @@
+import * as confinement from '../localFs/confinedCheckoutPath.js';
+vi.mock('../localFs/confinedCheckoutPath.js', async original => ({ ...(await original<typeof import('../localFs/confinedCheckoutPath.js')>()) }));
 import { afterEach, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import { join } from 'path';
@@ -37,10 +39,10 @@ it('restores existing bytes and legacy directories, removes newly created files,
 });
 it('retains the checkout guard and backup when rollback itself fails',()=>{
  const root=fixture(), path=join(root,'bad.md');fs.writeFileSync(path,'original');
- const real=fs.cpSync;
- vi.spyOn(fs,'cpSync').mockImplementation((source,dest,options)=>{
+ const real=confinement.copyCheckoutPath;
+ vi.spyOn(confinement,'copyCheckoutPath').mockImplementation((root,source,dest)=>{
   if(String(dest)===path)throw new Error('synthetic restore failure');
-  return real(source,dest,options);
+  return real(root,source,dest);
  });
  expect(()=>mutateMirrorFiles(root,[path],()=>{
   fs.writeFileSync(path,'partial');throw new Error('failed row');
@@ -87,10 +89,10 @@ it.each(['EACCES', 'ENOTDIR'])('unreadable marker fails closed without throwing 
 it('logs only redacted original-error metadata before a failed rollback replaces it', () => {
  const root = fixture(), path = join(root, 'bad.md');
  fs.writeFileSync(path, 'original');
- const copy = fs.cpSync;
- vi.spyOn(fs, 'cpSync').mockImplementation((source, dest, options) => {
+ const copy = confinement.copyCheckoutPath;
+ vi.spyOn(confinement, 'copyCheckoutPath').mockImplementation((root, source, dest) => {
   if (String(dest) === path) throw new Error('synthetic rollback failure');
-  return copy(source, dest, options);
+  return copy(root, source, dest);
  });
  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
  const original = Object.assign(new Error('Bearer synthetic-private-value'), { code: 'EACCES' });

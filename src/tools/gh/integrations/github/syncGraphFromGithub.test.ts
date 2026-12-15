@@ -38,7 +38,9 @@ async function expectDurableEntry(memoryId: string, entry: Record<string, unknow
 // ---------------------------------------------------------------------------
 let mockDefaultBranch = 'main';
 let mockLocalBranchExists = true;
-vi.mock('child_process', () => {
+vi.mock('child_process', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
   const execFile = vi.fn((...args: unknown[]) => {
     const argv = (args[1] as string[]);
     const cb = args[args.length - 1] as Function;
@@ -53,7 +55,17 @@ vi.mock('child_process', () => {
       stderr: '',
     });
   });
-  return { execFile };
+  return { execFile, spawn: (file: string, argv: string[], options: object) => {
+      const child = new EventEmitter() as InstanceType<typeof EventEmitter> & { stdout: InstanceType<typeof PassThrough>; stderr: InstanceType<typeof PassThrough>; kill: () => boolean };
+      child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => { queueMicrotask(() => child.emit('close', null, 'SIGKILL')); return true; };
+      queueMicrotask(() => execFile(file, argv, options, (error: Error | null, output: { stdout: string; stderr: string }) => {
+        if (error) child.emit('error', error);
+        else { child.stdout.end(output.stdout); child.stderr.end(output.stderr); }
+        child.emit('close', error ? 1 : 0, null);
+      }));
+      return child;
+    } };
 });
 
 // ---------------------------------------------------------------------------
@@ -439,6 +451,21 @@ describe('syncGraphFromGithub', () => {
     expect((await syncing).error).toBeUndefined();
     expect((await gitCalls()).some((c) => c.args[0] === 'clone')).toBe(true);
   }, 15_000);
+
+  it.each([
+    [Object.assign(new Error('open /synthetic-outside/target'), { code: 'EACCES', syscall: 'open' }), 'Git checkout operation failed'],
+    [Object.assign(new Error('database at synthetic-db.invalid:5432'), { code: 'P1001' }), 'sync failed (internal) (P1001)'],
+    ['bounded refusal', 'bounded refusal'],
+  ])('stores and returns bounded failure text when loading rejects (%s)', async (failure, expected) => {
+    const loader = vi.spyOn(fsLoader, 'loadGraphFromFs').mockRejectedValueOnce(failure);
+    try {
+      const result = await syncGraphFromGithub(makeGraph());
+      const row = await db.memory.findUniqueOrThrow({ where: { id: dbGraphId }, select: { syncStatus: true, syncError: true } });
+      expect(result.error).toBe(expected);
+      expect(row).toEqual({ syncStatus: 'ERROR', syncError: expected });
+      expect(JSON.stringify({ result, row })).not.toMatch(/synthetic-outside|synthetic-db/);
+    } finally { loader.mockRestore(); }
+  });
 
   it('keeps the checkout lock until filesystem loading completes', async () => {
     let signalLoadEntered!: () => void;

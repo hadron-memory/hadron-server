@@ -190,9 +190,21 @@ it('retries an existing failed WRITE and clears it only after the current file i
 });
 it('clones a missing checkout before retrying an owed write',async()=>{
  await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
- const n=await makeNode();await owe(n.id);rmSync(env.root,{recursive:true,force:true});
+ const n=await makeNode();await owe(n.id);
+ // Keep the configured trust anchor; remove the org and checkout beneath it.
+ rmSync(join(env.root,'mirror430-org'),{recursive:true,force:true});
  await tick();expect(await rows()).toEqual([]);expect(remoteFile()).toContain('current content');
  expect(commands.some(a=>a[0]==='clone')).toBe(true);
+});
+it('provisions the configured root on a fresh volume and retries the owed write',async()=>{
+ await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});
+ const n=await makeNode();await owe(n.id);
+ rmSync(env.root,{recursive:true,force:true});
+ await tick();
+ expect(await rows()).toEqual([]);
+ expect(remoteFile()).toContain('current content');
+ expect(commands.some(args=>args[0]==='clone')).toBe(true);
+ expect(existsSync(env.root)).toBe(true);
 });
 it('clones a missing checkout before retrying an owed removal',async()=>{
  await db.organization.updateMany({where:{urn:'mirror430-org'},data:{githubInstallationId:4242}});

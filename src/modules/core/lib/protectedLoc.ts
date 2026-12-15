@@ -334,7 +334,7 @@ function ancestorsOf(loc: string): string[] {
  *
  * Pass `notClauses` as `NOT: { OR: notClauses }`.
  */
-export function protectedDeletionFilter(protectedLocs: ProtectedLoc[]): {
+export function protectedDeletionFilter(protectedLocs: ReadonlyArray<Pick<ProtectedLoc, 'loc' | 'live'>>): {
   notClauses: Array<{ loc: string } | { loc: { startsWith: string } } | { loc: { in: string[] } }>;
 } {
   // Callers MUST hold `lockMemoryStructure` from before they read
