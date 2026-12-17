@@ -22,6 +22,14 @@ const signingTypes = new Set([
 /** #1631 PR3: the owner's passkey records, a registration-switch read (#1895). */
 const registrationTypes = new Set(['PasskeyCredential', 'PasskeyWindow', 'PasskeyCancelRecord']);
 
+/*
+ * #6656, Holger's ruling on QMW (2026-12-15; cor:sec:060:02): with signing off, SEEING a secret stops and USING one carries on.
+ * `revealSecret`, `issueSecretReadClient` and the types here are removed below, and the passkey reveal page is not mounted. Rows of
+ * secret read clients signed while signing was on stay, and an active `secret.use` client still works in `web_request`:
+ * `prepareSecretUse` does not read the switch and `web_request` is not in `SIGNING_GATED_TOOLS`. That is the decision, not a gap:
+ * do not add a signing check to the use path. Pinned by secretUseWiring4775.test.ts ('#6656') and resolvers.readClientsBC3998.test.ts.
+ */
+
 /** #1918: public-reference generators consume the same per-flag field data. */
 export const capabilityFields: Readonly<Record<string, Readonly<Record<string, 'signing' | 'registration'>>>> = {
   ServerInfo: SERVER_INFO_SWITCH_FIELDS,

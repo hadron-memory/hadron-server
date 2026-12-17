@@ -4,7 +4,7 @@
  * Specs: cor:sec:030:01 (an injected value never enters model context), cor:sec:010:02 (origin binding),
  * cor:web:010:02 (no redirect carries the value), cor:sec:060:02 Proposed (one answer for every lookup miss).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { isStoreFault } from '../../secrets/storeFault.js';
@@ -15,6 +15,8 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { upsertPlatformActions } from '../../grants/actions.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
+import { signingSurfacePolicy } from '../../../../auth/lib/signing/surface.js';
 import type { RunToolContext } from './types.js';
 const fault = vi.hoisted(() => ({ on: false }));
 vi.mock('../../secrets/appSecrets.js', async (orig) => {
@@ -81,6 +83,22 @@ describe('#4775 the use path is wired', () => {
   it('an anonymous request never asks the tool for redirects:none (existing contract unchanged)', async () => {
     await webRequest.execute(ctx, { method: 'GET', url: URL_OK });
     expect(httpRequest).toHaveBeenCalledExactlyOnceWith({ method: 'GET', url: URL_OK });
+  });
+});
+
+// #6656, Holger's ruling on QMW (cor:sec:060:02): with signing off, seeing a secret stops and using one carries on. The doors that
+// stop are pinned in resolvers.readClientsBC3998.test.ts; this is the other half. It runs with the switch on as well, so a green
+// result cannot come from a switch the test never turned.
+describe('#6656 an active secret.use client works in web_request whatever the signing switch', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it.each([['false', false], ['true', true]])('PASSKEY_SIGNING_ENABLED=%s: the tool is offered, and the client is used', async (setting, signing) => {
+    vi.stubEnv('PASSKEY_SIGNING_ENABLED', setting);
+    expect(signingSurfacePolicy().signing).toBe(signing);
+    expect(resolveRunTools(['web_request'])).toMatchObject({ unknown: [], tools: expect.arrayContaining([expect.objectContaining({ name: 'web_request' })]) });
+    await tickets(1);
+    await expect(call()).resolves.toMatchObject({ status: 200, body: 'ok' });
+    expect(httpRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: URL_OK, auth: { type: 'bearer', token: CANARY } }));
+    expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
   });
 });
 
