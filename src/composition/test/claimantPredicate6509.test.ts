@@ -132,10 +132,10 @@ beforeEach(async () => {
   // A moved node with ONE claimant is not ambiguous: it is read through, or concealed, by the single read's own gate.
   await nodeCase('moved-whole', 'read', (x) => activeGrant({ memory: x.id }).then(() => undefined), false, { single: true });
   // Read ADMISSION by a branch is not uniform and is not what #6509 decides: GraphQL node(ref:) and MCP hadron_get_nodes serve a
-  // moved node inside the branch; MCP hadron_get_node (old address in an unreadable memory) and GraphQL nodeBatch (not a branch
-  // surface, #5412) answer as a miss. Pinned as they are today; reported, not changed here.
+  // moved node inside the branch, and since #7034 so does MCP hadron_get_node; GraphQL nodeBatch (not a branch surface, #5412)
+  // answers as a miss until #7037. Pinned as it is today.
   await nodeCase('moved-branch-inside', 'read', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false,
-    { single: true, except: { mcpNode: 'unavailable', gqlBatch: 'unavailable' } });
+    { single: true, except: { gqlBatch: 'unavailable' } });
   await nodeCase('moved-branch-outside', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'other' }).then(() => undefined), false, { single: true });
 });
 

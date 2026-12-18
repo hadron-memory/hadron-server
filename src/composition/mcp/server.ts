@@ -3903,9 +3903,17 @@ export function createMcpServerInstance(
       if (!node && movedId) {
         const target = await db.node.findFirst({
           where: { id: movedId, deletedAt: null },
-          select: { memoryId: true },
+          select: { memoryId: true, loc: true },
         });
-        if (!target || !(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) return missing();
+        if (!target) return missing();
+        if (!(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) {
+          // #7034 (cor:urn:030:02: an old address is judged under the same predicates as the current one): a node whose CURRENT memory
+          // this caller reads only through a `branch` grant is served when its current loc is inside the branch, whatever the old
+          // address's own memory is, and answers like a missing node otherwise. It carries nothing from outside the branch.
+          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
+          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
+          return serveNodeReadProjection({ id: movedId, memoryId: target.memoryId, loc: target.loc }, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
+        }
         node = await db.node.findFirst({
           where: { id: movedId, memoryId: target.memoryId, deletedAt: null },
           include: nodeReadInclude,

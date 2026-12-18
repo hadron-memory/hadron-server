@@ -4194,3 +4194,4 @@ src/shared/test/cleanDbNamesBlocker6926.test.ts	shared
 src/composition/test/moduleManifestRouteNames6363.test.ts	composition
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
+src/composition/test/movedNodeBranch7034.test.ts	composition
