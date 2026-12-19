@@ -31,6 +31,14 @@ COPY src ./src/
 COPY scripts ./scripts/
 
 ENV NODE_ENV=production
+
+# #5961 (cor:api:020:01): the commit this image is built from, answered by `serverInfo.commit` and `hadron_server_info`
+# to signed-in callers only. The builder sets it to the FULL 40-character lowercase hex SHA
+# (`--build-arg HADRON_COMMIT_SHA=$(git rev-parse HEAD)`; on alpha, the Komodo Build resource's build args). Anything
+# else, a short SHA included, makes the server answer null. Left unset, the image builds and answers null. Declared
+# after the source COPY so a new commit does not invalidate the dependency layers.
+ARG HADRON_COMMIT_SHA
+ENV HADRON_COMMIT_SHA=$HADRON_COMMIT_SHA
 EXPOSE 10300
 
 # #851 (cor:api:270:01): READINESS, not liveness. `GET /ready` answers 200 only once the first startup has settled and

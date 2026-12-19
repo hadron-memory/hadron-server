@@ -324,7 +324,7 @@ import {
   endSessionFirstWins,
   resolveStartSessionAppRef,
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
-import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
+import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, buildCommit, getDeploymentInfo, mayReadBuildCommit } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
@@ -2323,13 +2323,15 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_server_info',
-    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
+    'Returns the identity of the hadron-server this MCP session is bound to: deployment URL, server version, the commit the server was built from (`commit:`, a full SHA, or `none` when the build recorded none; it identifies a build, never a feature), the CAPABILITY tokens this build supports, and whether this connection was re-established. Useful when a caller has two MCP namespaces wired up and needs to know which one a tool call landed on (#190), and to check a feature is actually present BEFORE relying on it — a deployment behind the docs silently ignores arguments it does not know (#1006). Test for a capability token, not a version number; if the capabilities line is missing entirely the server predates this field and should not be trusted to bind workers. No arguments. Returns plain key:value lines — plus, for an authenticated caller whose active organization is unresolved (several memberships, none selected), a `Your memberships:` block listing the selectable organizations as `- <org URN> (<display name>)` per line: the happy-path discovery surface feeding hadron_set_active_org (#1372). Does NOT require an active App or any memory access.',
     {},
     async () => {
       const dep = getDeploymentInfo();
       const lines = [
         `server: ${dep.baseUrl}`,
         `version: ${dep.version}`,
+        // #5961: the build commit, for an authenticated principal only, as GraphQL's ServerInfo.commit; `none` otherwise.
+        `commit: ${(mayReadBuildCommit(auth) ? buildCommit() : null) ?? 'none'}`,
         `capabilities: ${[
           ...MCP_SURFACE_CAPABILITIES,
           // #1925: the same function GET /capabilities answers from, so the two cannot disagree.

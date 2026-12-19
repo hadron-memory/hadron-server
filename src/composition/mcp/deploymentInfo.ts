@@ -595,7 +595,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
 // reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
 // starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
-export const HADRON_SERVER_VERSION = '0.99.0';
+// 0.100.0 — ADDITIVE (GraphQL and MCP) (#5961, cor:api:020:01; Holger's QCE answer B): `ServerInfo.commit` and a `commit:` line
+// on `hadron_server_info`, the 40-hex SHA the image was built from (the `HADRON_COMMIT_SHA` build argument), for a signed-in
+// caller (a person or a key) only; anonymous, unset or malformed answers null (MCP: `none`). Identifies a build, never a feature:
+// test capability tokens, not the commit. No migration.
+export const HADRON_SERVER_VERSION = '0.100.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
@@ -676,6 +680,32 @@ export interface DeploymentInfo {
   /** On-only rollout disclosure; missing never means a grant to sign. */
   signing?: true;
   passkeyRegistration?: true;
+}
+
+/** #5961: a full git commit SHA, the only shape `buildCommit` ever returns. */
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * #5961 (cor:api:020:01) — the commit the running image was built from, or null when the build recorded none (a local
+ * checkout, a test run) or recorded anything but 40 lowercase hex: a short SHA, padding, upper case or any other text
+ * is never echoed, so a misconfigured build argument cannot put arbitrary text on the surface. The value comes from the
+ * `HADRON_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
+ *
+ * It is NOT part of {@link getDeploymentInfo}: only a signed-in caller may read it (Holger, QCE answer B: any user or
+ * key; anonymous gets null), so each surface asks for it after its own authentication check. The env is read per call
+ * (it is fixed for the process's life in an image), which keeps the check in one place.
+ */
+export function buildCommit(): string | null {
+  const raw = process.env.HADRON_COMMIT_SHA;
+  return raw !== undefined && COMMIT_SHA.test(raw) ? raw : null;
+}
+
+/**
+ * #5961: may this caller read {@link buildCommit}? Any authenticated principal, a person (`userId`, from a session or a
+ * user key) or an App key (`appId`): the same "signed-in" test as `importNode` (`ctx.userId || ctx.appId`).
+ */
+export function mayReadBuildCommit(caller: { userId?: string; appId?: string }): boolean {
+  return Boolean(caller.userId || caller.appId);
 }
 
 export function getDeploymentInfo(): DeploymentInfo {

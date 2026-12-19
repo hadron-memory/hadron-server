@@ -53,6 +53,7 @@ src/composition/api/graphql/schema/resolvers.types.ts	composition
 src/composition/api/graphql/schema/resolvers.types.batches.ts	composition
 src/composition/api/graphql/schema/retireAttention2027.test.ts	composition
 src/composition/api/graphql/schema/sdlEnumerations.test.ts	composition
+src/composition/api/graphql/schema/serverInfoCommit5961.test.ts	composition
 src/composition/api/graphql/schema/shortLivedReject6054.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.detachDescription5670.test.ts	composition
 src/composition/api/graphql/schema/typeDefs.resetDescriptions6723.test.ts	composition

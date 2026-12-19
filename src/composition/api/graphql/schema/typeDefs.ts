@@ -12927,7 +12927,8 @@ const restTypeDefs = `#graphql
     version, bumped when the tool/query surface changes in a caller-visible
     way. It is intentionally NOT the repo's package.json release version.
 
-    Public — no authentication required. Does NOT expose the DATABASE_URL
+    Public — no authentication required, except \`commit\`, which is null
+    for an anonymous caller (#5961). Does NOT expose the DATABASE_URL
     (it may carry credentials).
     """
     serverInfo: ServerInfo!
@@ -13210,6 +13211,10 @@ const restTypeDefs = `#graphql
     The deployment's canonical base URL (BASE_URL, else the local default).
     """
     baseUrl: String!
+    """
+    #5961: the full 40-character lowercase hex SHA of the commit this server's image was built from, for a signed-in caller (a person or a key) only (hrn:node:hadronmemory.com:specs:cor:api:020:01). Null for an anonymous caller, and for everyone when the build recorded no commit (a local checkout, a test run) or recorded anything that is not 40 lowercase hex; the raw build value is never returned. Always in the schema, so no capability token gates it. It identifies a build and names nothing else (no branch, tag or repository); never infer a feature from it: test the capability tokens.
+    """
+    commit: String
   }
 
   "Instruction claim for one act, recorded rather than verified for authorship, recency or reuse; the holder answers for the claim (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, ruling 0096)."
