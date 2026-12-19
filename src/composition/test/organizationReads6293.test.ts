@@ -9,7 +9,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { typeDefs } from '../api/graphql/schema/typeDefs.js';
-import { appInstallationWhere, countAppInstallations } from '../../modules/platform/lib/appInstallations.js';
+import { appInstallationWhere, listAppInstallationCandidates } from '../../modules/platform/lib/appInstallations.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import {
   AGENT_DOCUMENT, CALLERS, ORGANIZATIONS_DOCUMENT, USERS, agentId, appId, orgId, seedOrganizations, type Caller,
@@ -75,11 +75,15 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
 
   it.each(['admin', 'owner', 'reader'])('%s: the statements of the list do not grow with the organizations', (name) => {
     expect(counts[`${name} list 12`]).toBe(counts[`${name} list 3`]);
-    expect(counts[`${name} list 12`]).toBeLessThanOrEqual(45);
+    // 48, was 45: appCount now judges each install's licence (#3464 Q2). Still the same for 3 organizations and 12.
+    expect(counts[`${name} list 12`]).toBeLessThanOrEqual(48);
   });
 
   it.each(['admin', 'owner', 'reader'])('%s: agent(ref:) stays within its ceiling', (name) => {
-    for (const j of [0, 1, 2]) expect(counts[`${name} agent ${j}`]).toBeLessThanOrEqual(12);
+    // 19, was 12. appCount was one COUNT; it now reads the candidate Apps, their installations (several statements: App,
+    // organization, rows, agents, import edges), organization liveness and the licences (#3464 Q2). 19 is the highest
+    // measured over these callers.
+    for (const j of [0, 1, 2]) expect(counts[`${name} agent ${j}`]).toBeLessThanOrEqual(19);
   });
 
   it('the membership memo changes no answer: every caller reads the same with and without it', async () => {
@@ -146,7 +150,7 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
     expect(list.data.organizations.items[0]!.agents.map((a) => a.name)).toEqual(['agent 0', 'agent 1']);
   }, SLOW_MS);
 
-  it('appCount counts the same Apps as appInstallationWhere, derived installs included', async () => {
+  it('appCount\'s candidates are the Apps of appInstallationWhere, derived installs included', async () => {
     // Every arm appInstallationWhere leaves out of the derived half: an uninstalled App, a deleted organization, a
     // user-owned App and a deleted parent, each holding an importer of an Agent the fixture already counts.
     const imported = agentId(1, 0);
@@ -159,7 +163,8 @@ describe('#6293 statements of the organizations list and agent(ref:)', () => {
     await db.agentOrgGrant.create({ data: { orgId: orgId(2), agentId: imported } });
     await db.agentImport.create({ data: { parentAgentId: agentId(2, 3), importedAgentId: imported, position: 100, agentOrgGrantOrgId: orgId(2), agentOrgGrantAgentId: imported } });
     const agents = await db.agent.findMany({ select: { id: true } });
-    const batched = await countAppInstallations(db, agents.map((a) => a.id));
+    const candidates = await listAppInstallationCandidates(db, agents.map((a) => a.id));
+    const batched = new Map([...candidates].map(([id, set]) => [id, set.size]));
     const single = new Map(await Promise.all(agents.map(async ({ id }) =>
       [id, await db.app.count({ where: { ...appInstallationWhere(id), deletedAt: null } })] as const)));
     expect(batched).toEqual(single);

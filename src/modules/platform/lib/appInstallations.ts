@@ -403,14 +403,15 @@ export async function lockAppAgentCustomization(
 }
 
 /**
- * #6293: `count(app where appInstallationWhere(id) and deletedAt null)` for many Agents, in three statements. It MIRRORS
+ * #6293: the live Apps of `appInstallationWhere(id)` for many Agents, in three statements. It MIRRORS
  * {@link appInstallationWhere} arm for arm (a physical row; or a direct import of a live, physically installed Agent in a
- * live organization App), so change the two together: `organizationReads6293.test.ts` compares them.
+ * live organization App), so change the two together: `organizationReads6293.test.ts` compares them. Candidates only:
+ * `countUsableAppInstallations` (appAgent.ts) decides which of them are usable.
  */
-export async function countAppInstallations(
+export async function listAppInstallationCandidates(
   db: Pick<PrismaClient, 'appAgent' | 'agentImport'>,
   agentIds: readonly string[],
-): Promise<Map<string, number>> {
+): Promise<Map<string, Set<string>>> {
   const ids = [...agentIds];
   const [physical, edges] = await Promise.all([
     db.appAgent.findMany({ where: { agentId: { in: ids }, app: { deletedAt: null } }, select: { appId: true, agentId: true } }),
@@ -431,5 +432,5 @@ export async function countAppInstallations(
   for (const edge of edges) {
     for (const host of hosts) if (host.agentId === edge.parentAgentId) apps.get(edge.importedAgentId)!.add(host.appId);
   }
-  return new Map([...apps].map(([id, set]) => [id, set.size]));
+  return apps;
 }

@@ -592,7 +592,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
 // and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
 // `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.98.0';
+// 0.100.0 — BEHAVIOUR (#3464 Q2, Holger's ruling B; 0.98.0 and 0.99.0 are #271's and #6736's): `Agent.appCount` counts
+// usable installs only: installed, licensed and live. The field, its type and who may read it are unchanged; the number
+// can now be smaller than the list of Apps, which keeps installs that are not usable.
+// Newly left out: a foreign organization's or user's direct install without a live licence, an uninstalled App and
+// a deleted organization's App.
+export const HADRON_SERVER_VERSION = '0.100.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

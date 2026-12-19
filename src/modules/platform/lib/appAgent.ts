@@ -1,6 +1,6 @@
 import { personalOrgAgentLicenseBatch } from './auth/personalOrgAgentInstall.js';
 import { orgAgentLicenseUsable } from './auth/orgAgentInstallLicense.js';
-import { listAppInstallations, resolveAppInstallation, type InstallationDb } from './appInstallations.js';
+import { appInstallationWhere, listAppInstallationCandidates, listAppInstallations, loadAppInstallationPage, resolveAppInstallation, type InstallationDb } from './appInstallations.js';
 /**
  * AppAgent convenience and license helpers. Installation membership includes
  * one-hop imports through appInstallations.ts. "Primary" remains the oldest
@@ -124,19 +124,31 @@ export async function activeAppInstallLicenseIdsForAgent(
   agentId: string,
   appIds: string[],
 ): Promise<Set<string>> {
-  const licensed = new Set<string>();
-  if (appIds.length === 0) return licensed;
-  const rows = await listAppInstallations(db, appIds, agentId);
-  const apps = await db.app.findMany({where:{id:{in:rows.map(row=>row.appId)}},select:{id:true,organizationId:true,ownerUserId:true,deletedAt:true,uninstalledAt:true}});
-  const byId = new Map(apps.map(app=>[app.id,app]));
+  return (await activeAppInstallLicenseIdsForAgents(db, [agentId], appIds)).get(agentId)!;
+}
+
+/**
+ * #3464 Q2: the one definition of a usable install, for many Agents at once: per Agent, the Apps of `appIds` where it is
+ * installed, licensed and live. The licence is the App holder's own, never an importer's. A physical row in the Agent's own
+ * organization needs no grant. Deleted and uninstalled Apps, deleted organizations and deleted Agents give nothing.
+ */
+export async function activeAppInstallLicenseIdsForAgents(
+  db: PrismaClient,
+  agentIds: readonly string[],
+  appIds: string[],
+): Promise<Map<string, Set<string>>> {
+  const licensed = new Map(agentIds.map((id) => [id, new Set<string>()]));
+  if (appIds.length === 0 || agentIds.length === 0) return licensed;
+  const page = await loadAppInstallationPage(db, appIds, false, agentIds.length === 1 ? agentIds[0] : undefined);
+  const rows = page.installations.filter((row) => licensed.has(row.agentId) && row.agent.deletedAt === null);
+  if (rows.length === 0) return licensed;
+  const byId = new Map(page.apps.map(app=>[app.id,app]));
   const installs = rows.flatMap(row=>{
     const app = byId.get(row.appId);
     return app ? [{...row,app}] : [];
   });
-  if (installs.length === 0 || installs[0]!.agent.deletedAt !== null) return licensed;
-  const agent = installs[0]!.agent;
   const orgIds = [...new Set(
-    [agent.organizationId, ...installs.map((row) => row.app.organizationId)]
+    installs.flatMap((row) => [row.agent.organizationId, row.app.organizationId])
       .filter((id): id is string => id !== null),
   )];
   const orgRows = orgIds.length
@@ -145,47 +157,68 @@ export async function activeAppInstallLicenseIdsForAgent(
       })
     : [];
   const liveOrgs = new Set(orgRows.map((row) => row.id));
-  if (agent.organizationId !== null && !liveOrgs.has(agent.organizationId)) return licensed;
+  const usableAgent = installs.filter((row) => row.agent.organizationId === null || liveOrgs.has(row.agent.organizationId));
 
-  const foreignOrgIds = [...new Set(installs
-    .filter((row) => row.app.organizationId !== null && row.app.organizationId !== agent.organizationId)
-    .map((row) => row.app.organizationId!))];
-  const foreignOwnerIds = [...new Set(installs
-    .filter((row) => row.app.organizationId === null && row.app.ownerUserId !== agent.ownerUserId)
-    .map((row) => row.app.ownerUserId)
-    .filter((id): id is string => id !== null))];
+  const foreignOrg = usableAgent.filter((row) => row.app.organizationId !== null && row.app.organizationId !== row.agent.organizationId);
+  const foreignOwner = usableAgent.filter((row) =>
+    row.app.organizationId === null && row.app.ownerUserId !== null && row.app.ownerUserId !== row.agent.ownerUserId);
   const [grants, subscriptions] = await Promise.all([
-    foreignOrgIds.length
-      ? db.agentOrgGrant.findMany({ where: { agentId, orgId: { in: foreignOrgIds } } })
+    foreignOrg.length
+      ? db.agentOrgGrant.findMany({ where: {
+          agentId: { in: [...new Set(foreignOrg.map((row) => row.agentId))] },
+          orgId: { in: [...new Set(foreignOrg.map((row) => row.app.organizationId!))] },
+        } })
       : [],
-    foreignOwnerIds.length
-      ? db.agentSubscription.findMany({ where: { agentId, userId: { in: foreignOwnerIds } } })
+    foreignOwner.length
+      ? db.agentSubscription.findMany({ where: {
+          agentId: { in: [...new Set(foreignOwner.map((row) => row.agentId))] },
+          userId: { in: [...new Set(foreignOwner.map((row) => row.app.ownerUserId!))] },
+        } })
       : [],
   ]);
   const now = new Date();
   const activeOrgGrants = new Set(
-    grants.filter((row) => isLifecycleActive(row, now)).map((row) => row.orgId),
+    grants.filter((row) => isLifecycleActive(row, now)).map((row) => `${row.orgId}:${row.agentId}`),
   );
   const activeSubscriptions = new Set(
-    subscriptions.filter((row) => isLifecycleActive(row, now)).map((row) => row.userId),
+    subscriptions.filter((row) => isLifecycleActive(row, now)).map((row) => `${row.userId}:${row.agentId}`),
   );
-  const personal: Array<{ appId: string; app: (typeof installs)[number]['app'] }> = [];
-  for (const { appId, app } of installs) {
+  const personal: Array<{ appId: string; agentId: string; app: (typeof installs)[number]['app'] }> = [];
+  for (const { appId, agentId, agent, app } of usableAgent) {
     if (app.deletedAt || app.uninstalledAt) continue;
     if (app.organizationId !== null) {
       if (!liveOrgs.has(app.organizationId)) continue;
-      if (app.organizationId === agent.organizationId || activeOrgGrants.has(app.organizationId)) {
-        licensed.add(appId);
+      if (app.organizationId === agent.organizationId || activeOrgGrants.has(`${app.organizationId}:${agentId}`)) {
+        licensed.get(agentId)!.add(appId);
       }
     } else if (app.ownerUserId !== null &&
-      (app.ownerUserId === agent.ownerUserId || activeSubscriptions.has(app.ownerUserId))) {
-      personal.push({ appId, app });
+      (app.ownerUserId === agent.ownerUserId || activeSubscriptions.has(`${app.ownerUserId}:${agentId}`))) {
+      personal.push({ appId, agentId, app });
     }
   }
   // #3655: one licence batch across the personal Apps, not a check per App.
-  const holds = await personalOrgAgentLicenseBatch(db, personal.map(({ app }) => ({ app, agentId: agent.id })));
-  personal.forEach(({ appId }, i) => { if (holds[i]) licensed.add(appId); });
+  const holds = await personalOrgAgentLicenseBatch(db, personal.map(({ app, agentId }) => ({ app, agentId })));
+  personal.forEach(({ appId, agentId }, i) => { if (holds[i]) licensed.get(agentId)!.add(appId); });
   return licensed;
+}
+
+/**
+ * #3464 Q2: `Agent.appCount` for many Agents: the usable installs only. The candidates come from
+ * {@link listAppInstallationCandidates}; {@link activeAppInstallLicenseIdsForAgents} decides each.
+ */
+export async function countUsableAppInstallations(
+  db: PrismaClient,
+  agentIds: readonly string[],
+): Promise<Map<string, number>> {
+  // One Agent takes the one-statement form; an Agent installed nowhere then costs nothing more.
+  const candidates = agentIds.length === 1
+    ? new Map([[agentIds[0]!, new Set((await db.app.findMany({
+        where: { ...appInstallationWhere(agentIds[0]!), deletedAt: null }, select: { id: true },
+      })).map((app) => app.id))]])
+    : await listAppInstallationCandidates(db, agentIds);
+  const appIds = [...new Set([...candidates.values()].flatMap((set) => [...set]))];
+  const usable = await activeAppInstallLicenseIdsForAgents(db, [...agentIds], appIds);
+  return new Map([...usable].map(([id, set]) => [id, set.size]));
 }
 
 /** Preserve these readers' physical-row membership contract. New DERIVED

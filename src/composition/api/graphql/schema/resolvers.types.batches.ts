@@ -8,7 +8,8 @@ import { DEFAULT_AI_CONFIG_NAME } from '../../../../modules/platform/lib/aiConfi
 import { AGENT_INCLUDE, type Context } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { defaultAiConfigMemo } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { loadApp } from '../../../../modules/platform/api/graphql/schema/resolvers.helpers.app.js';
-import { appInstallationWhere, countAppInstallations, listAppInstallations } from '../../../../modules/platform/lib/appInstallations.js';
+import { countUsableAppInstallations } from '../../../../modules/platform/lib/appAgent.js';
+import { listAppInstallations } from '../../../../modules/platform/lib/appInstallations.js';
 import { tickBatch } from '../../../../modules/core/api/graphql/schema/tickBatch.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 
@@ -42,14 +43,8 @@ export const agentImportsOf = tickBatch<string, Prisma.AgentImportGetPayload<obj
 export const appInstallationsOf = tickBatch<string, Awaited<ReturnType<typeof listAppInstallations>>>(
   async (ctx, appIds) => groupBy(await listAppInstallations(ctx.db, appIds), (row) => row.appId), []);
 
-export const appCountOf = tickBatch<string, number>(async (ctx, agentIds) => {
-  // One Agent keeps the single count: the three-statement form pays off only for a list.
-  if (agentIds.length === 1) {
-    const [id] = agentIds as [string];
-    return new Map([[id, await ctx.db.app.count({ where: { ...appInstallationWhere(id), deletedAt: null } })]]);
-  }
-  return countAppInstallations(ctx.db, agentIds);
-}, 0);
+export const appCountOf = tickBatch<string, number>(
+  (ctx, agentIds) => countUsableAppInstallations(ctx.db, agentIds), 0);
 
 export const appMemberCountOf = tickBatch<string, number>(async (ctx, appIds) => new Map(
   (await ctx.db.appMember.groupBy({ by: ['appId'], where: { appId: { in: appIds } }, _count: { _all: true } }))

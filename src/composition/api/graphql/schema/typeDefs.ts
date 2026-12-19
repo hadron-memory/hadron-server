@@ -5462,11 +5462,13 @@ const restTypeDefs = `#graphql
     """
     appAgents: [AppAgent!]!
     """
-    Adoption count: the owning tenant's total (#551). It counts every live
-    install of this Agent, including Apps the viewer may not be able to read,
-    so it can exceed the length of apps. It is 0 for any viewer outside the
-    owning tenant: the owning org's members, or for a user-owned agent its
-    owner (#1693). It is not the number of Apps the viewer can read.
+    Adoption count: the owning tenant's total (#551) of usable installs of this
+    Agent: installed, licensed and live. It counts Apps the viewer may not be
+    able to read, so it can exceed the length of apps, and it can also be
+    smaller, because apps keeps installs that are not usable. It is 0 for any
+    viewer outside the owning tenant: the owning org's members, or for a
+    user-owned agent its owner (#1693). It is not the number of Apps the viewer
+    can read.
     """
     appCount: Int!
     """

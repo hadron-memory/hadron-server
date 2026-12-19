@@ -37,6 +37,8 @@ beforeEach(async () => {
     const app = await db.app.create({ data: { id: generateId(), name: n, urn: `ac-${n}-${Date.now()}`, ownerUserId: owner.id } });
     await db.appMember.create({ data: { appId: app.id, userId: owner.id, role: 'owner' } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+    // #3464 Q2: only a usable install counts, so each owner holds a live subscription.
+    await db.agentSubscription.create({ data: { userId: owner.id, agentId: agent.id, activatedAt: new Date() } });
     return app.id;
   };
   appAId = await mkApp(appAOwner, 'a');
@@ -44,7 +46,7 @@ beforeEach(async () => {
 });
 
 describe('Agent.appCount viewer rows (#4346, ruling B)', () => {
-  it('counts every live install for the owning tenant, 0 for everyone else', async () => {
+  it('counts every usable install for the owning tenant, 0 for everyone else', async () => {
     expect(await A.appCount(agent, {}, ctx(appAOwner.id))).toBe(0); // owns App A, outside the owning org
     expect(await A.appCount(agent, {}, ctx(appBOwner.id))).toBe(0);
     expect(await A.appCount(agent, {}, ctx(orgMember.id))).toBe(2); // member of the owning org
@@ -73,7 +75,8 @@ describe('Agent.appCount SDL text (#4346)', () => {
     const at = text.indexOf('appCount: Int!');
     const doc = text.slice(Math.max(0, at - 700), at);
     expect(doc).toMatch(/owning tenant's total/);
-    expect(doc).toMatch(/including Apps the viewer may not be able to read/);
+    expect(doc).toMatch(/It counts Apps the viewer may not be able to read/);
+    expect(doc).toMatch(/usable installs/);
     expect(doc).toMatch(/0 for any viewer outside the owning tenant/);
   });
 });
