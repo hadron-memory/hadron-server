@@ -6736,9 +6736,9 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_update_nodes',
-    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. No authoredWith claim is taken: a node whose role rule names an author task is SKIPPED, and a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED.",
+    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED.",
     SHAPE_HADRON_UPDATE_NODES,
-    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun }) => {
+    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun, authoredWith }) => {
       const ctx: Context = {
         db,
         readsAuthorTask: mcpReadsTask(auth),
@@ -6754,7 +6754,7 @@ export function createMcpServerInstance(
       try {
         const result = await resolvers.Mutation.updateNodes(
           {},
-          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false } } as never,
+          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false, authoredWith } } as never,
           ctx,
         ) as { dryRun: boolean; results: Array<{ ref: string; status: string; reason?: string; revision?: number }> };
         const count = (status: string) => result.results.filter((r) => r.status === status).length;

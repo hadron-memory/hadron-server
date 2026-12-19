@@ -595,7 +595,14 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
 // reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
 // starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
-export const HADRON_SERVER_VERSION = '0.99.0';
+// 0.100.0 — ADDITIVE (GraphQL and MCP) and a BEHAVIOR CHANGE (#7040, cor:dmo:060:16, cor:agt:110:02): `UpdateNodesInput` and
+// `hadron_update_nodes` take `authoredWith`, ONE claim for the whole batch, as `updateNode` takes it for one node. It is judged once, before
+// any node is read (a dry run too): a claim naming a task the worker does not list refuses the whole call under every
+// TASK_USED_ENFORCEMENT, and so does a call with no claim under `refuse`. Each node then carries the claim as `updateNode` does: a
+// node whose role rule names the claimed task is written and stamped TASK, any other governed node is SKIPPED, and the claim is
+// recorded as `updatedUsing` on every node it reaches, an UNCHANGED one included. Before, a batch could pass no claim, so a worker
+// was warned on every call. No migration.
+export const HADRON_SERVER_VERSION = '0.100.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

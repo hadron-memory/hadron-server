@@ -188,6 +188,50 @@ async function runnableTask(tx: Prisma.TransactionClient, ref: string): Promise<
 
 const currentState = (): TaskUsedState | undefined => taskUsedStorage.getStore() as TaskUsedState | undefined;
 
+/** What a judged claim leaves: the record a write stamps, or that the writer named nothing and `warn` applies. */
+interface ClaimVerdict {
+  record: TaskUsedState['record'];
+  missing: boolean;
+}
+
+/**
+ * The judgement itself, on whatever client it is handed. Throws the refusal. No claim: refused under `refuse` for a
+ * worker session, else `missing` under `warn`. A claim naming a task the writer may not record is refused under every
+ * setting.
+ */
+async function judgeClaim(tx: Prisma.TransactionClient, state: TaskUsedState): Promise<ClaimVerdict> {
+  const { ctx, claim } = state;
+  const actor = currentActor();
+  const worker = actor.workerId != null;
+  if (!claim) {
+    const mode = worker ? taskUsedEnforcement() : 'accept';
+    if (mode === 'refuse') throw new TaskUsedError('TASK_USED_REQUIRED');
+    return { record: null, missing: mode === 'warn' };
+  }
+  if (claim.task === NO_TASK) {
+    if (!claim.reason?.trim()) throw new TaskUsedError('TASK_USED_NONE_NEEDS_REASON');
+    return { record: { updatedUsing: null, updatedUsingRevision: null, updatedUsingReason: claim.reason }, missing: false };
+  }
+  const task = await runnableTask(tx, claim.task);
+  const allowed = !!task && (worker
+    ? !!actor.agentId && await coreNeeds.use('agentListsTask')(tx, ctx, actor.agentId, task.id)
+    : await (ctx.readsAuthorTask ? ctx.readsAuthorTask(tx, task.memoryId, task.loc) : isMemoryReadableFresh(ctx, task.memoryId, tx)));
+  if (!allowed) throw new TaskUsedError('TASK_USED_NOT_IN_LIST');
+  return { record: { updatedUsing: task!.id, updatedUsingRevision: claim.revision!, updatedUsingReason: claim.reason?.trim() ? claim.reason : null }, missing: false };
+}
+
+/**
+ * #7040 — judge the door's claim once, up front, before any node is read or written, for a door whose writes are each
+ * their own transaction (`updateNodes`). It refuses the whole call with the door's existing code and changes no state: it
+ * records nothing to stamp and files no warning (the per-node writes do both, in their own transactions). Outside a door
+ * it does nothing. Read-only, on the pooled client; a dry run goes through it too.
+ */
+export async function judgeTaskUsedAtDoor(ctx: Context): Promise<void> {
+  const state = currentState();
+  if (!state) return;
+  await judgeClaim(ctx.db as unknown as Prisma.TransactionClient, state);
+}
+
 /**
  * Judge the door's claim, once per door, in the write's transaction. Throws the refusal; on a pass, sets the record
  * that the database client and the revision snapshot read. Outside a door it does nothing.
@@ -200,28 +244,12 @@ export async function assertTaskUsed(tx: Prisma.TransactionClient, opts?: { chan
   state.judgedIn = null;
   state.record = null;
   state.missing = false;
-  const { ctx, claim } = state;
-  const actor = currentActor();
-  const worker = actor.workerId != null;
-  if (!claim) {
-    const mode = worker ? taskUsedEnforcement() : 'accept';
-    if (mode === 'refuse') throw new TaskUsedError('TASK_USED_REQUIRED');
-    // A write that changes no row commits nothing to warn about (#6360, George F2); a refusal still applies.
-    state.missing = mode === 'warn' && !opts?.changesNothing;
-    if (state.missing) {
-      const [{ id }] = await tx.$queryRaw<[{ id: string }]>`SELECT pg_current_xact_id()::text AS id`;
-      state.missingTxIds.push(id);
-    }
-  } else if (claim.task === NO_TASK) {
-    if (!claim.reason?.trim()) throw new TaskUsedError('TASK_USED_NONE_NEEDS_REASON');
-    state.record = { updatedUsing: null, updatedUsingRevision: null, updatedUsingReason: claim.reason };
-  } else {
-    const task = await runnableTask(tx, claim.task);
-    const allowed = !!task && (worker
-      ? !!actor.agentId && await coreNeeds.use('agentListsTask')(tx, ctx, actor.agentId, task.id)
-      : await (ctx.readsAuthorTask ? ctx.readsAuthorTask(tx, task.memoryId, task.loc) : isMemoryReadableFresh(ctx, task.memoryId, tx)));
-    if (!allowed) throw new TaskUsedError('TASK_USED_NOT_IN_LIST');
-    state.record = { updatedUsing: task!.id, updatedUsingRevision: claim.revision!, updatedUsingReason: claim.reason?.trim() ? claim.reason : null };
+  const verdict = await judgeClaim(tx, state);
+  state.record = verdict.record;
+  state.missing = verdict.missing && !opts?.changesNothing;
+  if (state.missing) {
+    const [{ id }] = await tx.$queryRaw<[{ id: string }]>`SELECT pg_current_xact_id()::text AS id`;
+    state.missingTxIds.push(id);
   }
   state.judgedIn = tx;
 }

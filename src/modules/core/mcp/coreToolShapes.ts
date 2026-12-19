@@ -301,6 +301,7 @@ export const SHAPE_HADRON_UPDATE_NODE = {
 };
 
 export const SHAPE_HADRON_UPDATE_NODES = {
+  authoredWith: AUTHORED_WITH_ARG,
   urns: z.array(z.string()).describe('The nodes to change: fully-qualified node URNs (hrn:node:<root>:<memory>:<loc>) or ID-shape PKs. At most 50; an empty list, or the same reference twice, is refused.'),
   nodeType: z.string().optional().describe('Set every listed node to this nodeType.'),
   tags: tagsInputSchema.optional().describe('REPLACE every listed node\'s tag set with this one ([] clears it).'),

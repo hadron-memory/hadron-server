@@ -124,7 +124,7 @@ import { publishNodeWritten } from '../../../lib/events/nodeWritten.js';
 import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { assertRootAllocationAllowed, lockRootSiblings, markNodeWrittenInTx, nextSiblingSeq } from '../../../lib/nodeSeq.js';
 import { assertAuthoring, attestedAuthoring, authoringFromRequest, type AuthoringContext } from '../../../lib/authoringAttestation.js';
-import { assertTaskUsed, claimingDoor, recordTaskUsed, type AuthoredWithInput } from '../../../lib/taskUsed.js';
+import { assertTaskUsed, claimingDoor, judgeTaskUsedAtDoor, recordTaskUsed, type AuthoredWithInput } from '../../../lib/taskUsed.js';
 import { authoredContentChanged, carryNodeAuthorship, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../../lib/nodeAuthorship.js';
 import { patchProperties } from '../../../lib/propertiesPatch.js';
 import {
@@ -2953,6 +2953,11 @@ async function updateNodesBatch(rawInput: UpdateNodesRequest, ctx: Context): Pro
   requireCallerIdentity(ctx);
   const dryRun = rawInput?.dryRun === true;
   const { nodes, patch, reason } = screenUpdateNodesRequest(rawInput);
+  // #7040 — the batch's one claim is judged here, once, before any node is resolved, read or written (a dry run too): a
+  // claim naming a task the worker does not list, or none under `refuse`, refuses the whole call. Each node's own
+  // transaction judges it again (`assertTaskUsed`), and only a task list that changed mid-call can refuse there.
+  await judgeTaskUsedAtDoor(ctx);
+  const authoredWith = rawInput.authoredWith ?? undefined;
 
   // Pass 1 — resolution, no write. A reference that names no node the caller can see is UNAVAILABLE. An old address held by
   // several memories refuses the whole call when the caller can read one of them (resolveNodeRefForCaller already answers
@@ -2985,7 +2990,7 @@ async function updateNodesBatch(rawInput: UpdateNodesRequest, ctx: Context): Pro
     }
     let outcome: Omit<UpdateNodesEntry, 'ref'>;
     try {
-      outcome = await updateOneOfBatch(ctx, nodeId, patch, reason, dryRun);
+      outcome = await updateOneOfBatch(ctx, nodeId, patch, reason, dryRun, authoredWith);
     } catch (e) {
       // A fault is not a caller outcome, and it may have struck after this node was committed, so it is never reported as a
       // refusal (SKIPPED means a gate said no). The call fails loudly; the log names the node and every one already handled.
@@ -3001,10 +3006,10 @@ async function updateNodesBatch(rawInput: UpdateNodesRequest, ctx: Context): Pro
 }
 
 async function updateOneOfBatch(
-  ctx: Context, nodeId: string, patch: NodeClassificationPatch, reason: string, dryRun: boolean,
+  ctx: Context, nodeId: string, patch: NodeClassificationPatch, reason: string, dryRun: boolean, authoredWith?: AuthoredWithInput,
 ): Promise<Omit<UpdateNodesEntry, 'ref'>> {
   const outcome: { revised?: boolean } = {};
-  const input = { id: nodeId, ...patch, reason } as UpdateNodeInput;
+  const input = { id: nodeId, ...patch, reason, ...(authoredWith ? { authoredWith } : {}) } as UpdateNodeInput;
   try {
     // A caller who may write a memory without reading its content (a user-owned Agent's system memory, an App's install
     // memory) must not learn, through UNCHANGED against UPDATED or a free dry run, whether a value equals the stored one:
@@ -3185,7 +3190,7 @@ export const nodeMutations = {
 
     // #332 — the batch classification update: one shared patch over an explicit node list (see updateNodesBatch).
     updateNodes: claimingDoor(
-      () => undefined,
+      ({ input }: { input: UpdateNodesRequest }) => input?.authoredWith,
       async (_: unknown, { input }: { input: UpdateNodesRequest }, ctx: Context) => updateNodesBatch(input, ctx),
     ),
 

@@ -7924,6 +7924,14 @@ const restTypeDefs = `#graphql
     reason: String!
     "Run every gate for every node and report what would change, writing nothing."
     dryRun: Boolean = false
+    """
+    #7040 — the role task this batch followed: ONE claim for the whole call, taken as every node's own claim (as for
+    updateNode). A worker session names one of its Agent's tasks, or "none" with a reason. Judged once, before any node is
+    read: a claim naming a task the worker does not list refuses the call whole under every TASK_USED_ENFORCEMENT, and
+    so does a call with no claim under refuse. A node whose role rule names an author task passes only when that is the
+    claimed task; every other such node is SKIPPED. See AuthoredWithInput.
+    """
+    authoredWith: AuthoredWithInput
   }
 
   """
