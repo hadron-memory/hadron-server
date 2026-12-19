@@ -99,6 +99,8 @@ Run the full link → mock code → callback → connection-row walk from the ap
 incus exec hadron-e2e-NAME -- docker exec -i hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs
 ```
 
+Each HTTP step of the walk has a deadline (30 s; `PROVIDER_WALK_TIMEOUT_MS` sets it, a positive integer of milliseconds), so an unresponsive app or mock fails the walk with `provider walk step "<step>" timed out after N ms` instead of hanging it. The message names the step only: never the URL, a credential, a code or an OAuth state. `PROVIDER_WALK_BASE`, `PROVIDER_WALK_MOCK` and `PROVIDER_WALK_CREDENTIALS` point the walk at a local stub for its own test (`provider-walk-timeout6221.test.mjs`).
+
 The walk opens the real Hadron consent link and obtains the state from the real provider
 redirect, but does **not** visit the external provider. It asks the internal mock's
 `POST /__test/issue` for a synthetic code and sends it to the real callback. To exercise a
