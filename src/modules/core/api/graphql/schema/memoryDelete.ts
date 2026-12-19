@@ -1,11 +1,11 @@
 import { GraphQLError } from 'graphql';
 import type { Memory, Prisma } from '../../../../../generated/prisma/index.js';
 import { softDeleteMemoryAssets } from '../../../lib/asset/memoryDelete.js';
-import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { lockMemoryStructure } from '../../../lib/memoryStructureLock.js';
 import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../../lib/memoryRemoval.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import type { Context } from './resolvers.helpers.js';
+import { isUndeletableSystemMemory, undeletableSystemMemoryError } from './resolvers.memoryDeleteAccess.js';
 
 /**
  * The transactional half of `deleteMemory`: everything it does once the caller has been judged outside the transaction. Shared by the
@@ -43,8 +43,8 @@ export async function deleteMemoryInTx(
   await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
   const current = await tx.memory.findUniqueOrThrow({ where: { id: memoryId } });
   await authorize(tx, current);
-  if (current.class === 'system' && !isInstallMemoryRow(current)) {
-    throw new Error('Cannot delete an agent system memory directly. Delete the owning agent instead.');
+  if (isUndeletableSystemMemory(current)) {
+    throw undeletableSystemMemoryError();
   }
   const hosted = await tx.channel.findFirst({
     where: { memoryId, deletedAt: null },

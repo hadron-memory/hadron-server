@@ -1,4 +1,4 @@
-import { isUndeletableSystemMemory, requireMemoryDeleteAccess } from './resolvers.memoryDeleteAccess.js';
+import { isUndeletableSystemMemory, requireMemoryDeleteAccess, undeletableSystemMemoryError } from './resolvers.memoryDeleteAccess.js';
 import {
   askBeforeVisibilityChange, encryptAboveForNode, encryptAboveOnPromotion, refuseHeldBackEncryption, visibilityChangedInTransaction,
 } from '../../../lib/memoryChangeHooks.js';
@@ -1371,7 +1371,7 @@ export const memoryMutations = {
       // removed by deleting the agent. This prevents the agent from ending
       // up with no brain via a stray deleteMemory call.
       if (isUndeletableSystemMemory(memory)) {
-        throw new Error('Cannot delete an agent system memory directly. Delete the owning agent instead.');
+        throw undeletableSystemMemoryError();
       }
       // #5394: the transactional half is shared with the hand-run deletion script, so both take exactly the same path.
       await ctx.db.$transaction((tx) =>

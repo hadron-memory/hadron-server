@@ -1,6 +1,7 @@
 import type { Memory } from '../../../../../generated/prisma/index.js';
 import { requireOrgAction } from '../../../../auth/lib/auth/orgAction.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
+import { GraphQLError } from 'graphql';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { platformAdminActsOnUserOwnedMemory } from '../../../lib/auth/platformAdminMemoryActs.js';
@@ -40,4 +41,15 @@ export async function requireMemoryDeleteAccess(authCtx: Context, current: Memor
 /** The post-gate refusal shared with deleteMemory; install memories are the exception. */
 export function isUndeletableSystemMemory(memory: Memory): boolean {
   return memory.class === 'system' && !isInstallMemoryRow(memory);
+}
+
+/**
+ * #7052 (cor:api:260:01): the refusal for deleting an Agent's system memory, raised on purpose, so it carries its own code and its
+ * message reaches the client; a plain Error would be masked as INTERNAL_SERVER_ERROR. Both throw sites (the resolver, after the
+ * authorization, and `deleteMemoryInTx`, again under the row lock) use this one function.
+ */
+export function undeletableSystemMemoryError(): GraphQLError {
+  return new GraphQLError('Cannot delete an agent system memory directly. Delete the owning agent instead.', {
+    extensions: { code: 'BAD_USER_INPUT' },
+  });
 }

@@ -15189,6 +15189,10 @@ const restTypeDefs = `#graphql
     #1734 (hrn:node:hadronmemory.com:specs:cor:acl:010:01): a platform ADMIN/OWNER, as themselves, may also delete a memory
     a person owns, without reading it; never a personal or private one, nor a per-user chat's.
 
+    #7052 (hrn:node:hadronmemory.com:specs:cor:api:260:01): an Agent's system memory is never deleted directly, whoever asks; the refusal is BAD_USER_INPUT
+    ("Cannot delete an agent system memory directly. Delete the owning agent instead."). It comes after the authorization,
+    so a caller who cannot open the memory gets MEMORY_NOT_FOUND. An install memory is not affected.
+
     Accepts the entity's ID or URN.
     """
     deleteMemory(ref: ID!): Boolean!
