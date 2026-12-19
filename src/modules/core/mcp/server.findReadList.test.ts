@@ -322,6 +322,7 @@ describe('#180 Bug 2 — hadron_find_nodes excludes soft-deleted nodes', () => {
     const text = await srv.callToolText('hadron_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
+      nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
     });
     expect(text).not.toContain(fx.nodes.archiveOldTombstoned.loc);
     // sanity: live siblings still present
@@ -567,6 +568,7 @@ describe('#170 — hadron_find_nodes wildcard survey end-to-end', () => {
     const text = await srv.callToolText('hadron_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
+      nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
     });
     // Live nodes present.
     expect(text).toContain(fx.nodes.archive.loc);
@@ -618,6 +620,7 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
     const text = await srv.callToolText('hadron_find_nodes', {
       query: 'archive',
       memoryUrn: fx.memory.urn,
+      nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
     });
 
     // The archive node has only `nodeType: 'parent'` (no description, no
@@ -758,6 +761,7 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
     const text = await srv.callToolText('hadron_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
+      nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
     });
     expect(text).toContain(runnableLoc);
     expect(text).toContain(fx.nodes.archive.loc);

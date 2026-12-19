@@ -69,6 +69,7 @@ beforeEach(async () => {
   await db.app.delete({ where: { id: seedApp.id } });
   nodeId = root.id;
   nodeLoc = root.loc;
+  chatType = root.nodeType;
   await db.node.update({ where: { id: nodeId }, data: { name: `${NEEDLE} private chat`, content: `${NEEDLE} secret content` } });
   const holding = await db.memory.findUniqueOrThrow({ where: { id: holdingId } });
   holdingUrn = holding.urn;
@@ -87,8 +88,10 @@ const readsByIdGql = async (who: string) => !!(await Q.node({}, { ref: nodeId },
 const nodeByLocGql = async (who: string, memoryRef: string, loc = nodeLoc) => {
   try { return { node: !!(await Q.node({}, { ref: loc, memoryRef }, gql(who))) }; } catch (e: any) { return { code: e?.extensions?.code ?? 'error', message: String(e?.message ?? '').replace(/[0-9a-z]{32}|holding88\.test:[a-z0-9-]+/gi, '<REF>') }; }
 };
+// #5452: the holding's chat root is not an `info` node, so a search names its type (the default is info only).
+let chatType = 'info';
 const findGql = async (who: string, scoped: boolean) => {
-  const out = await Q.findNodes({}, { query: NEEDLE, mode: 'keyword', limit: 50, ...(scoped ? { filter: { memoryRefs: [holdingId] } } : {}) }, gql(who));
+  const out = await Q.findNodes({}, { query: NEEDLE, mode: 'keyword', limit: 50, filter: { nodeType: chatType, ...(scoped ? { memoryRefs: [holdingId] } : {}) } }, gql(who));
   return out.hits.map((h: { node: { memoryId: string } }) => h.node.memoryId).filter((m: string) => m === holdingId).length;
 };
 const code88 = async (p: Promise<unknown>) => { try { await p; return 'ok'; } catch (e: any) { return e?.extensions?.code ?? e?.message ?? 'error'; } };
@@ -100,7 +103,7 @@ describe('a per-user chat holding is read on the node side by its creator alone 
     expect(await nodeByLocGql('creator', holdingId)).toEqual({ node: true });
     expect(await findGql('creator', true)).toBeGreaterThan(0);
     expect(await mcp('creator').callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, depth: 2 })).toContain(nodeLoc.split(':').pop()!);
-    expect(await mcp('creator').callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, query: NEEDLE, mode: 'keyword' })).toContain(NEEDLE);
+    expect(await mcp('creator').callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, query: NEEDLE, mode: 'keyword', nodeType: chatType })).toContain(NEEDLE);
     expect(await mcp('creator').callToolText('hadron_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` })).toContain(`${NEEDLE} secret content`);
   });
 
@@ -120,8 +123,8 @@ describe('a per-user chat holding is read on the node side by its creator alone 
       });
       it('MCP: hadron_list_nodes, hadron_find_nodes (scoped and unscoped) and hadron_get_node show nothing', async () => {
         const list = await mcp(who).callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, depth: 2 });
-        const find = await mcp(who).callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, query: NEEDLE, mode: 'keyword' });
-        const findAll = await mcp(who).callToolText('hadron_find_nodes', { query: NEEDLE, mode: 'keyword', allMemories: true });
+        const find = await mcp(who).callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, query: NEEDLE, mode: 'keyword', nodeType: chatType });
+        const findAll = await mcp(who).callToolText('hadron_find_nodes', { query: NEEDLE, mode: 'keyword', nodeType: chatType, allMemories: true });
         const get = await mcp(who).callToolText('hadron_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` });
         for (const text of [list, find, findAll, get]) {
           expect(text).not.toContain(`${NEEDLE} private chat`);
@@ -409,7 +412,7 @@ describe('a per-user chat holding is read on the node side by its creator alone 
   describe('creator controls for every surface, the other write refusals and the record gate on marker-carrying rows (BLIND delta, F3 and F4)', () => {
     it('the creator reaches the holding through the surfaces the platform-role pins close', async () => {
       expect(await findGql('creator', false)).toBeGreaterThan(0);
-      expect(await mcp('creator').callToolText('hadron_find_nodes', { query: NEEDLE, mode: 'keyword', allMemories: true })).toContain(NEEDLE);
+      expect(await mcp('creator').callToolText('hadron_find_nodes', { query: NEEDLE, mode: 'keyword', nodeType: chatType, allMemories: true })).toContain(NEEDLE);
       expect(await code88(M.updateNode({}, { input: { ref: nodeId, description: 'creator88' } }, gql('creator')))).toBe('ok');
       expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).description).toBe('creator88');
       const dry = await M.searchReplaceInNodes({}, { input: { oldText: NEEDLE, newText: 'x', memoryRefs: [holdingId], fields: ['content', 'name'], dryRun: true } }, gql('creator'));

@@ -94,10 +94,10 @@ export const hadronFindNodes: RunToolDef = {
     memoryUrn: { type: 'string', minLength: 1, description: 'Optional memory URN within this run’s organization.' },
     limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT },
     // #5485: the node-type vocabulary of the MCP tool, so a run can ask for instructions (nodes of type system).
-    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Not comment or chat-message.' },
-    nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these. Not together with nodeType. Not comment or chat-message.' },
-    isRunnable: { type: 'boolean', description: 'true returns only runnable nodes (tasks) and is an explicit ask for instructions: it lifts the default that leaves system nodes out.' },
-    role: { type: 'string', minLength: 1, description: 'Only nodes with this role or a dotted descendant. A role in an instruction family (task, process, prompt, chatbot) lifts the default that leaves system nodes out.' },
+    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Without nodeType or nodeTypes only info nodes are searched. Not comment or chat-message.' },
+    nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these, for example ["record"] for run outputs. Not together with nodeType. Not comment or chat-message. Without nodeType or nodeTypes only info nodes are searched.' },
+    isRunnable: { type: 'boolean', description: 'true returns only runnable nodes (tasks) and is an explicit ask for instructions: it keeps every type but chat-message instead of info only.' },
+    role: { type: 'string', minLength: 1, description: 'Only nodes with this role or a dotted descendant. A role in an instruction family (task, process, prompt, chatbot) keeps every type but chat-message instead of info only.' },
   } },
   execute: async (ctx, args) => {
     if (Object.keys(args).some(key => !['query', 'memoryUrn', 'limit', 'nodeType', 'nodeTypes', 'isRunnable', 'role'].includes(key))) throw invalidArguments();

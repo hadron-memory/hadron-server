@@ -230,12 +230,12 @@ const restTypeDefs = `#graphql
     memoryRefs: [ID!]
     "Restrict by memory class. SYSTEM is excluded by default; passing this (or naming a system memory in memoryRefs) overrides that."
     memoryClasses: [MemoryClass!]
-    "Without it, system and chat-message nodes are left out (hrn:node:hadronmemory.com:specs:cor:api:090:02); naming one of them returns it. Two classes of content: knowledge (the default) and instructions for an LLM (type system: tasks, processes, boot prompts, chatbot scripts); asking for instructions (isRunnable true, or a role in an instruction family) lifts system as naming a type does (#5485), and allNodeTypes asks for every type. record nodes are never left out. An explicit 'comment' with no contentScope searches comments (as COMMENTS)."
+    "Without it (and without nodeTypes or allNodeTypes), a search includes only info nodes (#5452, hrn:node:hadronmemory.com:specs:cor:api:090:02): record, task, parent, system, chat-message and any other type are left out until named; naming one returns it. Asking for instructions (isRunnable true, or a role in an instruction family) is an explicit ask and keeps every type but chat-message (#5485). allNodeTypes asks for every type. An explicit 'comment' with no contentScope searches comments (as COMMENTS)."
     nodeType: String
     """
     #3113 — an explicit list of node types, a union: only nodes whose type is in the list
     (hrn:node:hadronmemory.com:specs:cor:api:090:02). It narrows, ANDs every other filter and, being
-    explicit, replaces the default that leaves out system and chat-message nodes; it never lifts the memory-class
+    explicit, replaces the info-only node-type default (#5452); it never lifts the memory-class
     default, access, deleted rows or inheritance. Values are exact and case-sensitive; an unknown
     value matches nothing. null is the same as omitted. Refused with BAD_USER_INPUT: an empty list,
     both nodeType and nodeTypes (an empty string counts as set), more than 20 entries (counted
@@ -246,7 +246,7 @@ const restTypeDefs = `#graphql
     nodeTypes: [String!]
     """
     #5637 — every node type (hrn:node:hadronmemory.com:specs:cor:api:090:02). true lifts ONLY the node-type default,
-    the one that leaves out system and chat-message nodes, so a search returns nodes of every type. It lifts nothing else:
+    the one that includes info nodes only (#5452), so a search returns nodes of every type. It lifts nothing else:
     the memory-class default, access (a memory you cannot read answers the same empty result with or without it),
     deleted rows, the comment default (contentScope is its own filter, so comments stay out unless asked for) and every
     other filter behave as without it, in every search mode. false and null are the same as omitted. Refused with
@@ -11064,6 +11064,8 @@ const restTypeDefs = `#graphql
     does not declare are unchanged, and a caller who cannot read the memory gets the
     answer it always got. Malformed input is still BAD_USER_INPUT. The declared
     fields are discovered through Memory.schema.
+    A collection is scoped by objectType, never by node type: the info-only default of an unqualified findNodes does not
+    apply, so every object of the collection is returned and counted whatever its nodeType (#5452).
     """
     findObjects(
       "Memory ID or fully-qualified URN (hrn:memory:...) — relative refs are rejected (spec 022)."

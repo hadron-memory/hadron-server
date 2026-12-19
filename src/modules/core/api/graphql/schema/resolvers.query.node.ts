@@ -35,7 +35,7 @@ import { certifiedHybridRanking, hybridKeywordCandidates } from '../../../lib/re
 import { isStatementTimeout, vectorSearchTimeoutMs } from '../../../services/embedding/vectors.js';
 import { emitNodeUrnV2, bestEffortFlatNodeUrn } from '../../../../../shared/lib/urnEmit.js';
 import { getRetrievalProvider } from '../../../lib/retrieval/postgres.js';
-import { defaultExcludedNodeTypes } from '../../../lib/retrieval/defaultNodeTypes.js';
+import { defaultNodeTypeClause } from '../../../lib/retrieval/defaultNodeTypes.js';
 import { checkAllNodeTypesFilter, checkNodeTypesFilter, NodeTypesFilterError } from '../../../lib/retrieval/nodeTypeList.js';
 import { checkLocsFilter, LocsFilterError } from '../../../lib/retrieval/locList.js';
 import { assertRegexPatternAllowed } from '../../../lib/retrieval/regexGuard.js';
@@ -1312,7 +1312,7 @@ export const nodeQueries = {
         // orthogonal to the memory-class exclusion above).
         // #3113 — an explicit list (validated above) is explicit too: it narrows
         // to the named types and replaces the default.
-        ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : f.allNodeTypes === true ? {} : { nodeType: { notIn: [...defaultExcludedNodeTypes(f)] } }), // #5637: allNodeTypes lifts this default only; #5485: asking for instructions lifts system
+        ...(nodeTypes ? { nodeType: { in: nodeTypes } } : f.nodeType ? { nodeType: f.nodeType } : f.allNodeTypes === true ? {} : { nodeType: defaultNodeTypeClause(f) }), // #5637: allNodeTypes lifts this default only; #5452: info only; #5485: asking for instructions keeps every type but chat-message
         ...(f.objectType ? { objectType: f.objectType } : {}),
         ...(f.isRunnable != null ? { isRunnable: f.isRunnable } : {}),
         ...(f.role != null

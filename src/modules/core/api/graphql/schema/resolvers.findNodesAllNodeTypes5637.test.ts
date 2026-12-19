@@ -48,7 +48,8 @@ async function mk(loc: string, nodeType: string, extra: Record<string, unknown> 
   return id;
 }
 
-const HIDDEN = ['conv:sys', 'conv:chat'];
+// #5452: the default is info only, so every type but info is hidden until named.
+const HIDDEN = ['conv:chat', 'conv:sys', 'conv:task', 'conv:widget'];
 const ALL = ['conv:chat', 'conv:info', 'conv:sys', 'conv:task', 'conv:widget'];
 
 beforeEach(async () => {
@@ -67,7 +68,7 @@ beforeEach(async () => {
 describe('lifts the node-type default, in every mode', () => {
   it('filter-only: without the option the hidden types stay out; with it they come back with the rest', async () => {
     const base = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv' } });
-    expect(locs(base)).toEqual(['conv:info', 'conv:task', 'conv:widget']);
+    expect(locs(base)).toEqual(['conv:info']);
     for (const off of [undefined, null, false]) {
       const same = await findNodes({ filter: { memoryRefs: [memoryId], childrenOf: 'conv', allNodeTypes: off } });
       expect(locs(same)).toEqual(locs(base));

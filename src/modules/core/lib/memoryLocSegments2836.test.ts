@@ -3,8 +3,8 @@
  * findNodes, and stay sibling-bounded because the walk reads an eligible-row partial index.
  *
  * - Drift: the index's WHERE clause (migration and post-push.sql, byte for byte) is the walk's
- *   predicate, built from UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES plus comment. Adding a type to
- *   the default without a new index migration fails here.
+ *   predicate, built from its own list, SEGMENT_INELIGIBLE_NODE_TYPES (#5452: it shares nothing with
+ *   search's default). Adding a type to that list without a new index migration fails here.
  * - Reachability: EXPLAIN of the exact application query, with the full index out of the planner's
  *   choice, shows every leg scanning the partial index. A predicate the planner cannot prove fails
  *   here. Which index it PREFERS is not pinned: that follows the index's density across the table
@@ -16,7 +16,6 @@ import { Client } from 'pg';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES } from './retrieval/defaultNodeTypes.js';
 import {
   SEGMENT_ELIGIBLE_INDEX,
   SEGMENT_INELIGIBLE_NODE_TYPES,
@@ -39,10 +38,9 @@ describe('#2836 eligible-row index: lockstep and list drift', () => {
     expect(postPush).toBe(migration);
   });
 
-  it('the index WHERE clause is the walk predicate, built from the shared default list plus comment', () => {
+  it('the index WHERE clause is the walk predicate, built from the segment list alone', () => {
     // #5639: browsing shows every type; only comment stays out (search's own default list is separate).
     expect(SEGMENT_INELIGIBLE_NODE_TYPES).toEqual(['comment']);
-    expect(UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES).toEqual(['system', 'chat-message']);
     expect(migration).toContain(`ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))`);
     expect(migration.endsWith(`WHERE ${segmentEligibleSql()};`)).toBe(true);
     expect(segmentEligibleSql('n')).toBe(segmentEligibleSql().replace(/\b(deleted_at|node_type|loc) /g, 'n.$1 '));

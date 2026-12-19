@@ -31,7 +31,7 @@ import { vectorSearchNodes, vectorSearchChunks, vectorRanksOf, type NodeVectorSc
 import { UnindexableQueryError, compileBooleanQuery } from './tsquery.js';
 import { compileNodeWhere, compileNodePropertySort } from './nodeWhere.js';
 import { regexSearchTimeoutMs } from './regexTimeout.js';
-import { defaultExcludedNodeTypes } from './defaultNodeTypes.js';
+import { defaultNodeTypeClause } from './defaultNodeTypes.js';
 import { PARENT_LOC_SQL } from '../childLoc.js';
 import { branchSqlClause } from '../auth/branchRead.js';
 
@@ -53,13 +53,15 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   if (flt.tombstoneMemoryIds !== undefined) {
     parts.push(`(deleted_at IS NULL OR (node_type <> 'comment' AND memory_id = ANY(${bind(flt.tombstoneMemoryIds)}::text[])))`);
   }
-  // Explicit nodeType wins; otherwise exclude the unqualified-search defaults,
-  // system and chat-message (#2836; node_type is NOT NULL, default 'info').
+  // Explicit nodeType wins; otherwise the unqualified-search default: `info` only (#5452; node_type is NOT NULL, default 'info').
   // #3113 — an explicit list is also explicit: it narrows to the named types and replaces the default.
   if (flt.nodeTypes) parts.push(`node_type = ANY(${bind(flt.nodeTypes)}::text[])`);
   else if (flt.nodeType) parts.push(`node_type = ${bind(flt.nodeType)}`);
-  // #5637 — allNodeTypes lifts exactly this default and nothing else. #5485 — asking for instructions lifts `system` from it.
-  else if (!flt.allNodeTypes) parts.push(`node_type <> ALL(${bind([...defaultExcludedNodeTypes(flt)])}::text[])`);
+  // #5637 — allNodeTypes lifts exactly this default and nothing else. #5485 — asking for instructions keeps every type but chat-message.
+  else if (!flt.allNodeTypes) {
+    const dflt = defaultNodeTypeClause(flt);
+    parts.push('in' in dflt ? `node_type = ANY(${bind(dflt.in)}::text[])` : `node_type <> ALL(${bind(dflt.notIn)}::text[])`);
+  }
   if (flt.objectType) parts.push(`object_type = ${bind(flt.objectType)}`); // #725 collection facet
   if (flt.isRunnable != null) parts.push(`is_runnable = ${bind(flt.isRunnable)}`);
   if (flt.role != null) {

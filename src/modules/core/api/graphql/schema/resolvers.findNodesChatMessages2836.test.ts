@@ -1,8 +1,9 @@
 /**
  * #2836 (cor:api:090:02) — unqualified search leaves out `chat-message` nodes,
  * alongside `system`, in every findNodes mode and through MCP. Explicit wins:
- * `nodeType: "chat-message"` returns them, access gate unchanged. `record` is
- * never excluded, so a chatbot chat root's `record` messages stay searchable.
+ * `nodeType: "chat-message"` returns them, access gate unchanged. #5452: the unqualified
+ * default is `info` only, so `record` (a chatbot root's messages, run outputs) and the chat
+ * roots are hidden too until named.
  */
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -81,18 +82,18 @@ const MODES: Array<[string, Record<string, unknown>]> = [
 ];
 
 describe('findNodes leaves chat-message nodes out of unqualified search (cor:api:090:02)', () => {
-  it.each(MODES)('%s: no chat-message hit without a nodeType; record and chatbot record messages stay', async (_m, args) => {
+  it.each(MODES)('%s: no chat-message hit without a nodeType; record and chat roots are hidden too (#5452)', async (_m, args) => {
     const res = await findNodes({ ...args, filter: { memoryRefs: [memory.id] }, limit: 50 });
     const got = locs(res);
     for (const loc of MSG_LOCS) expect(got).not.toContain(loc);
-    expect(got).toEqual(expect.arrayContaining(['doc', 'run-output', BOT_MSG]));
+    expect(got).toEqual(['doc']);
   });
 
-  it('a loc-prefix read of a team chat root returns no messages; of a chatbot root, its record messages', async () => {
+  it('a loc-prefix read of a team chat root returns no messages; of a chatbot root, its record messages are hidden by the info-only default', async () => {
     const team = await findNodes({ filter: { memoryRefs: [memory.id], locPrefix: `${CHAT_ROOT}:` }, limit: 50 });
     expect(locs(team)).toEqual([]);
     const bot = await findNodes({ filter: { memoryRefs: [memory.id], locPrefix: `${BOT_ROOT}:` }, limit: 50 });
-    expect(locs(bot)).toEqual([BOT_MSG]);
+    expect(locs(bot)).toEqual([]);
   });
 
   it.each([
@@ -107,7 +108,7 @@ describe('findNodes leaves chat-message nodes out of unqualified search (cor:api
       })),
     });
     const res = await findNodes({ query: 'harbor', ...args, sort: 'loc', filter: { memoryRefs: [memory.id] }, limit: 2 });
-    expect(locs(res)).toEqual([BOT_ROOT, BOT_MSG]);
+    expect(locs(res)).toEqual(['doc']); // the only info node; the 30 messages never took a slot
   });
 
   it('vector: older message vectors that outrank every eligible node never empty a small page', async () => {
@@ -125,8 +126,8 @@ describe('findNodes leaves chat-message nodes out of unqualified search (cor:api
 
   it('the browse total counts what the page can show', async () => {
     const res = await findNodes({ filter: { memoryRefs: [memory.id], locPrefix: `${CHAT_ROOT}` }, includeTotal: true, limit: 50 });
-    expect(locs(res)).toEqual([CHAT_ROOT]);
-    expect(res.total).toBe(1);
+    expect(locs(res)).toEqual([]); // the chat root is not an info node (#5452)
+    expect(res.total).toBe(0);
   });
 
   it.each(MODES)('%s: explicit nodeType chat-message returns them', async (_m, args) => {
@@ -148,7 +149,7 @@ describe('findNodes leaves chat-message nodes out of unqualified search (cor:api
     const team = await findNodes({ ...args, filter: { memoryRefs: [memory.id], childrenOf: `${CHAT_ROOT}:messages` }, limit: 50 });
     expect(locs(team)).toEqual([]);
     const bot = await findNodes({ ...args, filter: { memoryRefs: [memory.id], childrenOf: `${BOT_ROOT}:messages` }, limit: 50 });
-    expect(locs(bot)).toEqual([BOT_MSG]);
+    expect(locs(bot)).toEqual([]);
   });
 
   it.each(MODES)('%s: childrenOf with nodeType chat-message returns the direct messages', async (_m, args) => {
@@ -175,7 +176,7 @@ describe('hadron_find_nodes', () => {
     for (const mode of ['keyword', 'regex', 'vector', 'hybrid']) {
       const plain = await mcp.callToolText('hadron_find_nodes', { query: 'harbor', mode, memoryUrn: urn, limit: 50 });
       for (const loc of MSG_LOCS) expect(plain).not.toContain(loc);
-      expect(plain).toContain(BOT_MSG);
+      expect(plain).not.toContain(BOT_MSG); // record is hidden by the info-only default (#5452)
       const typed = await mcp.callToolText('hadron_find_nodes', { query: 'harbor', mode, memoryUrn: urn, nodeType: 'chat-message', limit: 50 });
       for (const loc of MSG_LOCS) expect(typed).toContain(loc);
     }

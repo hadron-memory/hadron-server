@@ -67,7 +67,7 @@ beforeEach(async () => {
       memoryId: memory.id,
       loc: 'chats:team',
       name: 'Team chat',
-      nodeType: 'chat',
+      nodeType: 'info',
     },
   });
 });

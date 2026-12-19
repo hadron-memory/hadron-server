@@ -33,7 +33,7 @@ async function fixture() {
     const m = await db.memory.create({
       data: { name: slug, urn: `${orgB.urn}:${slug}`, class: 'knowledge', visibility: 'PUBLIC', organizationId: orgB.id, ...extra },
     });
-    await db.node.create({ data: { memoryId: m.id, loc: LOC, name: `needle3306 ${slug}`, content: `secret ${slug}`, nodeType: 'record' } });
+    await db.node.create({ data: { memoryId: m.id, loc: LOC, name: `needle3306 ${slug}`, content: `secret ${slug}`, nodeType: 'info' } });
     return m;
   };
   const pub = await memory('pub');
@@ -169,7 +169,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
     });
     it('0114B does not hand a session-bound key its own App team space', async () => {
       const team = await db.memory.create({ data: { name: 'team', urn: `${f.orgA.urn}:team`, class: 'app', appId: f.app.id, organizationId: f.orgA.id } });
-      await db.node.create({ data: { memoryId: team.id, loc: LOC, name: 'team private', content: 'not public', nodeType: 'record' } });
+      await db.node.create({ data: { memoryId: team.id, loc: LOC, name: 'team private', content: 'not public', nodeType: 'info' } });
       expect(await canReadMemory(db, f.confined as never, team.id)).toBe(false);
       expect(await Q.node({}, { ref: urn(team) }, f.confined)).toBeNull();
       expect(await getAccessibleMemoryIds(f.confined, team.id)).toEqual([]);
@@ -198,7 +198,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
       const owner = await db.user.create({ data: { id: generateId(), email: `selector-${generateId().toLowerCase()}@example.test` } as never });
       const ownerMemory = await db.memory.create({ data: { name: 'owner', urn: `${f.orgA.urn}:owner`, class: 'private', userId: owner.id, ownerUserId: owner.id } });
       const team = await db.memory.create({ data: { name: 'team', urn: `${f.orgA.urn}:team`, class: 'app', appId: f.app.id, organizationId: f.orgA.id } });
-      for (const m of [ownerMemory, team]) await db.node.create({ data: { memoryId: m.id, loc: LOC, name: 'needle3306 denied', content: 'hidden', nodeType: 'record' } });
+      for (const m of [ownerMemory, team]) await db.node.create({ data: { memoryId: m.id, loc: LOC, name: 'needle3306 denied', content: 'hidden', nodeType: 'info' } });
       const mcp = createTestableMcpServer(f.confined as never);
       const args = (memoryUrn: string) => ({
         ...(tool === 'hadron_find_nodes' ? { query: 'needle3306', mode: 'keyword' } : { depth: 2 }),
@@ -242,7 +242,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
       const privateMemory = await db.memory.create({ data: { name: 'private asset', urn: `${f.orgA.urn}:private-asset`, class: 'private', userId: owner.id, ownerUserId: owner.id } });
       const asset = await db.asset.create({ data: { memoryId: privateMemory.id, filename: 'private.txt', mimeType: 'text/plain', sizeBytes: 1, storageKey: `test/${privateMemory.id}` } });
       const parentMemory = await db.memory.create({ data: { name: 'personal parent', urn: `${f.orgA.urn}:personal-parent`, class: 'personal', userId: owner.id, ownerUserId: owner.id } });
-      const parent = await db.node.create({ data: { memoryId: parentMemory.id, loc: LOC, name: 'personal parent', nodeType: 'record', data: { asset: { id: asset.id } } } });
+      const parent = await db.node.create({ data: { memoryId: parentMemory.id, loc: LOC, name: 'personal parent', nodeType: 'info', data: { asset: { id: asset.id } } } });
       const run = { ...f.run, userId: owner.id };
       const principal = { db, ...runAuthContext(run) } as Context;
       expect(await canReadMemory(db, principal as never, parentMemory.id)).toBe(true);
@@ -254,7 +254,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
     });
     it('an unscoped node search still returns item-linked PUBLIC knowledge exactly as before (only the item-less sweep goes)', async () => {
     const linked = await db.memory.create({ data: { name: 'linked', urn: `${f.orgB.urn}:linked`, class: 'knowledge', visibility: 'PUBLIC', organizationId: f.orgB.id } });
-    await db.node.create({ data: { memoryId: linked.id, loc: LOC, name: 'needle3306 linked', content: 'x', nodeType: 'record' } });
+    await db.node.create({ data: { memoryId: linked.id, loc: LOC, name: 'needle3306 linked', content: 'x', nodeType: 'info' } });
     const agent = await db.agent.create({ data: { id: generateId(), organizationId: f.orgA.id, urn: `${f.orgA.urn}:ag-linked`, name: 'Linked' } });
     await db.appAgent.create({ data: { appId: f.app.id, agentId: agent.id } });
     await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: linked.id, role: 'read' } });
@@ -278,7 +278,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
       });
       if (slug === 'nodeowner') expect(row).not.toBeNull();
       if (row) {
-        await db.node.create({ data: { memoryId: row.id, loc: LOC, name: `needle3306 ${slug}`, content: `secret ${slug}`, nodeType: 'record' } });
+        await db.node.create({ data: { memoryId: row.id, loc: LOC, name: `needle3306 ${slug}`, content: `secret ${slug}`, nodeType: 'info' } });
         refused.push(row);
       }
     }
@@ -310,7 +310,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
       if (slug === 'ownerx') expect(row).not.toBeNull();
       if (!row) continue; // only the install shape can be excluded by its validated CHECK
       expect((await publicKnowledgeAmong(db, [row.id])).has(row.id)).toBe(false);
-      await db.node.create({ data: { memoryId: row.id, loc: LOC, name: 'owned PUBLIC', content: 'owner only', nodeType: 'record' } });
+      await db.node.create({ data: { memoryId: row.id, loc: LOC, name: 'owned PUBLIC', content: 'owner only', nodeType: 'info' } });
       for (const principal of [f.keyPrincipal, f.runPrincipal, f.confined]) {
         expect(await getAccessibleMemoryIds(principal, row.id)).not.toContain(row.id);
         expect(await Q.node({}, { ref: urn(row) }, principal)).toBeNull();
@@ -349,7 +349,7 @@ describe('#3306 the shared predicate itself', () => {
     }
   });
   it.each(['key', 'run', 'session'] as const)('named discovery is capped at 200 and pages the 201st node (%s)', async who => {
-    await db.node.createMany({ data: Array.from({ length: 200 }, (_, i) => ({ memoryId: f.pub.id, loc: `cap:${String(i).padStart(3, '0')}`, name: 'needle3306 cap', content: 'cap', nodeType: 'record' })) });
+    await db.node.createMany({ data: Array.from({ length: 200 }, (_, i) => ({ memoryId: f.pub.id, loc: `cap:${String(i).padStart(3, '0')}`, name: 'needle3306 cap', content: 'cap', nodeType: 'info' })) });
     const principal = who === 'key' ? f.keyPrincipal : who === 'run' ? f.runPrincipal : f.confined;
     const page = (limit: number, offset = 0) => Q.findNodes({}, { query: 'needle3306', mode: 'keyword', limit, offset, filter: { memoryRefs: [f.pub.id, f.orgVisible.id, f.appScoped.id] } }, { ...principal });
     const at = await page(200);
@@ -366,7 +366,7 @@ describe('#3306 the shared predicate itself', () => {
     const extra: string[] = [];
     for (let i = 0; i < 5; i++) {
       const m = await db.memory.create({ data: { name: `p${i}`, urn: `${f.orgB.urn}:extra${i}`, class: 'knowledge', visibility: 'PUBLIC', organizationId: f.orgB.id } });
-      await db.node.create({ data: { memoryId: m.id, loc: LOC, name: 'needle3306 extra', content: 'x', nodeType: 'record' } });
+      await db.node.create({ data: { memoryId: m.id, loc: LOC, name: 'needle3306 extra', content: 'x', nodeType: 'info' } });
       extra.push(m.id);
     }
     const seen: unknown[] = [];

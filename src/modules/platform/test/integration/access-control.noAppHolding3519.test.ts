@@ -83,7 +83,7 @@ async function fixture() {
       class: 'knowledge', visibility: 'ORGANIZATION', userMemoryOfAgentId: agent.id, createdBy: u.id,
     } as never });
     const h = await db.memory.findFirstOrThrow({ where: { userMemoryOfAgentId: agent.id, createdBy: u.id } });
-    await db.node.create({ data: { memoryId: h.id, loc: LOC, name: `needle3519 ${h.id}`, content: `secret ${h.id}`, nodeType: 'record' } });
+    await db.node.create({ data: { memoryId: h.id, loc: LOC, name: `needle3519 ${h.id}`, content: `secret ${h.id}`, nodeType: 'info' } });
     return h;
   };
   const hOut = await startAs(creatorOut);
@@ -99,7 +99,7 @@ async function fixture() {
       name: slug, urn: `${orgO.urn}:${slug}`, class: 'knowledge', visibility: 'ORGANIZATION', organizationId: orgO.id,
       userMemoryOfAgentId: agent.id, createdBy: creatorOut.id, ...extra,
     } as never });
-    await db.node.create({ data: { memoryId: m.id, loc: LOC, name: `needle3519 ${slug}`, content: `secret ${slug}`, nodeType: 'record' } });
+    await db.node.create({ data: { memoryId: m.id, loc: LOC, name: `needle3519 ${slug}`, content: `secret ${slug}`, nodeType: 'info' } });
     return m;
   };
   const appSet = await synthetic('appset', { appId: app.id });
@@ -109,7 +109,7 @@ async function fixture() {
   const personal = await db.memory.create({ data: {
     name: 'personal', urn: `${orgO.urn}:personal`, class: 'personal', organizationId: orgO.id, userId: creatorOut.id, createdBy: creatorOut.id,
   } as never });
-  await db.node.create({ data: { memoryId: personal.id, loc: LOC, name: 'needle3519 personal', content: 'secret personal', nodeType: 'record' } });
+  await db.node.create({ data: { memoryId: personal.id, loc: LOC, name: 'needle3519 personal', content: 'secret personal', nodeType: 'info' } });
   const otherUsersMemory = await synthetic('foreign', { createdBy: outsider.id });
 
   const ctx = (u: { id: string }, extra: Partial<AuthContext> = {}): AuthContext =>

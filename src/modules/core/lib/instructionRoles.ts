@@ -53,7 +53,7 @@ export function isProcessFamilyRole(role: string | null | undefined): boolean {
 
 /**
  * Whether a node filter is an explicit ask for instructions: `isRunnable: true`, or a `role` in an instruction
- * family. Read by `defaultExcludedNodeTypes`, the one function every default site asks.
+ * family. Read by `defaultNodeTypeClause`, the one function every default site asks.
  */
 export function asksForInstructions(filter: { isRunnable?: unknown; role?: unknown } | null | undefined): boolean {
   if (!filter) return false;
