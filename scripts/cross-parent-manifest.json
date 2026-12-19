@@ -155,6 +155,7 @@
     "AiServiceConfigTestResult": "envelope",
     "AiConfigTestKnob": "value",
     "ChatProbeOutcome": "value",
+    "ChatSentByApp": "value",
     "AiProviderEndpoint": "value",
     "ResolvedAiConfig": "value",
     "ServedPromptProvenanceEntry": "value",

@@ -1,3 +1,4 @@
+import { readSentByApp } from './appKeyChatTurn.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { readChatEngineStates } from '../../../lib/chatRootEngineState.js';
 import { readChatCounters } from '../../../lib/chatRootCounters.js';
@@ -434,6 +435,7 @@ export const chatQueries = {
           content: m.content ?? '',
           seq: m.seq,
           createdAt: m.createdAt,
+          sentByApp: readSentByApp(m.data), // #7051
         };
       });
     },

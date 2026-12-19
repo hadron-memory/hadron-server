@@ -81,7 +81,8 @@ import {
   sharedChatKnowledgeMemoryIds,
   ChatScopeError,
 } from './chat-scope.js';
-import { chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
+import { appKeyChatLocFilter, chatLocFilter, pickChatNode } from '../../../lib/chatLoc.js';
+import { admitAppKeyChatTurn, appKeyMayTakeChatTurns, appKeyTenant, type SentByApp } from './appKeyChatTurn.js';
 import { decideChatRouting, applyChatRoutingDecision, getGoalStack } from '../../../lib/chatRouting.js';
 import { reportPartialTurn, routingRefusedReport } from '../../../lib/chatPartialTurn.js';
 import { nodesUsed } from '../../../../core/lib/nodeUse.js';
@@ -169,14 +170,17 @@ class ChatAuthorityScopeChanged extends Error {}
 async function chatWriteTx(
   ctx: Context,
   memoryId: string,
+  /** #7051: the chat of a turn taken with an App key; the transaction asks the key's admission again instead of the memory write check. */
+  keyChat?: { id: string; memoryId: string },
 ): Promise<ChatTxRunner> {
   const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, select: { appId: true, isEncrypted: true } });
   const anchors = memory?.appId ? [{ kind: 'app' as const, id: memory.appId }] : [];
   return (fn) => withAuthorizedMemoryTx(
     ctx, memoryId, anchors,
     async (txCtx) => {
-      // #6383: the door's own wrapper, on the transaction.
-      await requireChatHostWrite(txCtx, memoryId);
+      // #6383: the door's own wrapper, on the transaction. #7051: for the key, its admission on the transaction.
+      if (keyChat) await admitAppKeyChatTurn(txCtx, keyChat);
+      else await requireChatHostWrite(txCtx, memoryId);
       const fresh = await txCtx.db.memory.findUnique({ where: { id: memoryId }, select: { isEncrypted: true } });
       if (!fresh || fresh.isEncrypted !== memory?.isEncrypted) throw new GraphQLError('Chat authority changed; retry with fresh context.', { extensions: { code: 'CHAT_AUTHORITY_SCOPE_CHANGED' } });
     },
@@ -1175,7 +1179,10 @@ export const chatMutations = {
       },
       ctx: Context,
     ) => {
-      requireRole(ctx, 'READER');
+      // #7051: the key of an organization App takes turns in its own App's shared chats (QPX B). Any other userless
+      // principal (a host key, a session-bound key, a personal App's key) keeps the role check's FORBIDDEN.
+      const keyTurn = !ctx.userId && !!ctx.appId && await appKeyMayTakeChatTurns(ctx);
+      if (!keyTurn) requireRole(ctx, 'READER');
       // Each turn reports independently: omission/null means empty, never an inferred model.
       const reportedModel = clientReportedChatModel(llmModel);
 
@@ -1186,7 +1193,7 @@ export const chatMutations = {
       // neither be picked nor block the read. The site's own gate still runs.
       const chatNode = pickChatNode(
         await ctx.db.node.findMany({
-          where: await chatLocFilter(ctx.db, chatId, ctx),
+          where: keyTurn ? appKeyChatLocFilter(chatId, await appKeyTenant(ctx)) : await chatLocFilter(ctx.db, chatId, ctx),
           // Oldest wins — a planted duplicate is always newer (#829).
           orderBy: { createdAt: 'asc' as const },
           take: 2,
@@ -1194,12 +1201,20 @@ export const chatMutations = {
         chatId,
       );
       if (!chatNode) throw chatNotFoundError();
+      // #7051: the key's admission (the person it may act for, judged now) stands where the memory write check stands; a
+      // refusal is the one CHAT_NOT_FOUND. The mark rides on every message this turn writes.
+      const sentByApp: SentByApp | null = keyTurn ? await admitAppKeyChatTurn(ctx, chatNode) : null;
+      // #7051: the chat's AI config choice is a person's (cor:dmo:050:10); a key may not set it. Refused before anything is
+      // written; the chat's stored choice still applies.
+      if (keyTurn && aiConfigChoice != null) {
+        throw new GraphQLError('An App key cannot set a chat\'s AI config choice; the chat\'s stored choice applies.', { extensions: { code: 'BAD_USER_INPUT', field: 'aiConfigChoice' } });
+      }
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireChatHostWrite(ctx, chatNode.memoryId);
-      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId), turnFence);
+      if (!keyTurn) await requireChatHostWrite(ctx, chatNode.memoryId);
+      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, keyTurn ? chatNode : undefined), turnFence);
 
       // Decrypt the chat node's metadata (`data`; the engine names live in the state row, #3557) if the memory is encrypted.
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
@@ -1525,7 +1540,7 @@ export const chatMutations = {
           // rest, so `createdBy` above remains the attribution of record.
           // Omitted rather than blanked when there is no user identity, so
           // absent never reads as a claim.
-          data: { role: 'user', ...(senderUserId ? { authorUserId: senderUserId } : {}) },
+          data: { role: 'user', ...(senderUserId ? { authorUserId: senderUserId } : {}), ...(sentByApp ? { sentByApp } : {}) },
         },
         memEncInfo,
       );
@@ -1717,7 +1732,9 @@ export const chatMutations = {
       },
       ctx: Context,
     ) => {
-      requireRole(ctx, 'READER');
+      // #7051: as in sendChatMessage.
+      const keyTurn = !ctx.userId && !!ctx.appId && await appKeyMayTakeChatTurns(ctx);
+      if (!keyTurn) requireRole(ctx, 'READER');
 
       // #829: narrow to chats this caller is entitled to BEFORE picking one.
       // `loc` is unique per memory, so an attacker who learns a chat id could
@@ -1725,7 +1742,7 @@ export const chatMutations = {
       // neither be picked nor block the read. The site's own gate still runs.
       const chatNode = pickChatNode(
         await ctx.db.node.findMany({
-          where: await chatLocFilter(ctx.db, chatId, ctx),
+          where: keyTurn ? appKeyChatLocFilter(chatId, await appKeyTenant(ctx)) : await chatLocFilter(ctx.db, chatId, ctx),
           // Oldest wins — a planted duplicate is always newer (#829).
           orderBy: { createdAt: 'asc' as const },
           take: 2,
@@ -1733,12 +1750,15 @@ export const chatMutations = {
         chatId,
       );
       if (!chatNode) throw chatNotFoundError();
+      // #7051: the key's admission (the person it may act for, judged now) stands where the memory write check stands; a
+      // refusal is the one CHAT_NOT_FOUND. The mark rides on every message this turn writes.
+      const sentByApp: SentByApp | null = keyTurn ? await admitAppKeyChatTurn(ctx, chatNode) : null;
       // #1717: a chat has no ACL of its own (cor:acl:030:01) — writing it is
       // writing its host memory, so it takes CURRENT write access there. The
       // lookup's author and memory-creator arms only narrow candidates; they
       // outlive membership, so they must never be the grant.
-      await requireChatHostWrite(ctx, chatNode.memoryId);
-      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId), turnFence);
+      if (!keyTurn) await requireChatHostWrite(ctx, chatNode.memoryId);
+      const inTx = fencedChatTx(await chatWriteTx(ctx, chatNode.memoryId, keyTurn ? chatNode : undefined), turnFence);
 
       const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
       if (memEncInfo.isEncrypted) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(chatNode, memEncInfo));
@@ -1796,7 +1816,7 @@ export const chatMutations = {
       // to identify the role — agent-agnostic per Constitution Invariant
       // #14 (no hardcoded agent names anywhere in the platform).
       const encMsg = encryptNodeFields(
-        { content: message, data: { role: 'assistant' } },
+        { content: message, data: { role: 'assistant', ...(sentByApp ? { sentByApp } : {}) } },
         memEncInfo,
       );
       // #919: the assistant turn allocates its number the same way a user turn

@@ -114,19 +114,15 @@ const matchesNothing = (base: Prisma.NodeWhereInput): Prisma.NodeWhereInput => (
 });
 
 /**
- * Build the `where` for a chat-loc lookup, narrowed to nodes this principal
- * could plausibly be entitled to.
- *
- * Pair it with `orderBy: { createdAt: 'asc' }`, `take: 2`, and `pickChatNode`.
+ * The part of the chat-loc lookup every caller shares (#829, #1030, #1196, #1641, #1717): the loc is a chat root's shape,
+ * not the team chat, not a Channel (or anything beneath one), not a comment, a governed kind, a runnable task or a question.
+ * `refused` is the filter that matches nothing, for a loc that can never be a chat. Extracted for #7051 so the key's lookup
+ * ({@link appKeyChatLocFilter}) states these exclusions once and cannot drift from {@link chatLocFilter}'s.
  */
-export async function chatLocFilter(
-  // Widened for `participantAppIds` (#1196): the audience is no longer
-  // answerable from the member table alone.
-  db: Pick<PrismaClient, 'appMember' | 'orgMember' | 'app'>,
+function chatRootBase(
   chatId: string,
-  principal: ChatLocPrincipal,
-  opts: { includeDeleted?: boolean } = {},
-): Promise<Prisma.NodeWhereInput> {
+  opts: { includeDeleted?: boolean },
+): { base: Prisma.NodeWhereInput } | { refused: Prisma.NodeWhereInput } {
   const base: Prisma.NodeWhereInput = {
     loc: chatId,
     ...(opts.includeDeleted ? {} : { deletedAt: null }),
@@ -142,9 +138,9 @@ export async function chatLocFilter(
   // who could delete another team's chat outright would otherwise be the only
   // one still able to. The team chat's own operations are unaffected — they
   // never come through here.
-  if (isTeamChatLoc(chatId)) return matchesNothing(base);
+  if (isTeamChatLoc(chatId)) return { refused: matchesNothing(base) };
   // #1717: a chat is selected by what it is, not by any loc the caller names.
-  if (!CHAT_ROOT_LOC.test(chatId)) return matchesNothing(base);
+  if (!CHAT_ROOT_LOC.test(chatId)) return { refused: matchesNothing(base) };
   base.AND = [...IS_PLAIN_NODE];
   // #1196 — the loc-shaped half of that rule stopped being sufficient. A
   // Channel used to be `chats:team` in an app-class memory, so its LOC
@@ -188,6 +184,26 @@ export async function chatLocFilter(
   // operation added later inherit the refusal. APPENDED to #1717's plain-node
   // clauses above, never assigned over them: both must hold.
   base.AND = [...IS_PLAIN_NODE, NOT_QUESTION_FAMILY_WHERE];
+  return { base };
+}
+
+/**
+ * Build the `where` for a chat-loc lookup, narrowed to nodes this principal
+ * could plausibly be entitled to.
+ *
+ * Pair it with `orderBy: { createdAt: 'asc' }`, `take: 2`, and `pickChatNode`.
+ */
+export async function chatLocFilter(
+  // Widened for `participantAppIds` (#1196): the audience is no longer
+  // answerable from the member table alone.
+  db: Pick<PrismaClient, 'appMember' | 'orgMember' | 'app'>,
+  chatId: string,
+  principal: ChatLocPrincipal,
+  opts: { includeDeleted?: boolean } = {},
+): Promise<Prisma.NodeWhereInput> {
+  const rooted = chatRootBase(chatId, opts);
+  if ('refused' in rooted) return rooted.refused;
+  const base = rooted.base;
 
   // Platform ADMIN/OWNER skip entitlement narrowing — EXCEPT into the
   // strict-owner classes, where `cor:acl:010:02` gives them no bypass at all
@@ -292,6 +308,34 @@ export async function chatLocFilter(
             { memory: { class: { in: ['personal', 'private'] as never }, userId } },
           ]),
     ],
+  };
+}
+
+/**
+ * #7051 (QPX answered B): the lookup for the key of an ORGANIZATION App taking a chat turn. It admits one thing: a chat
+ * root kept in the App's own shared memory, the team space (`teamSpaceAudienceFilter`, never a worker's or a session's
+ * memory), of this App's tenant, with no user owner. Everything else matches nothing, so a personal, private or group chat,
+ * another App's chat and a chat that does not exist all answer alike (CHAT_NOT_FOUND).
+ *
+ * A SEPARATE filter, never a widening of {@link chatLocFilter}: that one also guards chatHistory, saveChatSummary,
+ * updateChatTitle, deleteChat and the chatbot AI-config reads, and the key is admitted to the two turn mutations only.
+ * The caller has already judged that the principal is such a key ({@link appKeyMayTakeChatTurns}); this is the row half.
+ */
+export function appKeyChatLocFilter(
+  chatId: string,
+  app: { id: string; organizationId: string },
+): Prisma.NodeWhereInput {
+  const rooted = chatRootBase(chatId, {});
+  if ('refused' in rooted) return rooted.refused;
+  return {
+    ...rooted.base,
+    memory: {
+      ...rooted.base.memory as Prisma.MemoryWhereInput,
+      appId: app.id,
+      ...appsTenantRowFilter([app]),
+      ...teamSpaceAudienceFilter,
+      ownerUserId: null,
+    },
   };
 }
 

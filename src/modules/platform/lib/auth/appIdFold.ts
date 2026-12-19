@@ -700,8 +700,9 @@ export async function participantSystemMemoryFolds(
 /**
  * #6690: may this pure App key read every installed Agent's definition? Only the key of an organization's live,
  * installed App that never held `host:operate`. Judged at the database on every call, never from the auth context.
+ * #7051 asks the same question for a chat turn (`appKeyMayTakeChatTurns`): one predicate, so the two cannot drift.
  */
-async function keyMayReadAllInstalledDefinitions(
+export async function keyMayReadAllInstalledDefinitions(
   db: PrismaClient,
   principal: { appId?: string | null; appKeyId?: string | null },
 ): Promise<boolean> {

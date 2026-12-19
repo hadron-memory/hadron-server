@@ -1836,6 +1836,7 @@ src/modules/platform/api/graphql/schema/appDeleteAccess.concurrent5688.test.ts	p
 src/modules/platform/api/graphql/schema/appDeleteAccess.fairness5688.test.ts	platform
 src/modules/platform/api/graphql/schema/appDeleteAccess.ts	platform
 src/modules/platform/api/graphql/schema/appInstallState.ts	platform
+src/modules/platform/api/graphql/schema/appKeyChatTurn.ts	platform
 src/modules/platform/api/graphql/schema/appKeyManagement.ts	platform
 src/modules/platform/api/graphql/schema/appManageAccess.ts	platform
 src/modules/platform/api/graphql/schema/appNodesUsed6153.test.ts	platform
@@ -1919,6 +1920,7 @@ src/modules/platform/api/graphql/schema/resolvers.appDeleteUninstalled3974.test.
 src/modules/platform/api/graphql/schema/resolvers.appDeletion1646.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appEventUrn3941.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appKeyAgentActor5695.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.appKeyChatTurns7051.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appKeyListLinks5272.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appKeyManagers1744.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.appKeyMemoryFilters5529.test.ts	platform

@@ -5978,6 +5978,18 @@ const restTypeDefs = `#graphql
     content: String!
     seq: Int
     createdAt: DateTime!
+    "#7051: set when an organization App's key sent this message for a person, with no one signed in. Null on a message a signed-in person sent and on one the platform wrote (a runChatTurn reply)."
+    sentByApp: ChatSentByApp
+  }
+
+  """
+  #7051 (QPX answered B): the mark on a chat message an App's key wrote for a person: the App that sent it and the person
+  it acted for. The person is not the message's author: createdBy stays empty. Written by the server only, never by a client,
+  and it carries no key id.
+  """
+  type ChatSentByApp {
+    appId: ID!
+    forUserId: ID!
   }
 
   type TeamTagSnapshot {
@@ -15993,6 +16005,15 @@ const restTypeDefs = `#graphql
     #3501: CHAT_STATE_INVALID refuses unusable conversational state before the turn writes or builds a model prompt.
     CHAT_AUTHORITY_SCOPE_CHANGED refuses a write when the memory encryption flag changed before its lock; obtain
     fresh context, never automatically resubmit a model call or a turn after an uncertain commit.
+
+    #7051 (QPX answered B): an organization App's key, with no person signed in, takes this turn only in a chat kept in
+    its own App's shared memory that was started for a person the key may act for (a live member of the App, or a user it
+    created), judged again on every turn. Private chats need the person signed in. Every other chat, and a chat that does
+    not exist, answers CHAT_NOT_FOUND. A host key (one that holds or ever held host:operate), a session-bound key and a
+    personal App's key keep FORBIDDEN for every chatId. The message records data.sentByApp { appId, forUserId } and has no
+    createdBy: the App sent it for the person. A non-null aiConfigChoice from a key is refused BAD_USER_INPUT before anything
+    is written. The key reads the system prompt and up to the last 50 messages of the chat, which it already reads as its
+    App's own (hrn:node:hadronmemory.com:specs:cor:acl:010:01), and nothing of the person's private values.
     """
     sendChatMessage(chatId: String!, userMessage: String!, "#3096 / hrn:node:hadronmemory.com:specs:cor:dmo:150:08: optional client-reported model id, at most 256 UTF-16 code units, no control/format/line-separator characters or unpaired surrogates. Omitted or null fills empty for this call. Used only for prompt text and its immutable record, labelled client-reported; never billing, quotas or authorization. Invalid input refuses BAD_USER_INPUT without echoing it." llmModel: String, "#3957 (hrn:node:hadronmemory.com:specs:cor:dmo:050:10): optional AI config choice for this chat, stored with it: \`default\` or one of the chat App's own config ids from chatAiConfigChoices. Omitted keeps what the chat has. Any other id is refused as a missing config, revealing nothing about it. The choice is stored in a second write, after the user message commits and before any model call: if that write fails, the message is kept, no turn runs, and the chat's previous choice stands. A caller resends the choice, not the message: the message is already stored, so do not send it again; send the choice again with your next message." aiConfigChoice: String): ChatPromptResult!
     """
@@ -16005,7 +16026,14 @@ const restTypeDefs = `#graphql
     MESSAGE_COUNTER], refused = [{ component: EXTRACTION, code }], notRun = [STAGE_PROGRESSION]. The target data
     node is untouched. The report names no id, task or revision. Do NOT treat this as a retry-safe call: repeating
     it may append another assistant message. Success shapes are unchanged.
-    """
+
+    #7051 (QPX answered B): an organization App's key is admitted exactly as on sendChatMessage: shared chats of its own
+    App only, for a person it may act for, CHAT_NOT_FOUND for any other chat. The assistant message carries data.sentByApp
+    { appId, forUserId }. In a turn taken with the key, extracted values about the person are not saved (declared
+    memory-wide fields are), because no one is signed in to file them under; a chatbot that must remember the person's
+    answers between turns needs the person signed in. The key still cannot create, edit or delete a node in the App's
+    shared space.
+"""
     processChatResponse(chatId: String!, toolResponse: JSON!): ChatResponseResult!
     """
     #1418: run one chat turn on the server (hrn:node:hadronmemory.com:specs:cor:cht:020:01). The turn compiles the
