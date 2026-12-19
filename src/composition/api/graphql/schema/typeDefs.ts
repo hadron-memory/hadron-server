@@ -20448,8 +20448,10 @@ const restTypeDefs = `#graphql
     AVAILABLE
     "Bound, but its session reported no model family, so it can't be matched until one is given (hrn:node:hadronmemory.com:specs:cor:agt:060:04)."
     NO_FAMILY
-    "Unbound, and no live host registration lists it."
+    "Unbound, and no live host registration lists it. Current emitted spelling until clients support UNBOUND."
     NOT_LAUNCHABLE
+    "No live session and no live host registers the worker (hrn:node:hadronmemory.com:specs:cor:agt:050:22). Reserved for a later emission switch; the server currently emits NOT_LAUNCHABLE."
+    UNBOUND
   }
 
   "#2138 §3.4 (experimental) — a worker's check status. Draft spec: hrn:node:hadronmemory.com:hadron-dev-team-vera:work:2138-experiment-spec."

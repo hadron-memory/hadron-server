@@ -7748,6 +7748,7 @@ TeamRosterState.AVAILABLE
 TeamRosterState.NOT_LAUNCHABLE
 TeamRosterState.NO_FAMILY
 TeamRosterState.UNAVAILABLE
+TeamRosterState.UNBOUND
 TeamRosterState.WAITING
 TeamRosterState.WORKING
 TeamRosterState.YOUR_MOVE

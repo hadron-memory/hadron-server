@@ -311,8 +311,7 @@ async function overdueWorkerIds(db: Db, appId: string, now: Date): Promise<Set<s
  * Report 3 (cor:agt:150:02-:05) over the roster's workers (retired ones left out). `inop` reads the roster-state clause only:
  * the terminal-report clause of :05 has no corpus definition yet and is not invented here.
  */
-export async function loadWorkerCounts(db: Db, appId: string, now: Date): Promise<MetricsWorkers> {
-  const [entries, overdue] = await Promise.all([loadTeamRoster(db, appId, now), overdueWorkerIds(db, appId, now)]);
+export function countRosterWorkers(entries: Awaited<ReturnType<typeof loadTeamRoster>>, overdue: Set<string>): MetricsWorkers {
   const pick = (f: (e: (typeof entries)[number]) => boolean) => {
     const ids = entries.filter(f).map((e) => e.workerId).sort();
     return count(ids.length, ids);
@@ -321,8 +320,13 @@ export async function loadWorkerCounts(db: Db, appId: string, now: Date): Promis
     active: pick((e) => e.startedTaskIds.length > 0),
     idle: pick((e) => e.state === 'AVAILABLE' && e.startedTaskIds.length === 0 && e.pendingTaskIds.length === 0),
     overdue: pick((e) => overdue.has(e.workerId)),
-    inop: pick((e) => e.state === 'UNAVAILABLE' || e.state === 'NO_FAMILY' || e.state === 'NOT_LAUNCHABLE'),
+    inop: pick((e) => e.state === 'UNAVAILABLE' || e.state === 'NO_FAMILY' || e.state === 'NOT_LAUNCHABLE' || e.state === 'UNBOUND'),
   };
+}
+
+export async function loadWorkerCounts(db: Db, appId: string, now: Date): Promise<MetricsWorkers> {
+  const [entries, overdue] = await Promise.all([loadTeamRoster(db, appId, now), overdueWorkerIds(db, appId, now)]);
+  return countRosterWorkers(entries, overdue);
 }
 
 /**

@@ -2,9 +2,9 @@
  * #1707 — the team roster, derived (plan design:agent-tasks §7.4).
  *
  * One state per worker, computed server-side from T1–T3 so the CLI and the
- * portal render one answer rather than each re-deriving it. PLAN-DERIVED, NOT
- * A SPEC: cor:agt:050 leaves the roster out of scope, and whether it becomes
- * one is Vera's #7485 Q7 for Holger. Each state is built only from the
+ * portal render one answer rather than each re-deriving it. The states are
+ * defined by cor:agt:050:22 (Proposed); their displayed priority is built,
+ * not ruled. Each state is built only from the
  * platform's own predicates — free for work (src/lib/agentTasks/matcher.ts),
  * availability (availability.ts), the owner-unreactive episode (stall.ts) —
  * never a second copy of one.
@@ -28,7 +28,9 @@
  *                         (`liveSession` tells them apart)
  *   NO_FAMILY             bound, but its session reported no model family, so
  *                         it can't be matched until one is given (060:04)
- *   NOT_LAUNCHABLE        unbound, and no live host registers it
+ *   UNBOUND               no live session and no live host registers it
+ *                         (cor:agt:050:22); reserved for a later emission switch
+ *   NOT_LAUNCHABLE        current emitted spelling for the UNBOUND fallback
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
@@ -43,7 +45,7 @@ import type { EffortLevel, WorkerRunRecord } from './runSettings.js';
 import { withSharedWorkerActivity } from '../../../platform/lib/workerActivity.js';
 
 export const ROSTER_STATES = [
-  'YOUR_MOVE', 'UNAVAILABLE', 'WAITING', 'WORKING', 'ASSIGNED_NOT_STARTED', 'AVAILABLE', 'NO_FAMILY', 'NOT_LAUNCHABLE',
+  'YOUR_MOVE', 'UNAVAILABLE', 'WAITING', 'WORKING', 'ASSIGNED_NOT_STARTED', 'AVAILABLE', 'NO_FAMILY', 'NOT_LAUNCHABLE', 'UNBOUND',
 ] as const;
 export type RosterState = (typeof ROSTER_STATES)[number];
 
