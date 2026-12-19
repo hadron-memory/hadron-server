@@ -595,7 +595,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
 // reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
 // starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
-export const HADRON_SERVER_VERSION = '0.99.0';
+// 0.100.0 — BEHAVIOR CHANGE (hadron-cli#4001): `recordPiiAccess` no longer refuses a GAP row whose `gapLastAt` is more than 5 minutes ahead of the
+// database clock (a fast host clock; the host dropped the refused row, so the record lost the fact that accesses were missed). The row is stored with
+// `gapLastAt` lowered to the database's time, and `gapFirstAt` lowered with it when it would lie after. The count and the other refusals (a count outside
+// 1 to 1,000,000, a missing time, a first time after the last as sent) are unchanged. No SDL shape change, no migration.
+export const HADRON_SERVER_VERSION = '0.100.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

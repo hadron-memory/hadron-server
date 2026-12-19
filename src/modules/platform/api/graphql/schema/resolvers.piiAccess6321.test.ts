@@ -192,12 +192,11 @@ describe('recordPiiAccess', () => {
     expect((await rows()).at(-1)).toMatchObject({ kind: 'ACCESS', path: null });
   });
 
-  it('a gap row keeps the count and both times, no path, and is bounded', async () => {
+  it('a gap row keeps the count and both times, no path, and is bounded (a last time ahead of the clock is lowered: resolvers.piiGapClockSkew4001.test.ts)', async () => {
     expect((await run(RECORD, { a: app.id, e: GAP }, as(member))).code).toBeUndefined();
     expect((await rows())[0]).toMatchObject({ kind: 'GAP', missedCount: 3, gapFirstAt: new Date(GAP.gapFirstAt), gapLastAt: new Date(GAP.gapLastAt), path: null, toolName: null });
-    const future = new Date(Date.now() + 3_600_000).toISOString();
     for (const bad of [{ missedCount: 0 }, { missedCount: 1_000_001 }, { missedCount: null }, { gapFirstAt: null }, { gapFirstAt: GAP.gapLastAt, gapLastAt: GAP.gapFirstAt },
-      { gapLastAt: future }, { path: 'data/a' }, { toolName: 'Read' }, { listRevision: 1 }]) {
+      { path: 'data/a' }, { toolName: 'Read' }, { listRevision: 1 }]) {
       expect((await run(RECORD, { a: app.id, e: { ...GAP, ...bad } }, as(member))).code, JSON.stringify(bad)).toBe('BAD_USER_INPUT');
     }
     expect(await rows()).toHaveLength(1);

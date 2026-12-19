@@ -7156,7 +7156,7 @@ const restTypeDefs = `#graphql
     missedCount: Int
     "GAP: required. The first time of the gap."
     gapFirstAt: DateTime
-    "GAP: required. The last time of the gap."
+    "GAP: required. The last time of the gap. One more than 5 minutes ahead of the database clock (a fast host clock) is stored lowered to the database's time, and gapFirstAt with it when it would lie after; the row is not refused."
     gapLastAt: DateTime
   }
 
