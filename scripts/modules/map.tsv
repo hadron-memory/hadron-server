@@ -4247,6 +4247,7 @@ src/shared/lib/requestHostKeyUse.ts	shared
 src/composition/test/moduleManifestRouteNames6363.test.ts	composition
 src/composition/test/claimantPredicate6509.test.ts	composition
 src/composition/test/claimantPredicateInherited6509.test.ts	composition
+src/composition/test/memoryTransferPlatformRole7046.test.ts	composition
 src/composition/test/memoryShare6352.test.ts	composition
 src/composition/test/edgeDeleteGovernedTrigger6835.test.ts	composition
 src/modules/core/lib/clientErrorMapping.ts	core

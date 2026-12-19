@@ -9,6 +9,9 @@ import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { mintLocalSlug } from '../../../lib/mintLocalSlug.js';
 import { recordUrnRename } from '../../../lib/urnAlias.js';
 import { requireOrgAction } from '../../../../auth/lib/auth/orgAction.js';
+import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import {
   type Context,
@@ -88,7 +91,9 @@ async function resolveDestination(ctx: Context, input: TransferInput, source: Me
     const { id } = await resolveOrgRef(ctx.db, input.orgRef);
     await requireOrgRole(ctx, id, 'ADMIN');
     const org = await ctx.db.organization.findUniqueOrThrow({ where: { id }, select: { urn: true } });
-    return { kind: 'organization', id, root: org.urn };
+    const destination: Destination = { kind: 'organization', id, root: org.urn };
+    await refuseSelfAdmission(ctx, input, source, destination);
+    return destination;
   }
   const { id } = await resolveUserRef(ctx.db, input.userRef!);
   if (!isPlatformAdmin(ctx) && (ctx.impersonation || ctx.userId !== id)) {
@@ -96,7 +101,44 @@ async function resolveDestination(ctx: Context, input: TransferInput, source: Me
   }
   const user = await ctx.db.user.findUniqueOrThrow({ where: { id }, select: { handle: true } });
   if (!user.handle) throw refusal('TARGET_HANDLE_REQUIRED', 'The receiving user needs a handle before transfer.');
-  return { kind: 'user', id, root: user.handle };
+  const destination: Destination = { kind: 'user', id, root: user.handle };
+  await refuseSelfAdmission(ctx, input, source, destination);
+  return destination;
+}
+
+/**
+ * #7046 (cor:acl:010:01, QLY = A): an admin never lets themselves in. When the platform role is the caller's ONLY claim to move
+ * this memory, a move that would give the caller access they did not have is refused: to themselves, to an organization they are a
+ * current member of (any role), or as a group memory (the caller becomes its first owner), including a group memory moved with no
+ * `targetClass`, which stays one. "Only claim" is judged on the memory being moved: without the platform role, could the caller move it out?
+ * Its owner, or an ADMIN of the owning organization, is judged as today wherever it goes. Thrown with `dryRun` too, before the plan,
+ * like the other refusals about who may move a memory; the caller has passed the source gate, so the message gives nothing away.
+ */
+async function refuseSelfAdmission(ctx: Context, input: TransferInput, source: Memory, destination: Destination): Promise<void> {
+  // The platform-role return is defence in depth: a caller without the platform role already passed the source gate on a claim of their
+  // own. The strict-owner return is NOT redundant: a personal or private memory anchored in an organization has no `ownerUserId`, so
+  // without it the organization branch below would judge its own owner (#7046 seats; pinned).
+  if (!isPlatformAdmin(ctx) || !ctx.userId) return;
+  if (source.userId !== null) return; // strict owner: the source gate already admitted only the owner, in their own right
+  if (source.ownerUserId !== null) {
+    if (source.ownerUserId === ctx.userId) return;
+  } else if (source.organizationId !== null) {
+    try {
+      // The same source gate, with the platform role taken away.
+      await requireOrgAction(withoutPlatformRole(ctx), source.organizationId, 'memory.delete');
+      return;
+    } catch (error) {
+      if (!isAuthorizationDenial(error)) throw error;
+    }
+  }
+  const staysOrBecomesGroup = targetClassOf(source, input.targetClass) === 'group';
+  const toSelf = destination.kind === 'user' && destination.id === ctx.userId;
+  const toOwnOrg = destination.kind === 'organization' && !!(await ctx.db.orgMember.findFirst({
+    where: { organizationId: destination.id, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP }, select: { userId: true },
+  }));
+  if (toSelf || toOwnOrg || staysOrBecomesGroup) {
+    throw refusal('FORBIDDEN', "A platform admin can't move a memory to themselves, to an organization they belong to, or as a group memory: that would give the admin access they did not have.");
+  }
 }
 
 /** Serialize destination root renames before locking the source Memory. */

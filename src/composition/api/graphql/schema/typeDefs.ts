@@ -15287,6 +15287,11 @@ const restTypeDefs = `#graphql
     the caller as its first owner-member. A memory that holds a spec (a node
     tagged \`spec\`, or with the role \`spec\` or \`spec.*\`) cannot become a personal
     or private one: SPEC_NOT_ALLOWED_IN_MEMORY (#6248), also listed as a blocker by dryRun.
+    A platform ADMIN or OWNER never lets themselves in (#7046, hrn:node:hadronmemory.com:specs:cor:acl:010:01): when the
+    platform role is the caller's only claim to move the memory (they are not its owner, nor an ADMIN of the owning
+    organization), a move to themselves, to an organization they are a current member of at any role, or one that leaves
+    it a group memory (including a group memory moved with no targetClass) is refused FORBIDDEN, also by dryRun. Moving a
+    memory for someone else works as before.
     """
     transferMemoryOwnership(memoryRef: ID!, orgRef: ID, userRef: ID, targetClass: MemoryClass, expectedNewUrn: String, resetGroupMembers: Boolean = false, dryRun: Boolean = false): MemoryOwnerTransferPreview!
 

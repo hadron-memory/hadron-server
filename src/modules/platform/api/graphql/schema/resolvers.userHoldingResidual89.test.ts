@@ -248,7 +248,9 @@ describe('copy-out and transfer doors do not carry a per-user chat holding to a 
   it('control: an ordinary org memory is cloned and transferred (preview) by an org admin, so the refusals below are the holding rule', async () => {
     expect(await code(M.cloneMemory({}, { ref: plainId, targetUrn: 'holding89.test::plain-copy' }, gql('orgadmin')))).toBe('ok');
     expect(await code(M.transferMemoryOwnership({}, { memoryRef: plainId, userRef: u.orgadmin, dryRun: true }, gql('orgadmin')))).toBe('ok');
-    expect(await code(M.transferMemoryOwnership({}, { memoryRef: plainId, userRef: u.platformadmin, dryRun: true }, gql('platformadmin')))).toBe('ok');
+    // #7046: the platform role alone does not let an admin move an organization's memory to themselves; for someone else it works.
+    expect(await code(M.transferMemoryOwnership({}, { memoryRef: plainId, userRef: u.platformadmin, dryRun: true }, gql('platformadmin')))).toBe('FORBIDDEN');
+    expect(await code(M.transferMemoryOwnership({}, { memoryRef: plainId, userRef: u.orgadmin, dryRun: true }, gql('platformadmin')))).toBe('ok');
   });
 
   it('control: the creator clones the holding and the copy carries its nodes', async () => {
