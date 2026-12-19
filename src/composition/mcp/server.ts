@@ -326,6 +326,7 @@ import {
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, getDeploymentInfo } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { normalizeFindNodesPaging } from '../../modules/core/lib/findNodesPaging.js';
 import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
@@ -463,6 +464,9 @@ export {
   handleMcpDelete,
 } from './transportRegistry.js';
 export type { McpSessionReservation } from './transportRegistry.js';
+
+/** #7217: the largest offset hadron_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
+const MAX_FIND_NODES_OFFSET = 2147483647;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -2996,9 +3000,9 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_find_nodes',
-    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
+    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Every page says whether more results follow (#7217, cor:api:120:04): a `[has_more]` note means more results follow and names the `offset` to send for the next page; a `[has_more_unknown]` note means this search does not say (vector, hybrid, any `minScore`, passages), with the next `offset` if you want to look; no paging note means this is the last page. Pass `offset` (default 0) to read a later page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
     SHAPE_HADRON_FIND_NODES,
-    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, minScore, expand, granularity, where, scope }) => {
+    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, offset, minScore, expand, granularity, where, scope }) => {
       // #3113 — the shape of `nodeTypes` is judged first, before any scope work or
       // early return below, with the one validator the resolver also runs.
       try {
@@ -3226,6 +3230,37 @@ export function createMcpServerInstance(
       // list — starts with the disclosure (Codex + Copilot on PR #1161).
       const scopePrefix = scopeRes ? `${scopeNoteLine(scopeRes)}\n\n` : '';
 
+      // #7217 (cor:api:090:04): one paging rule on every transport. The page is normalized here with the resolver's own
+      // normalizer, so the next offset a note names is the offset sent plus the page size actually used after the
+      // clamp (#497: 10 for a query, 20 for survey mode), never plus the hits shown: hydration can show fewer.
+      // #7217: GraphQL's Int type bounds offset at 2147483647; past the database's bigint an OFFSET is an
+      // internal error, so MCP holds the same bound and refuses a larger one loudly. The shape says it too; this line
+      // also covers callers that bypass the schema.
+      if (typeof offset === 'number' && offset > MAX_FIND_NODES_OFFSET) {
+        return refusalResult(`offset must be at most ${MAX_FIND_NODES_OFFSET} (the GraphQL Int bound, one paging rule on every transport).`);
+      }
+      const paging = normalizeFindNodesPaging(limit ?? (isSurvey ? 20 : 10), offset);
+      const nextOffset = paging.offset + paging.limit;
+      // #7217: never name an offset the bound above refuses; past it, say so instead.
+      const nextStep = (purpose: string): string =>
+        nextOffset <= MAX_FIND_NODES_OFFSET
+          ? `send offset: ${nextOffset} ${purpose}.`
+          : `the next page starts past the largest offset this tool takes (${MAX_FIND_NODES_OFFSET}); narrow the search to reach it.`;
+      /**
+       * #7217 (cor:api:120:04): the paging note a page from the search ends with. true: more results follow. false: none,
+       * so no note. null (vector, hybrid, any minScore, passages): the search does not say, which must never read like
+       * false (cor:api:120:04 records null as "this read does not say", never "no more"; the null stays under #2212).
+       */
+      const pagingNote = (hasMore: boolean | null | undefined): string | null =>
+        hasMore === false
+          ? null
+          : hasMore === true
+            ? `Note: more results follow this page; ${nextStep('for the next page')} [has_more]`
+            : `Note: this search does not say whether more results follow; ${nextStep('to look at the next page')} [has_more_unknown]`;
+      const withPagingNote = (text: string, hasMore: boolean | null | undefined): string => {
+        const line = pagingNote(hasMore);
+        return line ? `${text}\n\n${line}` : text;
+      };
       let result: Awaited<ReturnType<typeof resolvers.Query.findNodes>>;
       try {
         result = await resolvers.Query.findNodes(
@@ -3259,7 +3294,8 @@ export function createMcpServerInstance(
             // search shouldn't pay 20 full abstracts of context per call. Survey
             // mode ("*"/"") is a deliberate full listing, so it gets a wider page (20). The
             // minScore floor never applies to survey (those hits are unscored).
-            limit: limit ?? (isSurvey ? 20 : 10),
+            limit: paging.limit,
+            offset: paging.offset, // #7217: the same normalized page the next offset is counted from
             minScore: isSurvey ? undefined : minScore,
           },
           ctx,
@@ -3282,7 +3318,12 @@ export function createMcpServerInstance(
       // name is shown, matching the pre-delegation output.
       if (granularity === 'chunk') {
         const passages = result.passages ?? [];
-        if (passages.length === 0) return textResult(`${scopePrefix}Found 0 passage(s).`);
+        // #7217: a passage search that ended for a stated reason (no_vector_index, stopped_early,
+        // embedding_unavailable) ran no page to continue from, so it keeps its output with no paging note (issue item 4).
+        if (passages.length === 0) {
+          const empty = `${scopePrefix}Found 0 passage(s).`;
+          return textResult(result.reason ? empty : withPagingNote(empty, result.hasMore));
+        }
         const parentIds = [...new Set(passages.map((p) => p.parentNodeId))];
         const parentNodes = await db.node.findMany({
           where: { id: { in: parentIds } },
@@ -3309,7 +3350,7 @@ export function createMcpServerInstance(
             : [];
           lines.push([header, ...label, ...bodyLines].join('\n'));
         }
-        return textResult(`${scopePrefix}Found ${lines.length} passage(s):\n\n${lines.join('\n')}`);
+        return textResult(withPagingNote(`${scopePrefix}Found ${lines.length} passage(s):\n\n${lines.join('\n')}`, result.hasMore));
       }
 
       // ── Diagnostic states → text notes (FR-021) ────────────────────────────
@@ -3504,7 +3545,8 @@ export function createMcpServerInstance(
         // Preserve the byte-identical "no match" output for the lexical path —
         // when hybrid degraded to keyword AND found nothing, prepend the note.
         const baseMsg = `No nodes found matching "${safeQuery}".`;
-        return textResult(note ? `${note}\n\n${baseMsg}` : baseMsg);
+        // #7217: a page from the search can be empty with more behind it (rows changed between reads, or past the end).
+        return textResult(withPagingNote(note ? `${note}\n\n${baseMsg}` : baseMsg, result.hasMore));
       }
 
       // #497 — "weak results" heuristic. When several scored hits all sit in a
@@ -3530,7 +3572,7 @@ export function createMcpServerInstance(
 
       const body = `Found ${lines.length} node(s):\n\n${lines.join('\n')}`;
       const notes = [note, weakNote].filter(Boolean).join('\n\n');
-      return textResult(notes ? `${notes}\n\n${body}` : body);
+      return textResult(withPagingNote(notes ? `${notes}\n\n${body}` : body, result.hasMore));
     },
   );
 

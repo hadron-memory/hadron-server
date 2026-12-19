@@ -82,6 +82,7 @@ src/composition/instrument.ts	composition
 src/composition/mcp/matchPathsTools.ts	composition
 src/composition/mcp/requestWorkName.ts	composition
 src/composition/mcp/requestWorkName7097.test.ts	composition
+src/composition/mcp/findNodesHasMore7217.test.ts	composition
 src/composition/mcp/serverSeamD46.test.ts	composition
 src/composition/memoryOnlyAccessRules.ts	composition
 src/composition/memoryOnlyAppRowActs.ts	composition
