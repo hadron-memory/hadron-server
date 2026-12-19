@@ -6,8 +6,8 @@ name: Module Boundaries
 # package's install script (`--ignore-scripts`): the parser needs none.
 #
 # 1. The REPORT, as the job summary: the imports that cross a module folder (`src/modules/*`, `src/shared`,
-#    `src/composition`, `src/tools/gh`), how many break the allowed order, the files per folder, and where
-#    `scripts/modules/map.tsv` and the tree disagree. It never fails on what it counts (exit 2 only when the tree cannot
+#    `src/composition`, `src/tools/gh`), how many break the allowed order, the files per folder, and the files
+#    outside every folder. It never fails on what it counts (exit 2 only when the tree cannot
 #    be read).
 # 2. The CHECK (`scripts/modules/check-boundaries.mjs`): the counts per file in `scripts/modules/boundary-baseline.tsv`
 #    may only fall. It fails when a file gains an import against the order, when a test gains an import of a module

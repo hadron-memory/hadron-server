@@ -10,7 +10,7 @@ Refer to the [README.md](./README.md) for setup and how to run it locally.
 
 - `src/modules/<name>/` holds the source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`,
   `chatbot`, `analytics`, `fed`, `billing`), each with `api/graphql/`, `mcp/`, `lib/`, `jobs/`, `test/`;
-  `scripts/modules/map.tsv` says which module a file belongs to.
+  a file's path says which module it belongs to.
 - `src/composition/` wires them into one server (`server.ts`, `api/graphql/schema/typeDefs.ts`, `mcp/server.ts`).
 - `src/shared/` holds code every module may use, and the test harness.
 - `prisma/` holds the schema, the migrations and the raw SQL Prisma can't express; `scripts/` holds dev, CI and E2E
@@ -30,9 +30,8 @@ The source is split into modules (#6153). The rules, the tools and what to do wh
   `scripts/modules/boundary-baseline.tsv` to let a new tie pass: move the code or ask through a slot instead. A rise
   that is right is a hand edit with its reason in the pull request, for the reviewers to judge (README, "The boundary
   check"). When a count fell, lower it in the same pull request (`node scripts/modules/check-boundaries.mjs --lower`).
-- **Rows travel with files.** A new or moved file has its row in `scripts/modules/map.tsv`, a new Prisma model its
-  owner in `scripts/modules/table-owners.tsv`. `pnpm modules:report` lists a missing map row; `modules:check` stops on
-  a model with no owner.
+- **A new table has an owner.** A new Prisma model has its row in `scripts/modules/table-owners.tsv`; `modules:check`
+  stops on a model with no owner.
 - **Tests** sit in the folder of the highest module they need and do not `vi.mock` another module's file.
 - **A stand-alone entry point** (a script, a seed, a hand-run job) that uses the shared database client starts with a
   static `import '<path>/src/composition/hooks.js';`. `pnpm modules:slots` names one that does not.

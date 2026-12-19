@@ -76,25 +76,16 @@ describe('#6153 module boundary report', () => {
     }
   });
 
-  it('reports where the map and the tree disagree', () => {
-    const root = fixture({
-      ...TREE,
-      'src/stray.ts': 'export const stray = 1;\n',
-      'scripts/modules/map.tsv': ['path\tfolder', 'src/shared/lib/id.ts\tshared', 'src/modules/auth/lib/user.ts\tcore', 'src/modules/core/lib/gone.ts\tcore', ''].join('\n'),
-    });
+  // #6914: a file's folder comes from its path alone, so the report compares the tree with no list of files
+  it('lists a file outside every folder, from its path alone, and holds no list of files against the tree', () => {
+    const root = fixture({ ...TREE, 'src/stray.ts': 'export const stray = 1;\n' });
     try {
       const r = buildReport(root);
       expect(r.unplaced).toEqual(['src/stray.ts']);
-      expect(r.drift.mapPresent).toBe(true);
-      expect(r.drift.otherFolder).toEqual([{ path: 'src/modules/auth/lib/user.ts', map: 'core', tree: 'auth' }]);
-      expect(r.drift.noFile).toEqual(['src/modules/core/lib/gone.ts']);
-      expect(r.drift.noRow).toContain('src/modules/core/lib/node.ts');
-      expect(r.drift.noRow).toContain('src/stray.ts');
-      expect(r.drift.noRow).not.toContain('src/shared/lib/id.ts');
+      expect(r).not.toHaveProperty('drift');
       const md = renderMarkdown(r);
-      expect(md).toContain('1 file(s) under `src/` sit outside every folder');
-      expect(md).toContain('1 map row(s) name a file that does not exist');
-      expect(md).toContain('`src/modules/auth/lib/user.ts (map: core, tree: auth)`');
+      expect(md).toContain('**1 file(s) under `src/` sit outside every folder:**\n- `src/stray.ts`');
+      expect(md).not.toContain('The map and the tree');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -107,7 +98,7 @@ describe('#6153 module boundary report', () => {
       const ok = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
       expect(ok.status).toBe(0);
       expect(ok.stdout).toContain('**3 break the allowed order** (1 of those are type-only)');
-      expect(ok.stdout).toContain('`scripts/modules/map.tsv` is missing.');
+      expect(ok.stdout).not.toContain('sit outside every folder');
       const json = JSON.parse(execFileSync(process.execPath, [SCRIPT, '--json', '--root', root], { encoding: 'utf8' }));
       expect(json.notAllowed).toBe(3);
       const none = spawnSync(process.execPath, [SCRIPT, '--root', empty], { encoding: 'utf8' });

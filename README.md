@@ -22,7 +22,6 @@ the web portal and the command-line client live in their own repositories.
 | `src/composition/` | What wires the modules into one server: `index.ts`, `server.ts`, the list of module manifests (`modules.ts`), the GraphQL schema text that is not yet cut by module (`api/graphql/schema/typeDefs.ts`) and the MCP server (`mcp/server.ts`) |
 | `src/shared/` | Code every module may use, and the test harness (`test/`) |
 | `src/tools/gh/` | The GitHub integration |
-| `scripts/modules/map.tsv` | Which folder each source file belongs to |
 | `prisma/` | The database schema (`schema.prisma`), migrations and raw SQL that Prisma cannot express |
 | `scripts/` | Development, CI and disposable-test-stack scripts |
 
