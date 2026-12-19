@@ -10,7 +10,8 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
 
@@ -85,6 +86,16 @@ export class HostKeyMcpCheckFailedError extends Error {
 }
 
 /**
+ * #7003: what a failed host-key check or record may put in the log: an error class from the fixed list of
+ * `diagnosticErrorClass`, and the code of a known Prisma request error when it has the `P` and four digits shape. Never the
+ * message, `meta`, stack, `name`, any other property or the error itself (a Prisma error can carry query metadata).
+ */
+function hostKeyErrorDiagnostic(thrown: unknown): string[] {
+  const code = thrown instanceof Prisma.PrismaClientKnownRequestError && /^P\d{4}$/.test(thrown.code) ? [thrown.code] : [];
+  return [diagnosticErrorClass(thrown), ...code];
+}
+
+/**
  * #6716 (cor:agt:070:04, QMV = A; the record is cor:agt:070:07): refuse an MCP tool call by a key that holds or EVER held
  * `host:operate`, before anything else looks at the call. Called once per `tools/call`, in front of every tool (the
  * request handler `server.ts` wraps), so a scope granted while a connection is open refuses its next call, and a revoke
@@ -97,7 +108,7 @@ export async function refuseHostKeyOnMcp(db: PrismaClient, key: { appKeyId: stri
   try {
     host = await keyEverHeldHostOperate(db, key.appKeyId);
   } catch (err) {
-    console.error('[host-key] the MCP host-key check failed; the call is refused:', err);
+    console.error('[host-key] the MCP host-key check failed; the call is refused:', ...hostKeyErrorDiagnostic(err));
     await recordHostKeyUseApart(db, key, 'mcp', { refusedCode: 'INTERNAL_SERVER_ERROR' });
     throw new HostKeyMcpCheckFailedError();
   }
@@ -204,7 +215,7 @@ export async function recordHostKeyUseApart(
     });
     mark();
   } catch (err) {
-    console.error('[host-key] recording a use failed:', action, err);
+    console.error('[host-key] recording a use failed:', action, ...hostKeyErrorDiagnostic(err));
   }
 }
 

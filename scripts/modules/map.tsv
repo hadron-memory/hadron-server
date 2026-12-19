@@ -1422,6 +1422,7 @@ src/modules/platform/test/integration/writeNodeCoreIncludes.test.ts	platform
 src/modules/core/lib/installTarget.ts	core
 src/modules/core/lib/instructionRoles.ts	core
 src/modules/core/lib/keyCallUse.ts	core
+src/modules/core/lib/diagnosticErrorClass.ts	core
 src/modules/core/lib/literalLocPrefix.ts	core
 src/modules/core/lib/lockAcquisitionOrder.test.ts	core
 src/modules/core/lib/lockSetOfCore6153.test.ts	core
@@ -3723,6 +3724,7 @@ src/modules/team/lib/hostOperations/darkRestart4855.test.ts	team
 src/modules/team/lib/hostOperations/hostHasOpenSession5363.test.ts	team
 src/modules/team/lib/hostOperations/hostKey.ts	team
 src/modules/team/lib/hostOperations/hostKeyUseMcp5814.test.ts	team
+src/modules/team/lib/hostOperations/hostKeyLogDiagnostic7003.test.ts	team
 src/modules/team/lib/hostOperations/hostRegistrationError.ts	team
 src/modules/team/lib/hostOperations/hostWorkerView.ts	team
 src/modules/team/lib/hostOperations/invariants.test.ts	team

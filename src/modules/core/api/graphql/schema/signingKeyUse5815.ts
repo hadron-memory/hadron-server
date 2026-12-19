@@ -19,7 +19,8 @@
  * one row per operation. It assumes one context object per operation (the server builds a fresh one per request): a context
  * shared by several operations (an HTTP batch) records the first of them only.
  */
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import type { PrismaClient } from '../../../../../generated/prisma/index.js';
+import { diagnosticErrorClass } from '../../../lib/diagnosticErrorClass.js';
 import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
 import { countListOrOne, recordedCallByKey } from '../../../lib/keyCallUse.js';
 import type { Context } from './resolvers.helpers.js';
@@ -64,24 +65,6 @@ export async function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>
     parked.failure = e;
     throw e;
   }
-}
-
-/** The classes the settlement diagnostic may name. A fixed list: an error's own `name`, `code` or constructor is never read. */
-const DIAGNOSTIC_ERROR_CLASSES = [
-  ['PrismaClientKnownRequestError', Prisma.PrismaClientKnownRequestError],
-  ['PrismaClientUnknownRequestError', Prisma.PrismaClientUnknownRequestError],
-  ['PrismaClientValidationError', Prisma.PrismaClientValidationError],
-  ['PrismaClientInitializationError', Prisma.PrismaClientInitializationError],
-  ['PrismaClientRustPanicError', Prisma.PrismaClientRustPanicError],
-  ['TypeError', TypeError],
-  ['RangeError', RangeError],
-  ['ReferenceError', ReferenceError],
-  ['SyntaxError', SyntaxError],
-  ['Error', Error],
-] as const;
-
-function diagnosticErrorClass(thrown: unknown): string {
-  return DIAGNOSTIC_ERROR_CLASSES.find(([, type]) => thrown instanceof type)?.[0] ?? 'NonError';
 }
 
 /**
