@@ -2517,6 +2517,7 @@ model UsageReadFoldState {
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:050:01.
 model Agent {
+  chatTurnLimits Json? @map("chat_turn_limits")
   id                    String          @id @default(cuid())
   /// #2138 §3.5 — false: every worker cast from this Agent counts as HAVING a task (coordinators, the
   /// lifecycle agent), so it is expected to check every period (`App.deliveryCheckPeriodSeconds`).
@@ -4184,6 +4185,7 @@ model WaitingListItem {
 /// hrn:node:hadronmemory.com:specs:cor:dmo:050:21. Background (history, not law): the Spec Kit specs
 /// 008-agent-installation, 021 and 023-app-shape.
 model App {
+  chatTurnLimits Json? @map("chat_turn_limits")
   secretChangeRequests SecretChangeRequest[]
   id                                String               @id @default(cuid())
   secretAppKeys                     SecretAppKey[]

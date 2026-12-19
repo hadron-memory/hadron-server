@@ -2021,6 +2021,7 @@ src/modules/platform/api/graphql/schema/resolvers.chatDetourReturn4037.test.ts	p
 src/modules/platform/api/graphql/schema/resolvers.chatGateBeforeWrite3654.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatHomeLicence4043.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatLicenceCompletion4102.test.ts	platform
+src/modules/platform/api/graphql/schema/resolvers.chatLimits6103.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatModel3096.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatNextStage4035.test.ts	platform
 src/modules/platform/api/graphql/schema/resolvers.chatPartialTurn3514.test.ts	platform
@@ -2693,6 +2694,7 @@ src/modules/platform/lib/chatToolInvalidIdentity.ts	platform
 src/modules/platform/lib/chatToolTeardown.ts	platform
 src/modules/platform/lib/chatToolTeardown4828.test.ts	platform
 src/modules/platform/lib/chatToolTeardown4847.test.ts	platform
+src/modules/platform/lib/chatTurnLimits.ts	platform
 src/modules/platform/lib/chatTurnResults.ts	platform
 src/modules/platform/lib/compiledBootPromptLint.ts	platform
 src/modules/platform/lib/createdAtUtc3196.test.ts	platform
