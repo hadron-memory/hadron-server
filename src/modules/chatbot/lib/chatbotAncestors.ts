@@ -31,6 +31,7 @@
 
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { findEffectiveNodeIdByLoc } from '../../platform/lib/effectiveSystemMemory.js';
+import { DEFINITION_PARENT_NODE_TYPE } from '../../platform/lib/agentSkeleton.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { LocProtectedError, assertLocWritable } from '../../core/lib/protectedLoc.js';
 
@@ -88,12 +89,6 @@ export async function missingChatbotContainers(db: Db, memoryId: string, locs: r
   }
   return missing;
 }
-
-/**
- * The node type of a parent that holds an Agent's definition nodes (#5453 Ask 8, Holger 2026-11-27: "they should all
- * be system"). Until #5453 these parents were written `info` here and in the skeleton, and `system` by the portal.
- */
-export const DEFINITION_PARENT_NODE_TYPE = 'system' as const;
 
 /**
  * #5435 (item 3): `createChatbotContainers` was handed a loc that is not a container parent. Callers pass only

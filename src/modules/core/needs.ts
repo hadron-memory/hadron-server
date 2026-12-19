@@ -611,7 +611,7 @@
  *
  * | Slot | What `core` asks | Filled by | When nothing fills it |
  * |---|---|---|---|
- * | `containerParents` (one, optional) | A record of two answers: which parents a write of nodes at given locs must add in a memory, and the adding of them. | `chatbot` (`chatbot/lib/containerParents.ts` over `chatbotAncestors.ts`) | Its stated default, `NO_CONTAINER_PARENTS`: no parent is added. |
+ * | `containerParents` (one, optional) | A record of three answers: which parents a write of nodes at given locs must add in a memory, the adding of them, and the retrofit of one Agent's memory (#6885: `platform`'s Agent skeleton asks it). | `chatbot` (`chatbot/lib/containerParents.ts` over `chatbotAncestors.ts`) | Its stated default, `NO_CONTAINER_PARENTS`: no parent is added. |
  *
  * **Why "no parent" is the default, and not a refusal.** The caller never asks for a parent: it writes one node, and
  * the parents are a convenience of the feature whose nodes those are. With the default the write adds exactly the node
@@ -1530,6 +1530,11 @@ export interface ContainerParents {
   missing(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[]): Promise<string[]>;
   /** Adds the parents `missing` answered, in the write's transaction. */
   create(tx: Prisma.TransactionClient, memoryId: string, locs: readonly string[], createdBy: string | null): Promise<void>;
+  /**
+   * The retrofit of one Agent system memory (#5390 Wanted 3, #6885): adds the parents its live nodes lack and returns the
+   * locs created. Idempotent. The caller holds the memory row lock and has re-judged the memory under it.
+   */
+  seed(tx: Prisma.TransactionClient, memoryId: string, createdBy: string | null): Promise<string[]>;
 }
 
 /** A write's target in an App's install memory: the App and the Agent, as the caller named them (#2044). */
@@ -1553,6 +1558,7 @@ export interface InstallTargetWrites {
 export const NO_CONTAINER_PARENTS: ContainerParents = Object.freeze({
   missing: async () => [],
   create: async () => {},
+  seed: async () => [],
 });
 
 export interface CoreNeeds {

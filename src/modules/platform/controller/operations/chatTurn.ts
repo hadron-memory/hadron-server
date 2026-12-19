@@ -31,7 +31,7 @@ import { decryptNodeFields, encryptNodeFields, getMemoryEncryptionInfo, type Mem
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { canJudgeAgentChat } from '../../lib/auth/managedSystemMemory.js';
 import { DEFAULT_AI_CONFIG_NAME, NoAiConfigAvailableError, resolveAiConfigWithFallback, type ResolvedAiConfig } from '../../lib/aiConfig.js';
-import { normalizeChatAiConfigChoice, pinnedConfigFor } from '../../../chatbot/lib/chatbotAiConfig.js';
+import { normalizeChatAiConfigChoice, pinnedConfigFor } from '../../lib/chatbotAiConfig.js';
 import { rethrowAiConfigTyped } from '../../api/graphql/schema/resolvers.helpers.aiConfig.js';
 import { chatToolChoiceFor, RESPOND_ONCE_INSTRUCTION, sdkToolChoiceFor } from '../../lib/llm/chatToolChoice.js';
 import {

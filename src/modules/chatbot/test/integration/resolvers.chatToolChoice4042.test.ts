@@ -11,7 +11,7 @@ import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { chatToolChoiceFor } from '../../../platform/lib/llm/chatToolChoice.js';
-import { effectiveChatToolChoice } from '../../lib/chatbotAiConfig.js';
+import { effectiveChatToolChoice } from '../../../platform/lib/chatbotAiConfig.js';
 import { encryptNodeFields } from '../../../core/lib/nodeCrypto.js';
 import { generateDataKey } from '../../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';

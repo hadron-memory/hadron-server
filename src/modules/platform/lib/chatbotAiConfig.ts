@@ -16,8 +16,13 @@
  *  - {@link effectiveChatToolChoice} (#4042): the tool-choice decision of the config a turn would use.
  */
 import type { Prisma, PrismaClient, AiServiceConfig } from '../../../generated/prisma/index.js';
-import { AiServiceConfigNotFoundError, DEFAULT_AI_CONFIG_NAME, NoAiConfigAvailableError, resolveAiConfigWithFallback } from '../../platform/lib/aiConfig.js';
-import { chatToolChoiceFor, type ChatToolChoice } from '../../platform/lib/llm/chatToolChoice.js';
+import { AiServiceConfigNotFoundError, DEFAULT_AI_CONFIG_NAME, NoAiConfigAvailableError, resolveAiConfigWithFallback } from './aiConfig.js';
+import { chatToolChoiceFor, type ChatToolChoice } from './llm/chatToolChoice.js';
+import { chatLocFilter, pickChatNode } from './chatLoc.js';
+import { chatNotFoundError } from './chatNotFound.js';
+import { translateSessionExpired } from './channels.js';
+import { decryptNodeFields, getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
+import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -115,4 +120,25 @@ export async function effectiveChatToolChoice(
     if (e instanceof NoAiConfigAvailableError) return null;
     throw e;
   }
+}
+
+/**
+ * The AI config choice stored with a chat, for `resolveAIConfig(chatId:)`. The chat must be one of `appId`'s: a
+ * chat of another App, one the caller's chat gate does not admit and an unknown id all answer as a missing chat.
+ */
+export async function storedChatAiConfigChoice(ctx: Context, chatId: string, appId: string | null): Promise<unknown> {
+  const chatNode = pickChatNode(
+    await ctx.db.node.findMany({
+      where: await chatLocFilter(ctx.db, chatId, ctx),
+      orderBy: { createdAt: 'asc' as const },
+      take: 2,
+    }),
+    chatId,
+  );
+  if (!chatNode || !appId) throw chatNotFoundError();
+  const memory = await ctx.db.memory.findUnique({ where: { id: chatNode.memoryId }, select: { appId: true } });
+  if (!memory || memory.appId !== appId) throw chatNotFoundError();
+  const memEncInfo = await getMemoryEncryptionInfo(ctx.db, chatNode.memoryId);
+  if (memEncInfo.isEncrypted) translateSessionExpired(memEncInfo.id, () => decryptNodeFields(chatNode, memEncInfo));
+  return ((chatNode.data as Record<string, unknown> | null) ?? {}).aiConfigChoice;
 }

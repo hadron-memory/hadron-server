@@ -13,7 +13,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAgentOrgGrant } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { encryptToken } from '../../../../shared/lib/tokenCrypto.js';
-import { effectiveChatToolChoice } from '../../lib/chatbotAiConfig.js';
+import { effectiveChatToolChoice } from '../../../platform/lib/chatbotAiConfig.js';
 import { chatToolChoiceFor } from '../../../platform/lib/llm/chatToolChoice.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 

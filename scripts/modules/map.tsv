@@ -794,7 +794,7 @@ src/modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.ts	chatbot
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig3957.test.ts	chatbot
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestors5390.test.ts	chatbot
 src/modules/chatbot/api/graphql/schema/resolvers.chatbotAncestorsFollowup5435.test.ts	chatbot
-src/modules/chatbot/lib/chatbotAiConfig.ts	chatbot
+src/modules/platform/lib/chatbotAiConfig.ts	platform
 src/modules/chatbot/lib/chatbotAncestors.ts	chatbot
 src/modules/chatbot/lib/containerParents.ts	chatbot
 src/modules/chatbot/mcp/server.chatbotToolsRemoved.test.ts	chatbot
@@ -4259,6 +4259,7 @@ src/modules/proj/jobs/jobPass7098.test.ts	proj
 src/modules/proj/jobs/tickSteps6887.test.ts	proj
 src/shared/lib/bus/busLogLines7149.test.ts	shared
 src/modules/platform/test/integration/7149-mailbox-log-lines.test.ts	platform
+src/composition/test/agentSkeletonSeed6885.test.ts	composition
 src/modules/auth/api/actConfirmation6560.test.ts	auth
 src/modules/auth/api/actConfirmationCeremony.ts	auth
 src/modules/auth/api/actConfirmationRoutes.ts	auth

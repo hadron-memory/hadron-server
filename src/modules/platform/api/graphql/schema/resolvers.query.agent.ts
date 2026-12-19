@@ -43,8 +43,7 @@ import {
   type AiServiceConfigRow, aiConfigOwnerOf, readAiServiceConfigByUrn, requireAiConfigOwnerAdmin,
 } from './resolvers.helpers.aiConfig.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
-import { pinnedConfigFor } from '../../../../chatbot/lib/chatbotAiConfig.js';
-import { storedChatAiConfigChoice } from '../../../../chatbot/api/graphql/schema/resolvers.chatbotAiConfig.js';
+import { pinnedConfigFor, storedChatAiConfigChoice } from '../../../lib/chatbotAiConfig.js';
 
 /** Credential cargo follows the selected source's management gate on both projections. */
 async function canManageResolvedConfig(ctx: Context, config: AiServiceConfigRow, agentRef?: string | null): Promise<boolean> {

@@ -14,4 +14,5 @@ const body = () => import('./chatbotAncestors.js');
 export const chatbotContainerParents: ContainerParents = {
   missing: async (tx, memoryId, locs) => (await body()).missingChatbotContainers(tx, memoryId, locs),
   create: async (tx, memoryId, locs, createdBy) => (await body()).createChatbotContainers(tx, memoryId, locs, createdBy),
+  seed: async (tx, memoryId, createdBy) => (await body()).seedChatbotContainers(tx, memoryId, createdBy),
 };

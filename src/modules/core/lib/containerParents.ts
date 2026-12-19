@@ -22,3 +22,11 @@ export async function createContainerParents(tx: Prisma.TransactionClient, memor
   if (locs.length === 0) return;
   await coreNeeds.use('containerParents')().create(tx, memoryId, locs, createdBy);
 }
+
+/**
+ * The retrofit of one Agent system memory (#5390 Wanted 3; #6885): the container parents its live nodes lack, added and
+ * returned. Nothing when no module fills the slot. The caller holds the memory row lock and has re-judged the memory.
+ */
+export async function seedContainerParents(tx: Prisma.TransactionClient, memoryId: string, createdBy: string | null): Promise<string[]> {
+  return coreNeeds.use('containerParents')().seed(tx, memoryId, createdBy);
+}

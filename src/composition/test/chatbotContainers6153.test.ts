@@ -262,6 +262,7 @@ function recording(answer: Partial<ContainerParents> = {}): { asked: Array<[stri
     parents: {
       missing: async (tx, memoryId, locs) => { asked.push(['missing', memoryId, [...locs]]); return (answer.missing ?? chatbotContainerParents.missing)(tx, memoryId, locs); },
       create: async (tx, memoryId, locs, createdBy) => { asked.push(['create', memoryId, [...locs]]); return (answer.create ?? chatbotContainerParents.create)(tx, memoryId, locs, createdBy); },
+      seed: async (tx, memoryId, createdBy) => { asked.push(['seed', memoryId, []]); return (answer.seed ?? chatbotContainerParents.seed)(tx, memoryId, createdBy); },
     },
   };
 }
@@ -340,6 +341,7 @@ describe('#6153 the writer asks the slot, only for a fresh insert or a revive, a
       create: async (tx, memoryId, locs) => {
         await tx.node.createMany({ data: locs.map((loc) => ({ id: generateId(), memoryId, loc, name: `stand-in ${loc}`, nodeType: 'system' })) });
       },
+      seed: async () => [],
     };
     fillWith(answered);
     const c: Case = { mem: 'know', loc: 'notes:x:y' };
@@ -374,6 +376,7 @@ describe('#6153 the parents are written in the write\'s own transaction', () => 
     fillWith({
       missing: chatbotContainerParents.missing,
       create: async (tx, memoryId, locs, createdBy) => { await chatbotContainerParents.create(tx, memoryId, locs, createdBy); throw fault; },
+      seed: chatbotContainerParents.seed,
     });
     const c: Case = { loc: 'prompts:x:y' };
     const p = await place(c, 'txfault');
