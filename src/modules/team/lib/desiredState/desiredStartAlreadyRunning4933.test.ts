@@ -404,6 +404,8 @@ describe('#4933: every terminal reason has a decided meaning, so a new one canno
     model_at_capacity: false, token_budget_exhausted: false, rate_limited: false, guardrail_triggered: false, menu_or_question: false,
     shed_staged_not_relaunched: false, unrecognized: false, no_turn_for_due_ticker: false, no_terminal: true, bare_shell: true, no_agent: true,
     no_screen: false, multiple_terminals: false,
+    // #6402: a delivery held behind a draft means an agent is there.
+    draft_held: false,
   };
   const absent = new Set(Object.entries(table).filter(([, v]) => v).map(([k]) => k));
   it('the table has exactly the reasons that exist', () => {

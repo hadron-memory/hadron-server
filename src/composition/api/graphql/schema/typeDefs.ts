@@ -20258,6 +20258,8 @@ const restTypeDefs = `#graphql
     no_screen
     "#4558 (hadron-cli#2677): more than one agent terminal is bound to the worker. The CLI reports it with status locked, as it does unrecognized; like every reason, it is accepted with locked or dark."
     multiple_terminals
+    "#6402 (hadron-cli#3782): the host is holding a chat delivery because the prompt holds a draft; like every reason, it is accepted with locked or dark."
+    draft_held
   }
 
   "#2771 — the host that made a worker's latest terminal report: its id from the key, its label from its registration."

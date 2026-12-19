@@ -3836,6 +3836,7 @@ src/modules/team/lib/workRef.test.ts	team
 src/modules/team/lib/workRef.ts	team
 src/modules/team/lib/workerHandoff.ts	team
 src/modules/team/lib/workerTerminal.ts	team
+src/modules/team/lib/workerTerminalDraftHeld6402.test.ts	team
 src/modules/team/mcp/agentTickerSubscriptionRefusedBinding6053.test.ts	team
 src/modules/team/mcp/entityRefInputMapping775.test.ts	team
 src/modules/team/mcp/hostKeyUseInventory5814.test.ts	team

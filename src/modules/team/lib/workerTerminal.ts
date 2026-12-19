@@ -36,7 +36,10 @@ export type TerminalPrompt = (typeof TERMINAL_PROMPTS)[number];
  * The closed reason codes (hadron-cli#1187). Required for `locked`/`dark`, null otherwise.
  * #4558 (hadron-cli#2677): `no_screen` (Orca gives no rendered screen) and `multiple_terminals` (more than one
  * agent terminal bound to the worker) join. The CLI reports both with `locked`, as it does `unrecognized`; like every
- * reason, the server accepts them with `locked` or `dark` (no pairing is enforced). The same list lives in the
+ * reason, the server accepts them with `locked` or `dark` (no pairing is enforced).
+ * #6402 (hadron-cli#3782): `draft_held` joins — the host holds a chat delivery because the prompt holds a draft. The
+ * roster shows the hold and nothing else follows from it. An agent is on the terminal, so it is NOT in
+ * `AGENT_ABSENT_REASONS`. The same list lives in the
  * SDL enum `WorkerTerminalReason`, the CHECK on `workers.terminal` (`prisma/host-operation-invariants.sql` and its
  * migration copy) and the CLI contract — all change together.
  */
@@ -54,6 +57,7 @@ export const TERMINAL_REASONS = [
   'no_agent',
   'no_screen',
   'multiple_terminals',
+  'draft_held',
 ] as const;
 export type TerminalReason = (typeof TERMINAL_REASONS)[number];
 
