@@ -188,6 +188,7 @@ src/composition/test/coreNodeFamilyDoors6153.test.ts	composition
 src/composition/test/coreOwnerKinds6153.test.ts	composition
 src/composition/test/coreUrnKinds6153.test.ts	composition
 src/composition/test/e2eFlowGate4753.test.ts	composition
+src/composition/test/edgeEndEdges7015.test.ts	composition
 src/composition/test/gitMirrorNotSubscribedInTests6892.test.ts	composition
 src/composition/test/horizonWaitGate6127.test.ts	composition
 src/composition/test/installTarget6153.golden.json	composition
